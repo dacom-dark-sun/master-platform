@@ -6,51 +6,61 @@
 
 | Крейт | Слой | Допустимые зависимости | Текущий статус |
 | :--- | :--- | :--- | :--- |
-| `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E02` |
-| `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E02` |
-| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `reqwest`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex` | `E01–E02` |
-| `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8`, `axum-extra`, `utoipa 5`, `rust-embed 8`, `tower-http 0.6` | `E01–E02` |
+| `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E03` |
+| `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E03` |
+| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, WebP/JPEG, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `image 0.25`, `reqwest`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex`, `tokio`, `chrono`, `serde`, `serde_json`, `uuid` | `E01–E03` |
+| `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8` (`multipart`), `axum-extra`, `utoipa 5`, `rust-embed 8`, `tower-http 0.6`, `chrono`, `uuid` | `E01–E03` |
 
 ## 2. Вертикальные срезы
 
 | Срез | Зона ответственности | Статус реализации |
 | :--- | :--- | :--- |
 | `identity` | Единый аккаунт, сессии, VK/Яндекс/Telegram OAuth, Email OTP, 152-ФЗ согласия, API-токены | Реализовано (`E02`); управление API-токенами — `E08` |
-| `showcase` | Профиль и настройки мастера, витрина `/@slug`, 4 категории позиций, S3 + WebP, OpenGraph | Запланировано (`E03`) |
+| `showcase` | Профиль и настройки мастера, витрина `/@slug`, 4 категории позиций, загрузка и сжатие фото (S3 SigV4 / PostgreSQL `media_assets`), серверный OpenGraph и `noindex` | Реализовано (`E03`) |
 | `qr` | Размеченные QR-коды, бессрочная метка источника, печатные макеты PNG/SVG/PDF | Запланировано (`E04`) |
 | `orders` | Заявки, циклы `item` и `service`, самовывоз и СДЭК/Почта, ручная предоплата/доплата, передача | Запланировано (`E05`) |
 | `crm` | Изолированная CRM, склейка офлайн-клиента, бонусный баланс, «Мои мастера», экспорт CSV/XLSX | Запланировано (`E06`) |
 | `messaging` | Каналы уведомлений (Email OTP, боты Telegram/ВК/MAX, PWA Push), очередь `jobs`, анонсы | Запланировано (`E07`) |
 | `operator` | Жалобы, модерация, удаление/обезличивание ПДн по 152-ФЗ, мониторинг очередей | Запланировано (`E08`) |
 
-## 3. Активные маршруты HTTP (`E01–E02`)
+## 3. Активные маршруты HTTP (`E01–E03`)
 
 | Метод и путь | Назначение |
 | :--- | :--- |
 | `GET /healthz` | Проверка готовности бинарника и подключения к PostgreSQL (`200 OK` или `503`) |
 | `GET /metrics` | Базовые метрики сервиса в формате Prometheus (закрыт в Nginx на `127.0.0.1`) |
 | `GET /api/v1/openapi.json` | Автогенерируемая спецификация OpenAPI 3.1 (`utoipa 5`) |
-| `POST /api/v1/auth/email/request-otp` | Запрос 6-значного одноразового кода на email (`login` / `verify_email`, строгий rate-limit) |
+| `POST /api/v1/auth/email/request-otp` | Запрос 6-значного кода на email (атомарный лимит 5 OTP / 10 мин под `pg_advisory_xact_lock`) |
 | `POST /api/v1/auth/email/verify-otp` | Вход/регистрация по коду с фиксацией согласий 152-ФЗ и установкой `HttpOnly` cookie `mp_session` |
-| `POST /api/v1/auth/email/confirm` | Подтверждение или смена email для авторизованного пользователя (`AuthUser`) |
+| `POST /api/v1/auth/email/confirm` | Подтверждение или смена email для авторизованного пользователя (`AuthUser`, только сессия) |
 | `POST /api/v1/auth/telegram` | Вход через Telegram Login Widget с проверкой HMAC-SHA256 |
-| `GET /api/v1/auth/oauth/{provider}/start` | Подписанный HMAC `state` (с `qr_src` и флагами 152-ФЗ) и ссылка авторизации VK ID / Яндекс ID |
-| `GET /api/v1/auth/oauth/{provider}/callback` | Обмен OAuth `code` на профиль VK ID / Яндекс ID, атомарная регистрация/вход и редирект в `/app` |
+| `GET /api/v1/auth/oauth/{provider}/start` | Подписанный HMAC `state` с nonce-cookie `mp_oauth_nonce` и ссылка авторизации VK ID / Яндекс ID |
+| `GET /api/v1/auth/oauth/{provider}/callback` | Проверка nonce-cookie, обмен OAuth `code`, атомарная регистрация/вход и редирект в `/app` |
 | `POST /api/v1/auth/sandbox-login` | Тестовый вход (активен строго при `DEV_SANDBOX=1`, иначе `404`) |
-| `GET /api/v1/auth/me` | Текущий профиль и журнал согласий 152-ФЗ (`AuthUser`) |
+| `GET /api/v1/auth/me` | Текущий профиль и журнал согласий 152-ФЗ (`AuthUser`, scope `account:read`) |
 | `POST /api/v1/auth/logout` | Отзыв сессии в PostgreSQL и очистка cookie `mp_session` |
 | `POST /api/v1/auth/consents` | Запись или отзыв согласия 152-ФЗ / анонсов в `consent_audit_log` |
+| `GET /api/v1/master/profile` | Получение профиля витрины текущего пользователя (`AuthUser`, scope `showcase:read`) |
+| `PUT /api/v1/master/profile` | Создание или обновление профиля мастера, реквизитов, самовывоза, СДЭК/Почты, бонусов и индексации (`AuthUser`, scope `showcase:write`) |
+| `GET /api/v1/master/catalog-items` | Список позиций витрины текущего мастера (`MasterScope`, `WHERE master_id = $1`) |
+| `POST /api/v1/master/catalog-items` | Создание позиции витрины в одной из 4 категорий с правилом предоплаты (`MasterScope`) |
+| `PUT /api/v1/master/catalog-items/{id}` | Обновление своей позиции витрины (`MasterScope`, `403` на чужой `master_id`) |
+| `DELETE /api/v1/master/catalog-items/{id}` | Удаление своей позиции витрины (`MasterScope`, `403` на чужой `master_id`) |
+| `POST /api/v1/master/media` | Загрузка фото (`multipart/form-data`), сжатие в `spawn_blocking` (≤ 300 КБ), сохранение в S3 РФ или `media_assets` (`MasterScope`) |
+| `GET /api/v1/media/{id}` | Отдача сжатого медиафайла из `media_assets` с `Cache-Control: immutable` и `nosniff` |
+| `GET /api/v1/public/masters/{slug}` | Анонимное чтение опубликованной витрины и активных позиций (без 152-ФЗ окна) |
 | `ANY /api/*` | Единый JSON `404 NOT_FOUND` (`ApiError`) для неизвестных API-маршрутов |
 | `GET /manifest.webmanifest`, `/sw.js`, `/icon.svg` | PWA-манифест, Service Worker и иконка, вшитые в бинарник |
-| `GET /`, `/login`, `/app`, `/@:slug` | Вшитое Vue 3 SPA с серверными OpenGraph-метаданными |
+| `GET /`, `/login`, `/@:slug`, `/app/*` | Вшитое Vue 3 SPA с серверным OpenGraph, `noindex` и JSON `<script id="mp-initial-state" type="application/json">` для `/@:slug` |
 
-Защита HTTP-слоя: 3-бакетный per-IP rate-limiter (`auth` 10/мин в prod / 60/мин в `DEV_SANDBOX=1` для email OTP, Telegram, OAuth start/callback и sandbox-login; `api` 180/мин; `public/healthz` 600/мин; статика без лимита), экстракторы `AuthUser` (с проверкой scopes API-токенов), `MasterScope` (`WHERE master_id = $1`) и `OperatorScope`, одноразовая привязка OAuth `state` через `HttpOnly` cookie `mp_oauth_nonce`, лимит тела `15 МБ`, внешние security-заголовки (`CSP`, `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), логирование пути без query-параметров и без текста ошибок БД (152-ФЗ).
+Защита HTTP-слоя: 3-бакетный per-IP rate-limiter по доверенному `X-Real-IP` от Nginx (`auth` 10/мин в prod / 60/мин в `DEV_SANDBOX=1`; `api` 180/мин; `public/healthz` 600/мин; статика без лимита), экстракторы `AuthUser` (с проверкой scopes API-токенов), `MasterScope` (`WHERE master_id = $1`, `403` на чужие данные) и `OperatorScope`, привязка OAuth `state` через `HttpOnly` cookie `mp_oauth_nonce`, лимит тела `15 МБ`, внешние security-заголовки (`CSP script-src 'self'`, `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), логирование пути без query-параметров и без текста ошибок БД (152-ФЗ).
 
 ## 4. Таблицы PostgreSQL, миграции и резервное копирование
 
 - `20261229200000_init_meta.sql` — служебная таблица `platform_meta`.
 - `20261229210500_identity.sql` — таблицы `users`, `auth_identities`, `sessions`, `email_otps`, `consent_audit_log`, `api_tokens`.
 - `20261229211500_consent_entry_point.sql` — поле `entry_point` в `consent_audit_log` (FR4) и индекс окна rate-limit `idx_email_otps_rate_window`.
+- `20261229220000_showcase.sql` — таблицы `masters`, `catalog_items` (цены строго в `price_kopeks BIGINT`), `media_assets`.
 - Ежедневное резервное копирование и проверка восстановления (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) (`03:15 UTC`, хранение 14 дней) и еженедельный restore-drill [deploy/scripts/verify-restore.sh](../deploy/scripts/verify-restore.sh) (`03:45 UTC` по воскресеньям, контроль `RTO <= 4 ч`).
 
 ## 5. События SSE и очереди `jobs`
@@ -67,8 +77,8 @@
 | `RUST_LOG` | Уровень структурных JSON-логов (`info,master_platform_server=info`) | Нет |
 | `DEV_SANDBOX` | Тестовый режим (`0` в prod, `1` в CI/dev) | Нет (`0`) |
 | `DATABASE_URL` | Строка подключения PostgreSQL 17/18 (в prod обязательна) | Да (в prod/test) |
-| `APP_SECRET_KEY` | Секрет подписи сессий, OTP и OAuth state (в prod обязателен) | Да |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PUBLIC_BASE_URL`, `BACKUP_S3_URI` | Конфигурация S3-хранилища фото и off-site бэкапов PostgreSQL в РФ | Да (с `E03`) |
+| `APP_SECRET_KEY` | Секрет подписи сессий, OTP и OAuth state (≥ 32 символов, не плейсхолдер; в prod обязателен) | Да |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PUBLIC_BASE_URL`, `BACKUP_S3_URI` | S3-хранилище фото в РФ (SigV4; при отсутствии — fallback в PostgreSQL `media_assets`) и off-site бэкапы | Нет (рекомендуется в prod) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Отправка Email OTP и писем уведомлений | Да (в prod с `E02`) |
 | `VK_CLIENT_ID`, `VK_CLIENT_SECRET`, `YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET` | OAuth2-приложения ВКонтакте ID и Яндекс ID | Нет (опционально) |
 | `TELEGRAM_BOT_TOKEN`, `MAX_BOT_TOKEN` | Токены ботов мессенджеров и Telegram Login | Нет (опционально) |

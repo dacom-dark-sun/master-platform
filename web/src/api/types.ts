@@ -9,3 +9,12 @@ export type RequestOtpResponse = components['schemas']['RequestOtpResponse'];
 export type AuthSessionResponse = components['schemas']['AuthSessionResponse'];
 export type AuthMeResponse = components['schemas']['AuthMeResponse'];
 export type OAuthStartResponse = components['schemas']['OAuthStartResponse'];
+
+export type MasterProfileDto = components['schemas']['MasterProfileDto'];
+export type MasterProfileEnvelope = components['schemas']['MasterProfileEnvelope'];
+export type UpsertMasterProfileRequest = components['schemas']['UpsertMasterProfileRequest'];
+export type CatalogItemDto = components['schemas']['CatalogItemDto'];
+export type UpsertCatalogItemRequest = components['schemas']['UpsertCatalogItemRequest'];
+export type UploadedMediaDto = components['schemas']['UploadedMediaDto'];
+export type PublicMasterDto = components['schemas']['PublicMasterDto'];
+export type PublicStorefrontDto = components['schemas']['PublicStorefrontDto'];

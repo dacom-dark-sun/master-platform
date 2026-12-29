@@ -17,6 +17,11 @@ pub struct AppConfig {
     pub yandex_client_id: Option<String>,
     pub yandex_client_secret: Option<String>,
     pub telegram_bot_token: Option<String>,
+    pub s3_endpoint: Option<String>,
+    pub s3_bucket: Option<String>,
+    pub s3_access_key: Option<String>,
+    pub s3_secret_key: Option<String>,
+    pub s3_public_base_url: Option<String>,
     pub dev_sandbox: bool,
 }
 
@@ -31,6 +36,7 @@ impl fmt::Debug for AppConfig {
             .field("vk_configured", &self.vk_client_id.is_some())
             .field("yandex_configured", &self.yandex_client_id.is_some())
             .field("telegram_configured", &self.telegram_bot_token.is_some())
+            .field("s3_configured", &self.s3_endpoint.is_some())
             .field("dev_sandbox", &self.dev_sandbox)
             .finish()
     }
@@ -103,6 +109,11 @@ impl AppConfig {
             yandex_client_id: opt_env("YANDEX_CLIENT_ID"),
             yandex_client_secret: opt_env("YANDEX_CLIENT_SECRET"),
             telegram_bot_token: opt_env("TELEGRAM_BOT_TOKEN"),
+            s3_endpoint: opt_env("S3_ENDPOINT"),
+            s3_bucket: opt_env("S3_BUCKET"),
+            s3_access_key: opt_env("S3_ACCESS_KEY"),
+            s3_secret_key: opt_env("S3_SECRET_KEY"),
+            s3_public_base_url: opt_env("S3_PUBLIC_BASE_URL"),
             dev_sandbox,
         }
     }

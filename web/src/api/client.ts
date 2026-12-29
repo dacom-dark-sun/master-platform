@@ -3,19 +3,33 @@ import type {
   AuthMeResponse,
   AuthSessionResponse,
   AuthUserDto,
+  CatalogItemDto,
   ConsentRecordDto,
   HealthResponse,
+  MasterProfileDto,
+  MasterProfileEnvelope,
   OAuthStartResponse,
+  PublicStorefrontDto,
   RequestOtpResponse,
+  UploadedMediaDto,
+  UpsertCatalogItemRequest,
+  UpsertMasterProfileRequest,
 } from './types';
 
 export type {
   AuthMeResponse,
   AuthSessionResponse,
   AuthUserDto,
+  CatalogItemDto,
   ConsentRecordDto,
+  MasterProfileDto,
+  MasterProfileEnvelope,
   OAuthStartResponse,
+  PublicStorefrontDto,
   RequestOtpResponse,
+  UploadedMediaDto,
+  UpsertCatalogItemRequest,
+  UpsertMasterProfileRequest,
 };
 
 export class ApiClientError extends Error {
@@ -127,4 +141,61 @@ export function startOAuth(
   return apiRequest<OAuthStartResponse>(
     `/api/v1/auth/oauth/${provider}/start${qs ? `?${qs}` : ''}`
   );
+}
+
+// --- E03 Showcase ---
+
+export function fetchMasterProfile(): Promise<MasterProfileEnvelope> {
+  return apiRequest<MasterProfileEnvelope>('/api/v1/master/profile');
+}
+
+export function saveMasterProfile(
+  payload: UpsertMasterProfileRequest
+): Promise<MasterProfileDto> {
+  return apiRequest<MasterProfileDto>('/api/v1/master/profile', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMasterCatalogItems(): Promise<CatalogItemDto[]> {
+  return apiRequest<CatalogItemDto[]>('/api/v1/master/catalog-items');
+}
+
+export function createMasterCatalogItem(
+  payload: UpsertCatalogItemRequest
+): Promise<CatalogItemDto> {
+  return apiRequest<CatalogItemDto>('/api/v1/master/catalog-items', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateMasterCatalogItem(
+  id: string,
+  payload: UpsertCatalogItemRequest
+): Promise<CatalogItemDto> {
+  return apiRequest<CatalogItemDto>(`/api/v1/master/catalog-items/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteMasterCatalogItem(id: string): Promise<void> {
+  return apiRequest<void>(`/api/v1/master/catalog-items/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function uploadMasterMedia(file: File): Promise<UploadedMediaDto> {
+  const fd = new FormData();
+  fd.append('file', file);
+  return apiRequest<UploadedMediaDto>('/api/v1/master/media', {
+    method: 'POST',
+    body: fd,
+  });
+}
+
+export function fetchPublicStorefront(slug: string): Promise<PublicStorefrontDto> {
+  return apiRequest<PublicStorefrontDto>(`/api/v1/public/masters/${encodeURIComponent(slug)}`);
 }

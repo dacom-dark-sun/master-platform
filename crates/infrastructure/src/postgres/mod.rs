@@ -1,4 +1,5 @@
 pub mod identity;
+pub mod showcase;
 
 use async_trait::async_trait;
 use master_platform_domain::ports::{DatabaseHealth, HealthCheckPort};

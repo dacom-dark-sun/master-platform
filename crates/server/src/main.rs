@@ -1,11 +1,14 @@
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
-use master_platform_domain::ports::HealthCheckPort;
+use master_platform_application::showcase::ShowcaseService;
+use master_platform_domain::ports::{HealthCheckPort, MasterLookupPort};
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
+use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
 use master_platform_infrastructure::postgres::{
     connect_pool, run_migrations, NoopHealthChecker, PgHealthChecker,
 };
+use master_platform_infrastructure::s3::{HybridMediaStorage, NativeImageProcessor, S3Config};
 use master_platform_server::config::AppConfig;
 use master_platform_server::http::{build_router, AppState};
 use std::sync::Arc;
@@ -37,40 +40,78 @@ async fn main() {
         smtp_from: cfg.smtp_from.clone(),
         dev_sandbox: cfg.dev_sandbox,
     });
+    let s3_cfg = match (
+        &cfg.s3_endpoint,
+        &cfg.s3_bucket,
+        &cfg.s3_access_key,
+        &cfg.s3_secret_key,
+    ) {
+        (Some(endpoint), Some(bucket), Some(access_key), Some(secret_key)) => Some(S3Config {
+            endpoint: endpoint.clone(),
+            bucket: bucket.clone(),
+            access_key: access_key.clone(),
+            secret_key: secret_key.clone(),
+            public_base_url: cfg
+                .s3_public_base_url
+                .clone()
+                .unwrap_or_else(|| format!("{}/{}", endpoint.trim_end_matches('/'), bucket)),
+        }),
+        _ => None,
+    };
 
-    let (health_port, identity_svc): (Arc<dyn HealthCheckPort>, Option<Arc<IdentityService>>) =
-        match &cfg.database_url {
-            Some(url) => {
-                let pool = connect_pool(url)
-                    .await
-                    .expect("failed to connect to PostgreSQL");
-                run_migrations(&pool)
-                    .await
-                    .expect("failed to execute embedded sqlx migrations");
-                tracing::info!("PostgreSQL connected and migrations applied");
+    let (health_port, identity_svc, showcase_svc, master_lookup): (
+        Arc<dyn HealthCheckPort>,
+        Option<Arc<IdentityService>>,
+        Option<Arc<ShowcaseService>>,
+        Option<Arc<dyn MasterLookupPort>>,
+    ) = match &cfg.database_url {
+        Some(url) => {
+            let pool = connect_pool(url)
+                .await
+                .expect("failed to connect to PostgreSQL");
+            run_migrations(&pool)
+                .await
+                .expect("failed to execute embedded sqlx migrations");
+            tracing::info!("PostgreSQL connected and migrations applied");
 
-                let identity_repo = Arc::new(PgIdentityRepo::new(pool.clone()));
-                let identity = Arc::new(IdentityService::new(
-                    identity_repo,
-                    email_sender,
-                    crypto.clone(),
-                    cfg.dev_sandbox,
-                ));
-                (Arc::new(PgHealthChecker::new(pool)), Some(identity))
+            let identity_repo = Arc::new(PgIdentityRepo::new(pool.clone()));
+            let identity = Arc::new(IdentityService::new(
+                identity_repo,
+                email_sender,
+                crypto.clone(),
+                cfg.dev_sandbox,
+            ));
+
+            let showcase_repo = Arc::new(PgShowcaseRepo::new(pool.clone()));
+            let image_processor = Arc::new(NativeImageProcessor);
+            let media_storage = Arc::new(HybridMediaStorage::new(pool.clone(), s3_cfg));
+            let showcase = Arc::new(ShowcaseService::new(
+                showcase_repo.clone(),
+                image_processor,
+                media_storage,
+            ));
+
+            (
+                Arc::new(PgHealthChecker::new(pool)),
+                Some(identity),
+                Some(showcase),
+                Some(showcase_repo),
+            )
+        }
+        None => {
+            if !cfg.dev_sandbox {
+                panic!("DATABASE_URL is required when DEV_SANDBOX=0");
             }
-            None => {
-                if !cfg.dev_sandbox {
-                    panic!("DATABASE_URL is required when DEV_SANDBOX=0");
-                }
-                tracing::warn!("DATABASE_URL is not set; starting in DEV_SANDBOX smoke mode");
-                (Arc::new(NoopHealthChecker), None)
-            }
-        };
+            tracing::warn!("DATABASE_URL is not set; starting in DEV_SANDBOX smoke mode");
+            (Arc::new(NoopHealthChecker), None, None, None)
+        }
+    };
 
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(health_port, cfg.dev_sandbox)),
         identity: identity_svc,
-        master_lookup: None,
+        showcase: showcase_svc,
+        master_lookup,
         crypto,
         oauth,
         public_url: cfg.public_url.clone(),
@@ -99,7 +140,7 @@ async fn shutdown_signal() {
     #[cfg(unix)]
     let terminate = async {
         if let Ok(mut sig) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            tokio::signal::unix::signal(tokio::signal::SignalKind::terminate())
         {
             sig.recv().await;
         }

@@ -1,0 +1,747 @@
+<template>
+  <AppShell title="Профиль и настройки" mode="master">
+    <div v-if="auth.user" class="settings-stack">
+      <p v-if="pageError" class="feedback is-error" role="alert">{{ pageError }}</p>
+      <p v-if="pageSuccess" class="feedback is-ok" role="status">{{ pageSuccess }}</p>
+
+      <!-- 1. Единый аккаунт -->
+      <section class="card">
+        <div class="profile-head">
+          <div>
+            <h1 class="page-title">{{ auth.user.display_name }}</h1>
+            <p class="page-sub">Единый аккаунт платформы · <span class="num">0 %</span> комиссии</p>
+          </div>
+          <StatusBadge
+            :tone="auth.user.email_verified ? 'jade' : 'warn'"
+            :shape="auth.user.email_verified ? 'check' : 'dot'"
+          >
+            {{ auth.user.email_verified ? 'Почта подтверждена' : 'Почта не подтверждена' }}
+          </StatusBadge>
+        </div>
+
+        <dl class="meta-grid">
+          <div class="meta-row">
+            <dt>Электронная почта</dt>
+            <dd>{{ auth.user.email ?? 'Не указана' }}</dd>
+          </div>
+          <div class="meta-row">
+            <dt>Роль в системе</dt>
+            <dd>{{ auth.user.role === 'operator' ? 'Оператор платформы' : 'Мастер и клиент' }}</dd>
+          </div>
+        </dl>
+
+        <div class="account-actions">
+          <BaseButton variant="secondary" size="sm" @click="handleLogout">
+            Выйти из аккаунта
+          </BaseButton>
+        </div>
+      </section>
+
+      <!-- 2. Настройки витрины, оплаты, получения и бонусного баланса (единый экран без каталога модулей) -->
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">Настройки витрины и приёма заявок</h2>
+          <p class="section-sub">
+            Все параметры витрины, прямых реквизитов, самовывоза, доставки и&nbsp;бонусных баллов управляются в&nbsp;одном месте.
+          </p>
+        </div>
+
+        <form class="form-grid" @submit.prevent="handleSaveMasterSettings">
+          <div class="two-cols">
+            <label class="field">
+              <span class="field-label">Название витрины</span>
+              <input v-model.trim="settingsForm.display_name" type="text" maxlength="80" required class="input" />
+            </label>
+            <label class="field">
+              <span class="field-label">Адрес витрины (/@slug)</span>
+              <input v-model.trim="settingsForm.slug" type="text" maxlength="48" required class="input" />
+            </label>
+          </div>
+
+          <div class="two-cols">
+            <label class="field">
+              <span class="field-label">Направление</span>
+              <input v-model.trim="settingsForm.specialty" type="text" maxlength="120" class="input" />
+            </label>
+            <label class="field">
+              <span class="field-label">Город</span>
+              <input v-model.trim="settingsForm.city" type="text" maxlength="80" class="input" />
+            </label>
+          </div>
+
+          <label class="field">
+            <span class="field-label">О мастерской</span>
+            <textarea v-model.trim="settingsForm.bio" rows="2" maxlength="1000" class="input textarea"></textarea>
+          </label>
+
+          <div class="group-divider">Видимость и поисковая индексация</div>
+          <div class="toggle-grid">
+            <label class="check-row">
+              <input v-model="settingsForm.is_published" type="checkbox" class="check-input" />
+              <span class="check-text">Витрина открыта по прямой ссылке</span>
+            </label>
+            <label class="check-row">
+              <input v-model="settingsForm.is_indexed" type="checkbox" class="check-input" />
+              <span class="check-text">Разрешить индексацию в поиске (Яндекс / Google)</span>
+            </label>
+            <label class="check-row">
+              <input v-model="settingsForm.require_client_email" type="checkbox" class="check-input" />
+              <span class="check-text">Запрашивать email клиента при регистрации</span>
+            </label>
+          </div>
+
+          <div class="group-divider">Прямая оплата на реквизиты мастера (0 % комиссии)</div>
+          <div class="two-cols">
+            <label class="field">
+              <span class="field-label">Телефон для СБП</span>
+              <input v-model.trim="settingsForm.payment_sbp_phone" type="text" placeholder="+7 999 000-00-00" class="input num" />
+            </label>
+            <label class="field">
+              <span class="field-label">Банк или карта/счёт</span>
+              <input v-model.trim="settingsForm.payment_card_hint" type="text" placeholder="Т-Банк · Анна С." class="input" />
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">Комментарий к оплате</span>
+            <input v-model.trim="settingsForm.payment_note" type="text" placeholder="После перевода нажмите «Я оплатил»" class="input" />
+          </label>
+          <label class="check-row">
+            <input v-model="settingsForm.kopek_hint_enabled" type="checkbox" class="check-input" />
+            <span class="check-text">Добавлять подсказку копеек к сумме для удобной ручной сверки</span>
+          </label>
+
+          <div class="group-divider">Самовывоз и доставка</div>
+          <label class="check-row">
+            <input v-model="settingsForm.pickup_enabled" type="checkbox" class="check-input" />
+            <span class="check-text">Доступен самовывоз</span>
+          </label>
+          <div v-if="settingsForm.pickup_enabled" class="two-cols">
+            <label class="field">
+              <span class="field-label">Адрес самовывоза</span>
+              <input v-model.trim="settingsForm.pickup_address" type="text" placeholder="ул. Покровка, 14" class="input" />
+            </label>
+            <label class="field">
+              <span class="field-label">График и контакт для договорённости</span>
+              <input v-model.trim="settingsForm.pickup_schedule" type="text" placeholder="Вт–Сб 12:00–20:00, тел. +7..." class="input" />
+            </label>
+          </div>
+          <div class="toggle-grid">
+            <label class="check-row">
+              <input v-model="settingsForm.delivery_cdek_enabled" type="checkbox" class="check-input" />
+              <span class="check-text">СДЭК (доставка оплачивается отдельно при получении)</span>
+            </label>
+            <label class="check-row">
+              <input v-model="settingsForm.delivery_post_enabled" type="checkbox" class="check-input" />
+              <span class="check-text">Почта России (доставка оплачивается отдельно при получении)</span>
+            </label>
+          </div>
+
+          <div class="group-divider">Бонусный баланс мастера</div>
+          <label class="check-row">
+            <input v-model="settingsForm.bonus_enabled" type="checkbox" class="check-input" />
+            <span class="check-text">Включить локальные бонусные баллы мастера</span>
+          </label>
+          <div v-if="settingsForm.bonus_enabled" class="three-cols">
+            <label class="field">
+              <span class="field-label">Приветственные баллы</span>
+              <input v-model.number="settingsForm.bonus_welcome_points" type="number" min="0" max="10000" class="input num" />
+            </label>
+            <label class="field">
+              <span class="field-label">Начисление с покупки, %</span>
+              <input v-model.number="settingsForm.bonus_percent" type="number" min="0" max="30" class="input num" />
+            </label>
+            <label class="field">
+              <span class="field-label">Макс. списание, %</span>
+              <input v-model.number="settingsForm.bonus_max_redeem_percent" type="number" min="0" max="50" class="input num" />
+            </label>
+          </div>
+
+          <div class="form-actions">
+            <BaseButton variant="primary" size="md" type="submit" :disabled="savingSettings">
+              {{ savingSettings ? 'Сохраняем...' : 'Сохранить настройки' }}
+            </BaseButton>
+          </div>
+        </form>
+      </section>
+
+      <!-- 3. Согласия и защита данных (152-ФЗ РФ) -->
+      <section class="card">
+        <h2 class="section-title">Согласия и защита данных <span class="nowrap">(152&#8209;ФЗ&nbsp;РФ)</span></h2>
+        <p class="section-sub">
+          Согласия фиксируются с датой, версией документа и точкой входа. Анонсы мастеров можно отключить в&nbsp;один клик.
+        </p>
+
+        <div class="consent-toggle-row">
+          <div class="ct-copy">
+            <div class="ct-title">Короткие анонсы от мастеров</div>
+            <div class="ct-desc">Уведомления о новых изделиях и мастер-классах</div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="marketingGranted"
+            class="switch-btn"
+            :class="{ 'is-on': marketingGranted }"
+            @click="toggleMarketingConsent"
+          >
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span class="switch-text">{{ marketingGranted ? 'Вкл' : 'Выкл' }}</span>
+          </button>
+        </div>
+
+        <ul class="consent-log">
+          <li v-for="c in auth.consents" :key="c.id" class="consent-item">
+            <div class="ci-meta">
+              <span class="ci-name">
+                {{ c.consent_type === 'pdn_152fz' ? 'Обработка ПДн (152-ФЗ)' : 'Анонсы мастеров' }}
+              </span>
+              <span class="ci-sub num">{{ formatConsentDate(c.created_at) }}</span>
+              <span class="ci-sub">{{ c.document_version }} · {{ formatEntryPoint(c.entry_point) }}</span>
+            </div>
+            <StatusBadge :tone="c.granted ? 'jade' : 'neutral'" :shape="c.granted ? 'check' : 'dot'">
+              {{ c.granted ? 'Подтверждено' : 'Отозвано' }}
+            </StatusBadge>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 4. Смена или подтверждение почты -->
+      <section class="card">
+        <h2 class="section-title">Смена или подтверждение почты</h2>
+        <form class="inline-form" @submit.prevent="handleEmailStep">
+          <input
+            v-model.trim="newEmail"
+            type="email"
+            required
+            placeholder="new-email@example.ru"
+            class="input"
+          />
+          <input
+            v-if="emailStep === 'confirm'"
+            v-model.trim="confirmCode"
+            type="text"
+            inputmode="numeric"
+            maxlength="6"
+            required
+            placeholder="6-значный код"
+            class="input num"
+          />
+          <BaseButton variant="secondary" size="md" type="submit">
+            {{ emailStep === 'request' ? 'Отправить код' : 'Подтвердить почту' }}
+          </BaseButton>
+        </form>
+        <p v-if="emailMessage" class="feedback">{{ emailMessage }}</p>
+      </section>
+    </div>
+  </AppShell>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { ApiClientError } from '../../api/client';
+import { useAuthStore } from '../../stores/authStore';
+import { useShowcaseStore } from '../../stores/showcaseStore';
+import AppShell from '../../ui/components/AppShell.vue';
+import BaseButton from '../../ui/components/BaseButton.vue';
+import StatusBadge from '../../ui/components/StatusBadge.vue';
+
+const router = useRouter();
+const auth = useAuthStore();
+const showcase = useShowcaseStore();
+
+const newEmail = ref('');
+const confirmCode = ref('');
+const emailStep = ref<'request' | 'confirm'>('request');
+const emailMessage = ref('');
+const pageError = ref('');
+const pageSuccess = ref('');
+const savingSettings = ref(false);
+
+const settingsForm = reactive({
+  slug: '',
+  display_name: '',
+  specialty: '',
+  bio: '',
+  city: '',
+  is_indexed: true,
+  is_published: true,
+  payment_sbp_phone: '',
+  payment_card_hint: '',
+  payment_note: '',
+  kopek_hint_enabled: false,
+  pickup_enabled: true,
+  pickup_address: '',
+  pickup_schedule: '',
+  pickup_contact: '',
+  delivery_cdek_enabled: true,
+  delivery_post_enabled: true,
+  bonus_enabled: true,
+  bonus_welcome_points: 100,
+  bonus_percent: 5,
+  bonus_max_redeem_percent: 30,
+  require_client_email: false,
+});
+
+const marketingGranted = computed(() => {
+  const latest = auth.consents.find((c) => c.consent_type === 'marketing_announcements');
+  return latest ? latest.granted : false;
+});
+
+const dateFormatter = new Intl.DateTimeFormat('ru-RU', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+function formatConsentDate(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : dateFormatter.format(d);
+}
+
+const ENTRY_POINT_LABELS: Record<string, string> = {
+  email_otp_login: 'вход по коду на почту',
+  email_otp_registration: 'регистрация по коду на почту',
+  account_settings: 'настройки аккаунта',
+  oauth_vk: 'вход через ВКонтакте ID',
+  oauth_yandex: 'вход через Яндекс ID',
+  telegram_login: 'вход через Telegram',
+  dev_sandbox: 'тестовый вход',
+};
+
+function formatEntryPoint(raw: string): string {
+  return ENTRY_POINT_LABELS[raw] ?? 'личный кабинет';
+}
+
+function hydrateSettingsFromStore() {
+  const p = showcase.profile;
+  if (!p) {
+    settingsForm.display_name = auth.user?.display_name ?? '';
+    return;
+  }
+  settingsForm.slug = p.slug;
+  settingsForm.display_name = p.display_name;
+  settingsForm.specialty = p.specialty;
+  settingsForm.bio = p.bio;
+  settingsForm.city = p.city;
+  settingsForm.is_indexed = p.is_indexed;
+  settingsForm.is_published = p.is_published;
+  settingsForm.payment_sbp_phone = p.payment_sbp_phone ?? '';
+  settingsForm.payment_card_hint = p.payment_card_hint ?? '';
+  settingsForm.payment_note = p.payment_note;
+  settingsForm.kopek_hint_enabled = p.kopek_hint_enabled;
+  settingsForm.pickup_enabled = p.pickup_enabled;
+  settingsForm.pickup_address = p.pickup_address;
+  settingsForm.pickup_schedule = p.pickup_schedule;
+  settingsForm.pickup_contact = p.pickup_contact;
+  settingsForm.delivery_cdek_enabled = p.delivery_cdek_enabled;
+  settingsForm.delivery_post_enabled = p.delivery_post_enabled;
+  settingsForm.bonus_enabled = p.bonus_enabled;
+  settingsForm.bonus_welcome_points = p.bonus_welcome_points;
+  settingsForm.bonus_percent = p.bonus_percent;
+  settingsForm.bonus_max_redeem_percent = p.bonus_max_redeem_percent;
+  settingsForm.require_client_email = p.require_client_email;
+}
+
+async function handleSaveMasterSettings() {
+  pageError.value = '';
+  pageSuccess.value = '';
+  savingSettings.value = true;
+  try {
+    await showcase.upsertProfile({
+      slug: settingsForm.slug,
+      display_name: settingsForm.display_name,
+      specialty: settingsForm.specialty,
+      bio: settingsForm.bio,
+      city: settingsForm.city,
+      avatar_url: showcase.profile?.avatar_url ?? null,
+      is_indexed: settingsForm.is_indexed,
+      is_published: settingsForm.is_published,
+      payment_sbp_phone: settingsForm.payment_sbp_phone || null,
+      payment_card_hint: settingsForm.payment_card_hint || null,
+      payment_qr_url: showcase.profile?.payment_qr_url ?? null,
+      payment_link: showcase.profile?.payment_link ?? null,
+      payment_note: settingsForm.payment_note,
+      kopek_hint_enabled: settingsForm.kopek_hint_enabled,
+      pickup_enabled: settingsForm.pickup_enabled,
+      pickup_address: settingsForm.pickup_address,
+      pickup_schedule: settingsForm.pickup_schedule,
+      pickup_contact: settingsForm.pickup_contact,
+      delivery_cdek_enabled: settingsForm.delivery_cdek_enabled,
+      delivery_post_enabled: settingsForm.delivery_post_enabled,
+      bonus_enabled: settingsForm.bonus_enabled,
+      bonus_welcome_points: Number(settingsForm.bonus_welcome_points) || 0,
+      bonus_percent: Number(settingsForm.bonus_percent) || 0,
+      bonus_max_redeem_percent: Number(settingsForm.bonus_max_redeem_percent) || 0,
+      require_client_email: settingsForm.require_client_email,
+    });
+    pageSuccess.value = 'Настройки витрины сохранены';
+  } catch (err) {
+    pageError.value = err instanceof ApiClientError ? err.message : 'Не удалось сохранить настройки';
+  } finally {
+    savingSettings.value = false;
+  }
+}
+
+async function toggleMarketingConsent() {
+  pageError.value = '';
+  try {
+    await auth.updateConsent('marketing_announcements', !marketingGranted.value);
+  } catch (err) {
+    pageError.value = err instanceof ApiClientError ? err.message : 'Не удалось обновить согласие';
+  }
+}
+
+async function handleEmailStep() {
+  emailMessage.value = '';
+  try {
+    if (emailStep.value === 'request') {
+      const res = await auth.sendOtp(newEmail.value, 'verify_email');
+      emailStep.value = 'confirm';
+      emailMessage.value = res.sandbox_code
+        ? `Код отправлен (тест: ${res.sandbox_code})`
+        : 'Одноразовый код отправлен на указанную почту';
+    } else {
+      await auth.confirmEmail(newEmail.value, confirmCode.value);
+      emailStep.value = 'request';
+      confirmCode.value = '';
+      emailMessage.value = 'Электронная почта подтверждена';
+    }
+  } catch (err) {
+    emailMessage.value = err instanceof ApiClientError ? err.message : 'Ошибка подтверждения почты';
+  }
+}
+
+async function handleLogout() {
+  try {
+    await auth.logout();
+  } finally {
+    showcase.reset();
+    await router.push('/login');
+  }
+}
+
+onMounted(async () => {
+  if (!auth.initialized) {
+    const ok = await auth.loadSession();
+    if (!ok) {
+      await router.replace('/login');
+      return;
+    }
+  }
+  if (auth.user) {
+    await showcase.loadMasterWorkspace();
+    hydrateSettingsFromStore();
+  }
+});
+</script>
+
+<style scoped>
+.settings-stack {
+  max-width: 820px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-l);
+  padding: 20px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.profile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.page-title {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.page-sub,
+.section-sub {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.section-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.meta-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.meta-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+}
+
+@media (min-width: 480px) {
+  .meta-row {
+    flex-direction: row;
+    justify-content: space-between;
+    gap: 12px;
+  }
+}
+
+.meta-row dt {
+  color: var(--ink-3);
+}
+
+.meta-row dd {
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.account-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.two-cols {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.three-cols {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+@media (min-width: 560px) {
+  .two-cols {
+    grid-template-columns: 1fr 1fr;
+  }
+  .three-cols {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-size: 14.5px;
+}
+
+.textarea {
+  padding: 10px 14px;
+  resize: vertical;
+}
+
+.group-divider {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.toggle-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.check-input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--jade);
+  flex-shrink: 0;
+}
+
+.check-text {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+}
+
+.consent-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: var(--r-s);
+  background: var(--surface-muted);
+}
+
+.ct-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.ct-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.ct-desc {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: var(--r-s);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.switch-track {
+  width: 40px;
+  height: 24px;
+  border-radius: var(--r-pill);
+  background: var(--ink-3);
+  padding: 3px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.switch-btn.is-on .switch-track {
+  background: var(--jade);
+  justify-content: flex-end;
+}
+
+.switch-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+.switch-btn.is-on .switch-thumb {
+  background: var(--on-jade);
+}
+
+.consent-log {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.consent-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13.5px;
+}
+
+.ci-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ci-sub {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .inline-form {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
+.feedback {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.feedback.is-error {
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.feedback.is-ok {
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  background: var(--jade-tint);
+  color: var(--jade-ink);
+  font-weight: 600;
+}
+</style>

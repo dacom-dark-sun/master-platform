@@ -13,12 +13,20 @@ use crate::http::routes::auth::{
     VerifyOtpRequest,
 };
 use crate::http::routes::health::{healthz, metrics, HealthResponse};
+use crate::http::routes::showcase::{
+    create_catalog_item, delete_catalog_item, get_media_asset, get_my_master_profile,
+    get_public_storefront, list_my_catalog_items, update_catalog_item, upload_master_media,
+    upsert_my_master_profile, CatalogItemDto, MasterProfileDto, MasterProfileEnvelope,
+    PublicMasterDto, PublicStorefrontDto, UploadedMediaDto, UpsertCatalogItemRequest,
+    UpsertMasterProfileRequest,
+};
 use crate::web_embed;
 use axum::middleware;
-use axum::routing::{any, get, post};
+use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::showcase::ShowcaseService;
 use master_platform_domain::ports::MasterLookupPort;
 use master_platform_domain::DomainError;
 use master_platform_infrastructure::auth::{AppCrypto, OAuthClient};
@@ -33,6 +41,7 @@ use utoipa::OpenApi;
 pub struct AppState {
     pub check_health: Arc<CheckHealth>,
     pub identity: Option<Arc<IdentityService>>,
+    pub showcase: Option<Arc<ShowcaseService>>,
     pub master_lookup: Option<Arc<dyn MasterLookupPort>>,
     pub crypto: Arc<AppCrypto>,
     pub oauth: Arc<OAuthClient>,
@@ -60,7 +69,16 @@ pub struct AppState {
         routes::auth::sandbox_login,
         routes::auth::get_me,
         routes::auth::logout,
-        routes::auth::record_consent
+        routes::auth::record_consent,
+        routes::showcase::get_my_master_profile,
+        routes::showcase::upsert_my_master_profile,
+        routes::showcase::list_my_catalog_items,
+        routes::showcase::create_catalog_item,
+        routes::showcase::update_catalog_item,
+        routes::showcase::delete_catalog_item,
+        routes::showcase::upload_master_media,
+        routes::showcase::get_media_asset,
+        routes::showcase::get_public_storefront
     ),
     components(schemas(
         HealthResponse,
@@ -77,7 +95,15 @@ pub struct AppState {
         RecordConsentRequest,
         TelegramLoginRequest,
         OAuthStartResponse,
-        SandboxLoginRequest
+        SandboxLoginRequest,
+        MasterProfileDto,
+        MasterProfileEnvelope,
+        UpsertMasterProfileRequest,
+        CatalogItemDto,
+        UpsertCatalogItemRequest,
+        UploadedMediaDto,
+        PublicMasterDto,
+        PublicStorefrontDto
     ))
 )]
 pub struct ApiDoc;
@@ -120,6 +146,21 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/auth/me", get(get_me))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/consents", post(record_consent))
+        .route(
+            "/api/v1/master/profile",
+            get(get_my_master_profile).put(upsert_my_master_profile),
+        )
+        .route(
+            "/api/v1/master/catalog-items",
+            get(list_my_catalog_items).post(create_catalog_item),
+        )
+        .route(
+            "/api/v1/master/catalog-items/{id}",
+            put(update_catalog_item).delete(delete_catalog_item),
+        )
+        .route("/api/v1/master/media", post(upload_master_media))
+        .route("/api/v1/media/{id}", get(get_media_asset))
+        .route("/api/v1/public/masters/{slug}", get(get_public_storefront))
         .route("/api", any(api_not_found))
         .route("/api/{*rest}", any(api_not_found))
         .fallback(web_embed::static_or_spa)

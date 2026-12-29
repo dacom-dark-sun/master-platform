@@ -3,9 +3,12 @@ use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::showcase::ShowcaseService;
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
+use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
 use master_platform_infrastructure::postgres::NoopHealthChecker;
+use master_platform_infrastructure::s3::{HybridMediaStorage, NativeImageProcessor};
 use master_platform_server::http::{build_router, AppState};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -14,6 +17,7 @@ fn test_router(dev_sandbox: bool) -> axum::Router {
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(Arc::new(NoopHealthChecker), dev_sandbox)),
         identity: None,
+        showcase: None,
         master_lookup: None,
         crypto: Arc::new(AppCrypto::new(b"test-secret-key-for-smoke".to_vec())),
         oauth: Arc::new(OAuthClient::new(None, None, None, None)),
@@ -149,13 +153,21 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         true,
     ));
 
+    let showcase_repo = Arc::new(PgShowcaseRepo::new(pool.clone()));
+    let showcase = Arc::new(ShowcaseService::new(
+        showcase_repo.clone(),
+        Arc::new(NativeImageProcessor),
+        Arc::new(HybridMediaStorage::new(pool.clone(), None)),
+    ));
+
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(
             Arc::new(master_platform_infrastructure::postgres::PgHealthChecker::new(pool)),
             false,
         )),
         identity: Some(identity),
-        master_lookup: None,
+        showcase: Some(showcase),
+        master_lookup: Some(showcase_repo),
         crypto,
         oauth: Arc::new(OAuthClient::new(None, None, None, None)),
         public_url: "http://127.0.0.1:8085".to_string(),
@@ -385,4 +397,214 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         .await
         .unwrap();
     assert_eq!(cb_without_cookie.status(), StatusCode::FORBIDDEN);
+
+    // 9. E03: Два мастера, витрина /@slug, загрузка фото WebP, SEO/noindex и 403 на чужую позицию
+    let m1_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/sandbox-login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "email": format!("m1-{}@example.ru", uuid::Uuid::now_v7()),
+                        "display_name": "Анна Керамика"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(m1_login.status(), StatusCode::OK);
+    let m1_cookie = m1_login
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let m2_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/sandbox-login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "email": format!("m2-{}@example.ru", uuid::Uuid::now_v7()),
+                        "display_name": "Дмитрий Дерево"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(m2_login.status(), StatusCode::OK);
+    let m2_cookie = m2_login
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let slug1 = format!("anna-{}", &uuid::Uuid::now_v7().simple().to_string()[..8]);
+    let slug2 = format!("dmitry-{}", &uuid::Uuid::now_v7().simple().to_string()[..8]);
+
+    let p1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/v1/master/profile")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "slug": slug1,
+                        "display_name": "Мастерская Анны",
+                        "specialty": "Авторская керамика",
+                        "bio": "Ручная лепка и гончарный круг",
+                        "city": "Москва",
+                        "is_indexed": true,
+                        "is_published": true,
+                        "pickup_enabled": true,
+                        "pickup_address": "ул. Покровка, 14",
+                        "pickup_schedule": "Вт–Сб 12:00–20:00",
+                        "pickup_contact": "+7 999 000-11-22",
+                        "delivery_cdek_enabled": true,
+                        "delivery_post_enabled": true,
+                        "bonus_enabled": true,
+                        "bonus_welcome_points": 200,
+                        "bonus_percent": 7,
+                        "bonus_max_redeem_percent": 30
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(p1.status(), StatusCode::OK);
+
+    let p2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/v1/master/profile")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m2_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "slug": slug2,
+                        "display_name": "Столярная Дмитрия",
+                        "is_indexed": false,
+                        "is_published": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(p2.status(), StatusCode::OK);
+
+    // Создаём позицию у мастера 1.
+    let created_item = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/catalog-items")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "category": "ready",
+                        "title": "Кружка из каменной массы",
+                        "description": "Обжиг 1220 °C, объём 320 мл",
+                        "price_kopeks": 280000,
+                        "prepay_mode": "percent",
+                        "prepay_value": 30,
+                        "duration_label": "В наличии",
+                        "photos": [],
+                        "is_active": true,
+                        "sort_order": 0
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created_item.status(), StatusCode::CREATED);
+    let item_body = created_item.into_body().collect().await.unwrap().to_bytes();
+    let item_json: serde_json::Value = serde_json::from_slice(&item_body).unwrap();
+    let item_id = item_json["id"].as_str().unwrap().to_string();
+
+    // Мастер 2 пытается удалить позицию мастера 1 -> 403 Forbidden (тенантная изоляция).
+    let foreign_delete = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/v1/master/catalog-items/{item_id}"))
+                .header(header::COOKIE, &m2_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign_delete.status(), StatusCode::FORBIDDEN);
+
+    // Публичная витрина /@slug1 открывается без авторизации с реальным OG и без noindex.
+    let pub_html1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/@{slug1}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pub_html1.status(), StatusCode::OK);
+    let html1 = String::from_utf8(
+        pub_html1.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
+    .unwrap();
+    assert!(html1.contains("Мастерская Анны"));
+    assert!(html1.contains("id=\"mp-initial-state\""));
+    assert!(!html1.contains("noindex, nofollow"));
+
+    // Публичная витрина /@slug2 с is_indexed=false отдаёт noindex, nofollow.
+    let pub_html2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/@{slug2}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pub_html2.status(), StatusCode::OK);
+    let html2 = String::from_utf8(
+        pub_html2.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
+    .unwrap();
+    assert!(html2.contains("Столярная Дмитрия"));
+    assert!(html2.contains("noindex, nofollow"));
 }

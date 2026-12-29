@@ -1,6 +1,7 @@
 pub mod crm;
 pub mod health;
 pub mod identity;
+pub mod showcase;
 pub mod messaging;
 pub mod operator;
 pub mod orders;
