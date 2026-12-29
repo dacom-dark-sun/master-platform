@@ -1663,6 +1663,8 @@ export interface operations {
         parameters: {
             query?: {
                 status?: string | null;
+                payment_state?: string | null;
+                q?: string | null;
                 cursor?: string | null;
                 limit?: number | null;
             };
