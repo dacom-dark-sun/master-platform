@@ -542,6 +542,29 @@
         }
       }
     },
+    "/api/v1/client/masters": {
+      "get": {
+        "tags": [
+          "crm"
+        ],
+        "operationId": "list_client_masters",
+        "responses": {
+          "200": {
+            "description": "Личный список «Мои мастера» с локальными бонусными балансами",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClientMasterSummaryDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/client/orders": {
       "get": {
         "tags": [
@@ -942,6 +965,277 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/master/clients": {
+      "get": {
+        "tags": [
+          "crm"
+        ],
+        "operationId": "list_master_clients",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "source_qr_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Список клиентов мастера (cursor-пагинация, WHERE master_id = $1)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterClientListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "crm"
+        ],
+        "operationId": "create_master_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMasterClientRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Клиент добавлен в CRM мастера",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterClientDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Клиент с таким контактом уже существует"
+          }
+        }
+      }
+    },
+    "/api/v1/master/clients/export": {
+      "get": {
+        "tags": [
+          "crm"
+        ],
+        "operationId": "export_master_clients",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Выгрузка клиентской базы мастера в CSV (UTF-8 BOM) или XLSX"
+          }
+        }
+      }
+    },
+    "/api/v1/master/clients/{id}": {
+      "patch": {
+        "tags": [
+          "crm"
+        ],
+        "operationId": "update_master_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор карточки клиента",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMasterClientRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Карточка клиента обновлена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterClientDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой клиент"
+          }
+        }
+      }
+    },
+    "/api/v1/master/clients/{id}/bonuses": {
+      "get": {
+        "tags": [
+          "crm"
+        ],
+        "operationId": "list_client_bonuses",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор карточки клиента",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "История бонусных операций клиента (cursor-пагинация)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BonusLedgerListResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой клиент"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "crm"
+        ],
+        "operationId": "adjust_client_bonuses",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор карточки клиента",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustBonusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Бонусная операция выполнена транзакционно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BonusEntryDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой клиент"
           }
         }
       }
@@ -1749,6 +2043,22 @@
   },
   "components": {
     "schemas": {
+      "AdjustBonusRequest": {
+        "type": "object",
+        "required": [
+          "delta_points",
+          "reason"
+        ],
+        "properties": {
+          "delta_points": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
       "ApiErrorBody": {
         "type": "object",
         "required": [
@@ -1850,6 +2160,69 @@
           }
         }
       },
+      "BonusEntryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "client_id",
+          "delta_points",
+          "balance_after",
+          "reason",
+          "created_at"
+        ],
+        "properties": {
+          "balance_after": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "delta_points": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "BonusLedgerListResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BonusEntryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CatalogItemDto": {
         "type": "object",
         "required": [
@@ -1923,6 +2296,80 @@
           }
         }
       },
+      "ClientMasterSummaryDto": {
+        "type": "object",
+        "required": [
+          "client_id",
+          "master_id",
+          "master_slug",
+          "master_display_name",
+          "master_specialty",
+          "master_city",
+          "bonus_enabled",
+          "bonus_max_redeem_percent",
+          "bonus_balance",
+          "orders_count",
+          "total_spent_kopeks",
+          "source_label"
+        ],
+        "properties": {
+          "bonus_balance": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "bonus_enabled": {
+            "type": "boolean"
+          },
+          "bonus_max_redeem_percent": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_order_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "master_avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "master_city": {
+            "type": "string"
+          },
+          "master_display_name": {
+            "type": "string"
+          },
+          "master_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "master_slug": {
+            "type": "string"
+          },
+          "master_specialty": {
+            "type": "string"
+          },
+          "orders_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "source_label": {
+            "type": "string"
+          },
+          "total_spent_kopeks": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ConfirmEmailRequest": {
         "type": "object",
         "required": [
@@ -1986,6 +2433,39 @@
           },
           "id": {
             "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CreateMasterClientRequest": {
+        "type": "object",
+        "required": [
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_qr_id": {
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           }
         }
@@ -2079,6 +2559,113 @@
         "type": "object",
         "properties": {
           "receipt_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "MasterClientDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "master_id",
+          "display_name",
+          "source_label",
+          "notes",
+          "bonus_balance",
+          "orders_count",
+          "total_spent_kopeks",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "bonus_balance": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_order_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "master_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "orders_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_label": {
+            "type": "string"
+          },
+          "source_qr_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "total_spent_kopeks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "MasterClientListResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MasterClientDto"
+            }
+          },
+          "next_cursor": {
             "type": [
               "string",
               "null"
@@ -2804,6 +3391,26 @@
             ]
           },
           "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateMasterClientRequest": {
+        "type": "object",
+        "required": [
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "phone": {
             "type": [
               "string",
               "null"

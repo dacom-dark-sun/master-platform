@@ -164,6 +164,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/client/masters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_client_masters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/client/orders": {
         parameters: {
             query?: never;
@@ -271,6 +287,70 @@ export interface paths {
         put: operations["update_catalog_item"];
         post?: never;
         delete: operations["delete_catalog_item"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_master_clients"];
+        put?: never;
+        post: operations["create_master_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/clients/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["export_master_clients"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/clients/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_master_client"];
+        trace?: never;
+    };
+    "/api/v1/master/clients/{id}/bonuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_client_bonuses"];
+        put?: never;
+        post: operations["adjust_client_bonuses"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -536,6 +616,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AdjustBonusRequest: {
+            /** Format: int32 */
+            delta_points: number;
+            reason: string;
+        };
         ApiErrorBody: {
             code: string;
             message: string;
@@ -563,6 +648,25 @@ export interface components {
             id: string;
             role: string;
         };
+        BonusEntryDto: {
+            /** Format: int32 */
+            balance_after: number;
+            /** Format: uuid */
+            client_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            delta_points: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            order_id?: string | null;
+            reason: string;
+        };
+        BonusLedgerListResponse: {
+            items: components["schemas"]["BonusEntryDto"][];
+            next_cursor?: string | null;
+        };
         CatalogItemDto: {
             category: string;
             /** Format: date-time */
@@ -585,6 +689,29 @@ export interface components {
             title: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        ClientMasterSummaryDto: {
+            /** Format: int32 */
+            bonus_balance: number;
+            bonus_enabled: boolean;
+            /** Format: int32 */
+            bonus_max_redeem_percent: number;
+            /** Format: uuid */
+            client_id: string;
+            /** Format: date-time */
+            last_order_at?: string | null;
+            master_avatar_url?: string | null;
+            master_city: string;
+            master_display_name: string;
+            /** Format: uuid */
+            master_id: string;
+            master_slug: string;
+            master_specialty: string;
+            /** Format: int32 */
+            orders_count: number;
+            source_label: string;
+            /** Format: int64 */
+            total_spent_kopeks: number;
         };
         ConfirmEmailRequest: {
             code: string;
@@ -612,6 +739,14 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        CreateMasterClientRequest: {
+            display_name: string;
+            email?: string | null;
+            notes?: string;
+            phone?: string | null;
+            /** Format: uuid */
+            source_qr_id?: string | null;
+        };
         CreateOrderRequest: {
             /** Format: int32 */
             bonus_used_points?: number;
@@ -638,6 +773,37 @@ export interface components {
         };
         MarkPaidRequest: {
             receipt_url?: string | null;
+        };
+        MasterClientDto: {
+            /** Format: int32 */
+            bonus_balance: number;
+            /** Format: date-time */
+            created_at: string;
+            display_name: string;
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_order_at?: string | null;
+            /** Format: uuid */
+            master_id: string;
+            notes: string;
+            /** Format: int32 */
+            orders_count: number;
+            phone?: string | null;
+            source_label: string;
+            /** Format: uuid */
+            source_qr_id?: string | null;
+            /** Format: int64 */
+            total_spent_kopeks: number;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: uuid */
+            user_id?: string | null;
+        };
+        MasterClientListResponse: {
+            items: components["schemas"]["MasterClientDto"][];
+            next_cursor?: string | null;
         };
         MasterProfileDto: {
             avatar_url?: string | null;
@@ -833,6 +999,11 @@ export interface components {
             last_name?: string | null;
             photo_url?: string | null;
             username?: string | null;
+        };
+        UpdateMasterClientRequest: {
+            display_name: string;
+            notes?: string;
+            phone?: string | null;
         };
         UploadedMediaDto: {
             content_type: string;
@@ -1340,6 +1511,26 @@ export interface operations {
             };
         };
     };
+    list_client_masters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Личный список «Мои мастера» с локальными бонусными балансами */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientMasterSummaryDto"][];
+                };
+            };
+        };
+    };
     list_client_orders: {
         parameters: {
             query?: {
@@ -1674,6 +1865,183 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
+            };
+        };
+    };
+    list_master_clients: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                source_qr_id?: string | null;
+                cursor?: string | null;
+                limit?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Список клиентов мастера (cursor-пагинация, WHERE master_id = $1) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterClientListResponse"];
+                };
+            };
+        };
+    };
+    create_master_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMasterClientRequest"];
+            };
+        };
+        responses: {
+            /** @description Клиент добавлен в CRM мастера */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterClientDto"];
+                };
+            };
+            /** @description Клиент с таким контактом уже существует */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    export_master_clients: {
+        parameters: {
+            query?: {
+                format?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Выгрузка клиентской базы мастера в CSV (UTF-8 BOM) или XLSX */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_master_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор карточки клиента */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMasterClientRequest"];
+            };
+        };
+        responses: {
+            /** @description Карточка клиента обновлена */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterClientDto"];
+                };
+            };
+            /** @description Чужой клиент */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_client_bonuses: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number | null;
+            };
+            header?: never;
+            path: {
+                /** @description Идентификатор карточки клиента */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description История бонусных операций клиента (cursor-пагинация) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BonusLedgerListResponse"];
+                };
+            };
+            /** @description Чужой клиент */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    adjust_client_bonuses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор карточки клиента */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustBonusRequest"];
+            };
+        };
+        responses: {
+            /** @description Бонусная операция выполнена транзакционно */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BonusEntryDto"];
+                };
+            };
+            /** @description Чужой клиент */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
