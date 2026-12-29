@@ -31,10 +31,12 @@ export function useTheme() {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
       if (saved === 'dark' || saved === 'light') {
         applyTheme(saved);
+        return;
       }
     } catch {
       // ignore
     }
+    document.documentElement.setAttribute('data-theme', theme.value);
   });
 
   return { theme, applyTheme, toggleTheme };

@@ -3,7 +3,7 @@ use chrono::Utc;
 use hmac::{Hmac, Mac};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::ImageFormat;
+use image::{ImageFormat, ImageReader, Limits};
 use master_platform_domain::showcase::{
     ImageProcessorPort, MediaBlob, MediaStoragePort, ProcessedImage, StoredMedia,
 };
@@ -33,8 +33,25 @@ impl ImageProcessorPort for NativeImageProcessor {
 }
 
 fn process_image_sync(raw_bytes: &[u8]) -> Result<ProcessedImage, DomainError> {
-    let img = image::load_from_memory(raw_bytes).map_err(|_| {
-        DomainError::Validation("Поддерживаются только изображения JPEG, PNG, WebP или GIF".into())
+    let mut reader = ImageReader::new(Cursor::new(raw_bytes))
+        .with_guessed_format()
+        .map_err(|_| {
+            DomainError::Validation(
+                "Поддерживаются только изображения JPEG, PNG, WebP или GIF".into(),
+            )
+        })?;
+
+    // Защита от decompression bomb / OOM: ограничиваем размеры и пиковую память декодирования до распаковки.
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+
+    let img = reader.decode().map_err(|_| {
+        DomainError::Validation(
+            "Некорректное или слишком большое изображение (максимум 8192×8192 px)".into(),
+        )
     })?;
 
     let resized = if img.width() > MAX_DIMENSION || img.height() > MAX_DIMENSION {
@@ -71,16 +88,24 @@ fn process_image_sync(raw_bytes: &[u8]) -> Result<ProcessedImage, DomainError> {
         }
     }
 
-    // 3. Последний шаг для сверхдетальных кадров: уменьшаем до 900px и кодируем JPEG q=60.
-    let smaller = resized.resize(900, 900, FilterType::Triangle).to_rgb8();
-    let mut jpg_buf = Vec::new();
-    let mut enc = JpegEncoder::new_with_quality(&mut jpg_buf, 60);
-    enc.encode_image(&smaller)
-        .map_err(|_| DomainError::Internal("Не удалось сжать изображение".into()))?;
-    Ok(ProcessedImage {
-        bytes: jpg_buf,
-        content_type: "image/jpeg".into(),
-    })
+    // 3. Последний шаг для сверхдетальных кадров: уменьшаем до 900px/640px с жёсткой проверкой <= 300 КБ (NFR4).
+    for (edge, quality) in [(900u32, 60u8), (640, 50), (480, 45)] {
+        let smaller = resized.resize(edge, edge, FilterType::Triangle).to_rgb8();
+        let mut jpg_buf = Vec::new();
+        let mut enc = JpegEncoder::new_with_quality(&mut jpg_buf, quality);
+        enc.encode_image(&smaller)
+            .map_err(|_| DomainError::Internal("Не удалось сжать изображение".into()))?;
+        if jpg_buf.len() <= TARGET_MAX_BYTES {
+            return Ok(ProcessedImage {
+                bytes: jpg_buf,
+                content_type: "image/jpeg".into(),
+            });
+        }
+    }
+
+    Err(DomainError::Validation(
+        "Изображение не удалось сжать до 300 КБ. Выберите другое фото".into(),
+    ))
 }
 
 #[derive(Clone)]
@@ -254,9 +279,15 @@ impl MediaStoragePort for HybridMediaStorage {
         let Some(r) = row else {
             return Ok(None);
         };
+        let content_type: String = r
+            .try_get("content_type")
+            .map_err(|_| DomainError::Internal("Ошибка чтения типа изображения".into()))?;
+        let bytes: Vec<u8> = r
+            .try_get("data")
+            .map_err(|_| DomainError::Internal("Ошибка чтения данных изображения".into()))?;
         Ok(Some(MediaBlob {
-            content_type: r.try_get("content_type").unwrap_or_else(|_| "image/webp".into()),
-            bytes: r.try_get("data").unwrap_or_default(),
+            content_type,
+            bytes,
         }))
     }
 }

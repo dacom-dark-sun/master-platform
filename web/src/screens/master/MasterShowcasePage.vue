@@ -453,6 +453,7 @@ const itemForm = reactive({
   duration_label: '',
   photos: [] as string[],
   is_active: true,
+  sort_order: 0,
 });
 
 const filteredItems = computed(() => {
@@ -510,6 +511,7 @@ function openCreateSheet() {
   itemForm.duration_label = '';
   itemForm.photos = [];
   itemForm.is_active = true;
+  itemForm.sort_order = 0;
   sheetOpen.value = true;
 }
 
@@ -527,6 +529,7 @@ function openEditSheet(item: CatalogItemDto) {
   itemForm.duration_label = item.duration_label;
   itemForm.photos = [...item.photos];
   itemForm.is_active = item.is_active;
+  itemForm.sort_order = item.sort_order;
   sheetOpen.value = true;
 }
 
@@ -573,7 +576,7 @@ async function handleSaveItem() {
       duration_label: itemForm.duration_label,
       photos: itemForm.photos,
       is_active: itemForm.is_active,
-      sort_order: 0,
+      sort_order: itemForm.sort_order,
     };
 
     if (editingId.value) {

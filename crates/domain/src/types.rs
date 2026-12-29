@@ -14,6 +14,9 @@ pub struct MasterId(pub Uuid);
 #[serde(transparent)]
 pub struct OrderId(pub Uuid);
 
+/// Максимальная допустимая сумма — 10 млрд ₽ в копейках (защита от переполнения i64).
+pub const MAX_MONEY_KOPEKS: i64 = 1_000_000_000_000;
+
 /// Денежная сумма строго в целых копейках (без плавающей точки).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "i64", into = "i64")]
@@ -24,6 +27,11 @@ impl MoneyKopeks {
         if kopeks < 0 {
             return Err(DomainError::Validation(
                 "Сумма не может быть отрицательной".into(),
+            ));
+        }
+        if kopeks > MAX_MONEY_KOPEKS {
+            return Err(DomainError::Validation(
+                "Сумма превышает допустимый предел".into(),
             ));
         }
         Ok(Self(kopeks))

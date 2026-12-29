@@ -91,8 +91,11 @@ impl PrepayMode {
                         "Процент предоплаты должен быть от 1 до 99".into(),
                     ));
                 }
-                let prepay = (price.as_i64() * raw_value) / 100;
-                Ok((raw_value, MoneyKopeks::new(prepay)?))
+                let prepay = (i128::from(price.as_i64()) * i128::from(raw_value)) / 100;
+                let prepay_i64 = i64::try_from(prepay).map_err(|_| {
+                    DomainError::Validation("Сумма предоплаты превышает допустимый предел".into())
+                })?;
+                Ok((raw_value, MoneyKopeks::new(prepay_i64)?))
             }
             Self::Fixed => {
                 if raw_value <= 0 || raw_value > price.as_i64() {
