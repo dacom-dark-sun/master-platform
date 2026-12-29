@@ -756,22 +756,6 @@ onMounted(async () => {
   opacity: 0.78;
 }
 
-.copy-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 0 12px;
-  border-radius: var(--r-s);
-  background: var(--surface-muted);
-  color: var(--ink-2);
-  font-size: 13px;
-  font-weight: 600;
-  align-self: flex-start;
-  white-space: nowrap;
-}
-
 .empty-card {
   display: flex;
   flex-direction: column;

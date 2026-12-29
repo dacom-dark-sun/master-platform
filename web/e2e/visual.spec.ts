@@ -86,6 +86,13 @@ async function toggleThemeForViewport(page: Page, width: number) {
 async function captureLightDark(page: Page, prefix: string, width: number, height: number) {
   await page.setViewportSize({ width, height });
   await page.evaluate(() => document.fonts.ready);
+  // Для fullPage-съёмки мобильных экранов переводим фиксированный док в поток внизу страницы,
+  // чтобы он не перекрывал карточки на середине длинного полотна.
+  if (width < 960) {
+    await page.addStyleTag({
+      content: '.mobile-dock { position: static !important; margin: 0 12px 12px !important; } .workspace { padding-bottom: 24px !important; }',
+    });
+  }
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.screenshot({
     path: path.join(SHOTS_DIR, `${prefix}-${width === 390 ? 'mobile-390' : 'desktop-1280'}-light.png`),
@@ -174,7 +181,7 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await page.getByTestId('add-item-btn').click();
   await page.getByTestId('item-title-input').fill('Кружка из каменной массы, 320 мл');
   await page.getByTestId('item-price-input').fill('2800');
-  await page.locator('textarea').fill('Ручная лепка, высокотемпературный обжиг 1220 °C, матовая глазурь.');
+  await page.locator('textarea').fill('Ручная лепка, высокотемпературный обжиг 1220\u00A0°C, матовая глазурь.');
   await page.getByTestId('item-photo-upload').setInputFiles({
     name: 'mug.png',
     mimeType: 'image/png',

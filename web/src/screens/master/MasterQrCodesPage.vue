@@ -729,6 +729,7 @@ onMounted(async () => {
 
 .text-btn.is-danger {
   color: var(--danger);
+  margin-left: auto;
 }
 
 .form-grid {
