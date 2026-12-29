@@ -19,7 +19,8 @@ pub struct HealthResponse {
     path = "/healthz",
     tag = "system",
     responses(
-        (status = 200, description = "Сервис готов к работе", body = HealthResponse)
+        (status = 200, description = "Сервис готов к работе", body = HealthResponse),
+        (status = 503, description = "Сервис или база данных временно недоступны", body = crate::http::error::ApiErrorResponse)
     )
 )]
 pub async fn healthz(State(state): State<AppState>) -> Result<Json<HealthResponse>, ApiError> {

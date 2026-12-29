@@ -40,8 +40,19 @@ if grep -rniE '\b(FLOAT|DOUBLE PRECISION|REAL)\b' "$MIG_DIR"/*.sql 2>/dev/null; 
   exit 1
 fi
 
+BASE_COMMIT=""
 if git rev-parse --verify origin/main >/dev/null 2>&1; then
-  modified_migs=$(git diff --name-status origin/main...HEAD -- "$MIG_DIR" | awk '$1 != "A" {print $2}')
+  HEAD_SHA="$(git rev-parse HEAD)"
+  ORIGIN_SHA="$(git rev-parse origin/main)"
+  if [[ "$HEAD_SHA" != "$ORIGIN_SHA" ]]; then
+    BASE_COMMIT="origin/main...HEAD"
+  elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+    BASE_COMMIT="HEAD~1..HEAD"
+  fi
+fi
+
+if [[ -n "$BASE_COMMIT" ]]; then
+  modified_migs=$(git diff --name-status "$BASE_COMMIT" -- "$MIG_DIR" | awk '$1 != "A" {print $2}')
   if [[ -n "$modified_migs" ]]; then
     echo "FAIL: запрещено редактировать или удалять применённые миграции:" >&2
     echo "$modified_migs" >&2
@@ -51,8 +62,13 @@ fi
 
 echo "==> [Gate 3/5] Проверка контракта API <-> Frontend и чистоты от локальных путей"
 
-if [[ ! -f "web/src/api/client.ts" || ! -f "web/src/api/types.ts" ]]; then
-  echo "FAIL: отсутствует типизированный API-клиент web/src/api/{client.ts,types.ts}" >&2
+if [[ ! -f "web/src/api/client.ts" || ! -f "web/src/api/types.ts" || ! -f "crates/server/src/bin/export_openapi.rs" ]]; then
+  echo "FAIL: отсутствует типизированный API-клиент web/src/api/{client.ts,types.ts} или экспортёр export_openapi.rs" >&2
+  exit 1
+fi
+
+if [[ ! -f "web/pnpm-lock.yaml" ]]; then
+  echo "FAIL: отсутствует web/pnpm-lock.yaml для воспроизводимой сборки фронтенда" >&2
   exit 1
 fi
 

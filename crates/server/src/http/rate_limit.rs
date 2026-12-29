@@ -33,11 +33,16 @@ impl IpRateLimiter {
             return true;
         };
 
-        // Жёсткий верхний предел карты IP исключает рост памяти при распределённом сканировании.
+        // Жёсткий верхний предел карты IP: при переполнении удаляем просроченные, затем старейшую половину.
         if map.len() >= MAX_TRACKED_IPS {
             map.retain(|_, (_, started)| now.duration_since(*started) < self.window);
             if map.len() >= MAX_TRACKED_IPS {
-                map.clear();
+                let mut oldest: Vec<(IpAddr, Instant)> =
+                    map.iter().map(|(ip, (_, s))| (*ip, *s)).collect();
+                oldest.sort_by_key(|(_, s)| *s);
+                for (ip, _) in oldest.into_iter().take(MAX_TRACKED_IPS / 2) {
+                    map.remove(&ip);
+                }
             }
         }
 
@@ -112,4 +117,21 @@ pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
         ),
     );
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_limiter_allows_within_quota_and_blocks_excess() {
+        let limiter = IpRateLimiter::new(2, Duration::from_secs(60));
+        let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        assert!(limiter.allow(ip));
+        assert!(limiter.allow(ip));
+        assert!(!limiter.allow(ip));
+
+        let other = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
+        assert!(limiter.allow(other));
+    }
 }

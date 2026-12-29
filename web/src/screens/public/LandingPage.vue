@@ -38,7 +38,7 @@
 
         <aside class="status-panel" aria-label="Статус платформы">
           <div class="status-head">
-            <span class="status-title">Сервис работает</span>
+            <span class="status-title">{{ health.status === 'offline' ? 'Сервис недоступен' : 'Сервис работает' }}</span>
             <StatusBadge
               :tone="health.status === 'ok' ? 'jade' : health.status === 'offline' ? 'danger' : 'warn'"
               :shape="health.status === 'ok' ? 'check' : 'dot'"

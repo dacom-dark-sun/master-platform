@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
 
@@ -33,23 +34,23 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Run architectural gates (храповики)
+      - name: Run architectural gates (5 храповиков)
         run: bash scripts/check-arch-gates.sh
 
       - name: Setup pnpm and Node 22
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 11
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Frontend install, typecheck, unit tests, and build
+      - name: Frontend install (frozen lockfile), typecheck, unit tests, and build
         working-directory: web
         run: |
-          pnpm install
+          pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm test
           pnpm build
@@ -63,7 +64,20 @@ jobs:
       - name: Run Rust workspace unit & integration tests
         env:
           DATABASE_URL: postgres://master_platform:test_password@127.0.0.1:5432/master_platform
-        run: cargo test --workspace
+        run: |
+          if [[ -f Cargo.lock ]]; then
+            cargo test --workspace --locked
+          else
+            cargo test --workspace
+          fi
+
+      - name: Verify OpenAPI 3.1 export and TypeScript client generation
+        run: |
+          cargo run --bin export_openapi > /tmp/openapi.json
+          grep -q '"/healthz"' /tmp/openapi.json
+          cd web
+          pnpm exec openapi-typescript /tmp/openapi.json -o /tmp/schema.d.ts
+          grep -q 'HealthResponse' /tmp/schema.d.ts
 
       - name: Build server binary and run Playwright E2E + visual screenshots
         env:
@@ -85,8 +99,8 @@ jobs:
             sleep 1
           done
 
-          curl -fsS http://127.0.0.1:8085/api/v1/openapi.json > /tmp/openapi.json
-          grep -q '"/healthz"' /tmp/openapi.json
+          curl -fsS http://127.0.0.1:8085/api/v1/openapi.json > /tmp/openapi-live.json
+          grep -q '"/healthz"' /tmp/openapi-live.json
 
           cd web
           pnpm exec playwright install --with-deps chromium
@@ -99,3 +113,11 @@ jobs:
           name: playwright-screenshots
           path: web/e2e-screenshots/
           if-no-files-found: warn
+
+      - name: Upload Cargo.lock artifact for lockfile pinning
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock
+          path: Cargo.lock
+          if-no-files-found: ignore

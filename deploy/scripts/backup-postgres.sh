@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Ежедневное резервное копирование PostgreSQL (NFR15):
-# сжатый дамп + проверка целостности gzip + хранение 14 дней + опциональная выгрузка в S3 РФ.
+# атомарный сжатый дамп + проверка целостности gzip + хранение 14 дней + опциональная выгрузка в S3 РФ.
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-/opt/master-platform/backups}"
@@ -12,15 +12,18 @@ PG_DB="${PG_DB:-master_platform}"
 mkdir -p "$BACKUP_DIR"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT_FILE="${BACKUP_DIR}/master-platform-${STAMP}.sql.gz"
+TMP_FILE="${OUT_FILE}.tmp"
+trap 'rm -f "$TMP_FILE"' EXIT
 
 if command -v docker >/dev/null 2>&1 && docker ps -q --filter "name=^/${PG_CONTAINER}$" | grep -q .; then
-  docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" | gzip -9 > "$OUT_FILE"
+  docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" | gzip -9 > "$TMP_FILE"
 else
-  pg_dump "${DATABASE_URL:?DATABASE_URL is required}" | gzip -9 > "$OUT_FILE"
+  pg_dump "${DATABASE_URL:?DATABASE_URL is required}" | gzip -9 > "$TMP_FILE"
 fi
 
-# Проверка целостности архива сразу после снятия дампа.
-gzip -t "$OUT_FILE"
+# Проверка целостности архива до финального переименования.
+gzip -t "$TMP_FILE"
+mv -f "$TMP_FILE" "$OUT_FILE"
 
 if [[ -n "${BACKUP_S3_URI:-}" ]] && command -v aws >/dev/null 2>&1; then
   aws s3 cp "$OUT_FILE" "${BACKUP_S3_URI%/}/$(basename "$OUT_FILE")" \
