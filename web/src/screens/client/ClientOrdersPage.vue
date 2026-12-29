@@ -102,9 +102,12 @@
                   Открыть реквизиты
                 </a>
               </p>
+              <div v-if="order.payment_qr_url" class="payment-qr-box">
+                <img :src="order.payment_qr_url" alt="QR-код оплаты мастера" class="payment-qr-img" />
+              </div>
               <p v-if="order.payment_note" class="req-line">{{ order.payment_note }}</p>
               <p
-                v-if="!order.payment_sbp_phone && !order.payment_card_hint && !order.payment_link && !order.payment_note"
+                v-if="!order.payment_sbp_phone && !order.payment_card_hint && !order.payment_link && !order.payment_qr_url && !order.payment_note"
                 class="req-line"
               >
                 Оплата напрямую мастеру при подтверждении заказа.
@@ -145,16 +148,27 @@
           class="order-actions"
         >
           <div class="actions-left">
-            <BaseButton
-              v-if="order.remaining_kopeks > 0 && !order.client_marked_paid"
-              variant="jade"
-              size="sm"
-              :disabled="busyId === order.id"
-              data-testid="client-mark-paid-btn"
-              @click="handleMarkPaid(order)"
-            >
-              Я оплатил
-            </BaseButton>
+            <template v-if="order.remaining_kopeks > 0 && !order.client_marked_paid">
+              <BaseButton
+                variant="jade"
+                size="sm"
+                :disabled="busyId === order.id"
+                data-testid="client-mark-paid-btn"
+                @click="handleMarkPaid(order)"
+              >
+                Я оплатил
+              </BaseButton>
+              <label class="receipt-upload-btn">
+                <input
+                  type="file"
+                  accept="image/*"
+                  class="sr-only"
+                  :disabled="busyId === order.id"
+                  @change="handleReceiptUpload(order, $event)"
+                />
+                <span>{{ receiptUrls[order.id] ? 'Чек прикреплён' : 'Прикрепить чек' }}</span>
+              </label>
+            </template>
             <StatusBadge v-else-if="order.client_marked_paid" tone="warn" shape="ring">
               Ожидает подтверждения мастера
             </StatusBadge>
@@ -187,9 +201,9 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, reactive, ref } from 'vue';
 import { RouterLink } from 'vue-router';
-import { ApiClientError, type OrderDto } from '../../api/client';
+import { ApiClientError, uploadClientOrderMedia, type OrderDto } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
 import {
   deliveryMethodLabel,
@@ -212,7 +226,25 @@ const realtime = useRealtimeStore();
 const pageError = ref('');
 const busyId = ref<string | null>(null);
 const copiedTrackingId = ref<string | null>(null);
+const receiptUrls = reactive<Record<string, string>>({});
 let unsubscribeSse: (() => void) | null = null;
+
+async function handleReceiptUpload(order: OrderDto, event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  pageError.value = '';
+  busyId.value = order.id;
+  try {
+    const uploaded = await uploadClientOrderMedia(order.master_slug, file);
+    receiptUrls[order.id] = uploaded.url;
+  } catch (err) {
+    pageError.value = err instanceof ApiClientError ? err.message : 'Не удалось загрузить чек';
+  } finally {
+    busyId.value = null;
+    input.value = '';
+  }
+}
 
 async function copyTracking(orderId: string, tracking: string) {
   try {
@@ -236,7 +268,8 @@ async function handleMarkPaid(order: OrderDto) {
   pageError.value = '';
   busyId.value = order.id;
   try {
-    await orders.clientMarkPaid(order.id);
+    await orders.clientMarkPaid(order.id, receiptUrls[order.id]);
+    delete receiptUrls[order.id];
   } catch (err) {
     pageError.value = err instanceof ApiClientError ? err.message : 'Не удалось отправить отметку оплаты';
   } finally {
@@ -509,6 +542,42 @@ onUnmounted(() => {
   color: var(--jade-ink);
   font-weight: 600;
   text-decoration: underline;
+}
+
+.payment-qr-box {
+  width: 144px;
+  padding: 8px;
+  border-radius: var(--r-s);
+  background: #ffffff;
+  border: 1px solid var(--border);
+}
+
+.payment-qr-img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.receipt-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
 }
 
 .tracking-btn {

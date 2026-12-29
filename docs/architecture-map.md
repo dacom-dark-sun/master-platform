@@ -55,9 +55,10 @@
 | `DELETE /api/v1/master/qr-codes/{id}` | Удаление своего QR-кода (`MasterScope`, `403` на чужой `master_id`) |
 | `GET /api/v1/master/qr-codes/{id}/download` | Скачивание макета QR (`format=svg|png|pdf`, коррекция Q, `MasterScope`, `403` на чужой QR) |
 | `GET /q/{code}` | Публичный переход по QR: атомарный инкремент `scans_count`, установка бессрочной cookie `mp_qr_src`, редирект `307` на `/@{slug}?qr_src={code}` |
-| `POST /api/v1/client/orders` | Создание заявки клиентом с `Idempotency-Key`, копеечной подсказкой, самовывозом или СДЭК/Почтой (`AuthUser`, только сессия) |
-| `GET /api/v1/client/orders` | Cursor-список заказов клиента с реквизитами прямой оплаты и трек-номерами (`AuthUser`, `WHERE client_user_id = $1`) |
-| `POST /api/v1/client/orders/{id}/mark-paid` | Отметка клиента «Я оплатил» с публикацией SSE-события мастеру (`AuthUser`, `403` на чужой заказ) |
+| `POST /api/v1/client/orders` | Создание заявки клиентом с `Idempotency-Key`, фото-референсами (FR21), уникальной копеечной подсказкой (FR23), самовывозом или СДЭК/Почтой (`AuthUser`, только сессия) |
+| `POST /api/v1/client/orders/media/{master_slug}` | Загрузка фото-референса или чека оплаты клиентом со сжатием `≤ 300 КБ` (`AuthUser`, только сессия) |
+| `GET /api/v1/client/orders` | Cursor-список заказов клиента с реквизитами прямой оплаты, QR-оплатой и трек-номерами (`AuthUser`, `WHERE client_user_id = $1`) |
+| `POST /api/v1/client/orders/{id}/mark-paid` | Отметка клиента «Я оплатил» с опциональным чеком (FR26) и SSE-событием мастеру (`AuthUser`, `403` на чужой заказ) |
 | `POST /api/v1/client/orders/{id}/cancel` | Отмена активной заявки клиентом (`AuthUser`, `403` на чужой заказ) |
 | `GET /api/v1/master/orders` | Cursor-список заказов мастера с фильтром по статусу (`MasterScope`, `WHERE master_id = $1`, scope `orders:read`) |
 | `POST /api/v1/master/orders/{id}/confirm-payment` | Ручное подтверждение предоплаты / полной оплаты / доплаты остатка через методы `Order` (`MasterScope`, `403` на чужой заказ) |
@@ -80,6 +81,7 @@
 - `20261229220000_showcase.sql` — таблицы `masters`, `catalog_items` (цены строго в `price_kopeks BIGINT`), `media_assets`.
 - `20261229223000_qr_codes.sql` — таблица `qr_codes` с частичным уникальным индексом `uq_qr_codes_single_pinned` на один закреплённый QR у мастера.
 - `20261229230000_orders_realtime.sql` — таблицы `orders` (раздельные машины состояний `item`/`service`, `uq_orders_client_idempotency`, cursor-индексы) и `realtime_events` (буфер SSE `Last-Event-ID` на 24 ч).
+- `20261229231000_orders_attachments.sql` — поля `reference_photos` (FR21), `payment_receipt_url` (FR26) и БД-инварианты `paid_kopeks <= total_kopeks`, `prepay_kopeks <= total_kopeks`.
 - Ежедневное резервное копирование и проверка восстановления (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) (`03:15 UTC`, хранение 14 дней) и еженедельный restore-drill [deploy/scripts/verify-restore.sh](../deploy/scripts/verify-restore.sh) (`03:45 UTC` по воскресеньям, контроль `RTO <= 4 ч`).
 
 ## 5. События SSE и очереди `jobs`

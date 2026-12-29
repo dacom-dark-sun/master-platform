@@ -1,7 +1,8 @@
 use crate::http::error::ApiError;
 use crate::http::extractors::{AuthUser, MasterScope};
+use crate::http::routes::showcase::UploadedMediaDto;
 use crate::http::AppState;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use chrono::{DateTime, Utc};
@@ -12,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
+
+const MAX_CLIENT_UPLOAD_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OrderDto {
@@ -41,6 +44,8 @@ pub struct OrderDto {
     pub pickup_note: String,
     pub client_comment: String,
     pub handover_note: String,
+    pub reference_photos: Vec<String>,
+    pub payment_receipt_url: Option<String>,
     pub source_qr_code: Option<String>,
     pub payment_sbp_phone: Option<String>,
     pub payment_card_hint: Option<String>,
@@ -84,6 +89,8 @@ impl From<OrderView> for OrderDto {
             pickup_note: v.order.pickup_note,
             client_comment: v.order.client_comment,
             handover_note: v.order.handover_note,
+            reference_photos: v.order.reference_photos,
+            payment_receipt_url: v.order.payment_receipt_url,
             source_qr_code: v.order.source_qr_code,
             payment_sbp_phone: v.master_context.payment_sbp_phone,
             payment_card_hint: v.master_context.payment_card_hint,
@@ -143,8 +150,15 @@ pub struct CreateOrderRequest {
     #[serde(default)]
     pub client_comment: String,
     #[serde(default)]
+    pub reference_photos: Vec<String>,
+    #[serde(default)]
     pub bonus_used_points: i32,
     pub source_qr_code: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default, ToSchema)]
+pub struct MarkPaidRequest {
+    pub receipt_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -152,6 +166,10 @@ pub struct ListMasterOrdersQuery {
     pub status: Option<String>,
     pub payment_state: Option<String>,
     pub q: Option<String>,
+    pub min_kopeks: Option<i64>,
+    pub max_kopeks: Option<i64>,
+    pub date_from: Option<DateTime<Utc>>,
+    pub date_to: Option<DateTime<Utc>>,
     pub cursor: Option<String>,
     pub limit: Option<i64>,
 }
@@ -220,6 +238,7 @@ pub async fn create_client_order(
                 delivery_method: req.delivery_method,
                 delivery_address: req.delivery_address,
                 client_comment: req.client_comment,
+                reference_photos: req.reference_photos,
                 bonus_used_points: req.bonus_used_points,
                 source_qr_code: req.source_qr_code,
                 idempotency_key,
@@ -254,11 +273,71 @@ pub async fn list_client_orders(
 
 #[utoipa::path(
     post,
+    path = "/api/v1/client/orders/media/{master_slug}",
+    tag = "orders",
+    params(("master_slug" = String, Path, description = "Адрес витрины мастера (slug)")),
+    responses(
+        (status = 201, description = "Фото-референс или чек оплаты загружены и сжаты до <= 300 КБ", body = UploadedMediaDto),
+        (status = 401, description = "Требуется вход")
+    )
+)]
+pub async fn upload_client_order_media(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(master_slug): Path<String>,
+    mut multipart: Multipart,
+) -> Result<(StatusCode, Json<UploadedMediaDto>), ApiError> {
+    auth.require_session_only()?;
+    let showcase = state.showcase.clone().ok_or_else(|| {
+        ApiError(DomainError::ServiceUnavailable(
+            "База данных не подключена".into(),
+        ))
+    })?;
+    let storefront = showcase.get_public_storefront(&master_slug).await?;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| ApiError(DomainError::Validation("Некорректный формат multipart".into())))?
+    {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let bytes = field
+            .bytes()
+            .await
+            .map_err(|_| ApiError(DomainError::Validation("Не удалось прочитать файл".into())))?;
+        if bytes.len() > MAX_CLIENT_UPLOAD_BYTES {
+            return Err(ApiError(DomainError::Validation(
+                "Размер загружаемого фото не должен превышать 8 МБ".into(),
+            )));
+        }
+        let stored = showcase
+            .upload_media(storefront.master.id, bytes.to_vec())
+            .await?;
+        return Ok((
+            StatusCode::CREATED,
+            Json(UploadedMediaDto {
+                id: stored.id,
+                url: stored.url,
+                content_type: stored.content_type,
+                size_bytes: stored.size_bytes,
+            }),
+        ));
+    }
+    Err(ApiError(DomainError::Validation(
+        "Прикрепите изображение в поле file".into(),
+    )))
+}
+
+#[utoipa::path(
+    post,
     path = "/api/v1/client/orders/{id}/mark-paid",
     tag = "orders",
     params(("id" = Uuid, Path, description = "Идентификатор заказа")),
+    request_body = Option<MarkPaidRequest>,
     responses(
-        (status = 200, description = "Отметка клиента «Я оплатил» принята", body = OrderDto),
+        (status = 200, description = "Отметка клиента «Я оплатил» принята (с опциональным чеком)", body = OrderDto),
         (status = 403, description = "Чужой заказ")
     )
 )]
@@ -266,10 +345,14 @@ pub async fn mark_client_order_paid(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<Uuid>,
+    payload: Option<Json<MarkPaidRequest>>,
 ) -> Result<Json<OrderDto>, ApiError> {
     auth.require_session_only()?;
     let svc = require_orders(&state)?;
-    let updated = svc.mark_client_paid(auth.0.user.id, OrderId(id)).await?;
+    let receipt_url = payload.and_then(|Json(body)| body.receipt_url);
+    let updated = svc
+        .mark_client_paid(auth.0.user.id, OrderId(id), receipt_url)
+        .await?;
     Ok(Json(OrderDto::from(updated)))
 }
 
@@ -317,6 +400,10 @@ pub async fn list_master_orders(
             query.status.as_deref(),
             query.payment_state.as_deref(),
             query.q.as_deref(),
+            query.min_kopeks,
+            query.max_kopeks,
+            query.date_from,
+            query.date_to,
             cursor,
             query.limit.unwrap_or(20),
         )

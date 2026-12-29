@@ -50,6 +50,34 @@
         </div>
       </section>
 
+      <!-- Поиск и фильтр по статусу оплаты (FR28) -->
+      <div class="search-toolbar">
+        <div class="search-wrap">
+          <AppIcon name="search" :size="16" class="search-ico" />
+          <input
+            v-model.trim="searchText"
+            type="search"
+            placeholder="Поиск по номеру, изделию или клиенту"
+            class="search-input"
+            aria-label="Поиск заказов"
+            @keyup.enter="applySearch"
+          />
+        </div>
+        <select
+          v-model="paymentFilter"
+          class="filter-select"
+          aria-label="Фильтр по оплате"
+          @change="applySearch"
+        >
+          <option value="all">Любая оплата</option>
+          <option value="unpaid">Не оплачен</option>
+          <option value="partial">Частичная оплата</option>
+          <option value="paid">Оплачен полностью</option>
+          <option value="not_required">Без оплаты</option>
+        </select>
+        <BaseButton variant="secondary" size="sm" @click="applySearch">Найти</BaseButton>
+      </div>
+
       <!-- Фильтры по статусам (min-height 44px) -->
       <div class="filter-chips" role="tablist" aria-label="Фильтр заказов">
         <button
@@ -152,6 +180,31 @@
 
             <div v-if="order.client_comment" class="note-line">
               <strong>Комментарий клиента:</strong> {{ order.client_comment }}
+            </div>
+
+            <div v-if="order.reference_photos.length > 0" class="ref-photos">
+              <a
+                v-for="url in order.reference_photos"
+                :key="url"
+                :href="url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="ref-thumb"
+              >
+                <img :src="url" alt="Фото-референс к заявке" />
+              </a>
+            </div>
+
+            <div v-if="order.payment_receipt_url" class="note-line">
+              <strong>Чек клиента:</strong>
+              <a
+                :href="order.payment_receipt_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="receipt-link"
+              >
+                Открыть файл
+              </a>
             </div>
           </div>
 
@@ -343,6 +396,8 @@ const realtime = useRealtimeStore();
 const pageError = ref('');
 const sheetError = ref('');
 const busyId = ref<string | null>(null);
+const searchText = ref('');
+const paymentFilter = ref('all');
 const handoverOrder = ref<OrderDto | null>(null);
 const handoverForm = reactive({
   tracking_number: '',
@@ -359,13 +414,13 @@ function formatDate(iso: string): string {
 
 function canStartWork(order: OrderDto): boolean {
   if (order.item_kind === 'service') {
-    return order.status === 'new' || order.status === 'awaiting_payment';
+    return order.status === 'new' && order.prepay_kopeks === 0;
   }
-  return order.status === 'new' || order.status === 'paid_prepay';
+  return order.status === 'paid_prepay' || (order.status === 'new' && order.prepay_kopeks === 0);
 }
 
 function canNotifyHandover(order: OrderDto): boolean {
-  return order.item_kind === 'item' && (order.status === 'in_progress' || order.status === 'paid_prepay');
+  return order.item_kind === 'item' && order.status === 'in_progress';
 }
 
 function canComplete(order: OrderDto): boolean {
@@ -378,7 +433,21 @@ function canComplete(order: OrderDto): boolean {
 async function selectFilter(code: string) {
   pageError.value = '';
   try {
-    await orders.loadMasterOrders(code, false);
+    await orders.loadMasterOrders(code, false, paymentFilter.value, searchText.value);
+  } catch (err) {
+    pageError.value = err instanceof ApiClientError ? err.message : 'Не удалось загрузить заказы';
+  }
+}
+
+async function applySearch() {
+  pageError.value = '';
+  try {
+    await orders.loadMasterOrders(
+      orders.activeStatusFilter,
+      false,
+      paymentFilter.value,
+      searchText.value
+    );
   } catch (err) {
     pageError.value = err instanceof ApiClientError ? err.message : 'Не удалось загрузить заказы';
   }
@@ -622,6 +691,81 @@ onUnmounted(() => {
   font-weight: 700;
   text-decoration: none;
   white-space: nowrap;
+}
+
+.search-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (min-width: 680px) {
+  .search-toolbar {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
+.search-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.search-ico {
+  position: absolute;
+  left: 12px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+
+.search-input,
+.filter-select {
+  min-height: 44px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.search-input {
+  width: 100%;
+  padding: 0 14px 0 36px;
+}
+
+.filter-select {
+  padding: 0 12px;
+}
+
+.ref-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.ref-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-xs);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  display: block;
+}
+
+.ref-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.receipt-link {
+  color: var(--jade-ink);
+  font-weight: 600;
+  text-decoration: underline;
+  margin-left: 6px;
 }
 
 .filter-chips {

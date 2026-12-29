@@ -38,6 +38,7 @@ SELECT
     o.total_kopeks, o.prepay_kopeks, o.paid_kopeks, o.kopek_hint, o.bonus_used_points,
     o.client_marked_paid, o.client_paid_at, o.delivery_method, o.delivery_address,
     o.delivery_tracking_number, o.pickup_note, o.client_comment, o.handover_note,
+    o.reference_photos, o.payment_receipt_url,
     o.source_qr_code, o.idempotency_key, o.created_at, o.updated_at,
     m.user_id AS master_user_id, m.slug AS master_slug, m.display_name AS master_display_name,
     m.payment_sbp_phone, m.payment_card_hint, m.payment_qr_url, m.payment_link, m.payment_note,
@@ -51,6 +52,10 @@ fn row_to_order_view(row: &sqlx::postgres::PgRow) -> Result<OrderView, DomainErr
     let kind_str: String = row.get("item_kind");
     let status_str: String = row.get("status");
     let delivery_str: String = row.get("delivery_method");
+
+    let ref_photos_val: serde_json::Value = row.get("reference_photos");
+    let reference_photos: Vec<String> =
+        serde_json::from_value(ref_photos_val).unwrap_or_default();
 
     let order = Order {
         id: OrderId(row.get("id")),
@@ -76,6 +81,8 @@ fn row_to_order_view(row: &sqlx::postgres::PgRow) -> Result<OrderView, DomainErr
         pickup_note: row.get("pickup_note"),
         client_comment: row.get("client_comment"),
         handover_note: row.get("handover_note"),
+        reference_photos,
+        payment_receipt_url: row.get("payment_receipt_url"),
         source_qr_code: row.get("source_qr_code"),
         idempotency_key: row.get("idempotency_key"),
         created_at: row.get("created_at"),
@@ -148,6 +155,39 @@ impl OrderRepo for PgOrderRepo {
             None => None,
         };
 
+        // Подбираем уникальный копеечный хвост (1..=99) среди активных неоплаченных заказов этого мастера (FR23).
+        let unique_kopek_hint = if order.kopek_hint > 0 {
+            let used_hints: Vec<i32> = sqlx::query_scalar(
+                r#"
+                SELECT DISTINCT kopek_hint
+                FROM orders
+                WHERE master_id = $1
+                  AND status NOT IN ('completed', 'cancelled')
+                  AND paid_kopeks < total_kopeks
+                  AND kopek_hint > 0
+                "#,
+            )
+            .bind(order.master_id.0)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| db_err("select_active_kopek_hints", &e))?;
+
+            let mut candidate = order.kopek_hint;
+            for offset in 0..99 {
+                let try_val = ((order.kopek_hint - 1 + offset) % 99) + 1;
+                if !used_hints.contains(&try_val) {
+                    candidate = try_val;
+                    break;
+                }
+            }
+            candidate
+        } else {
+            0
+        };
+
+        let ref_photos_json = serde_json::to_value(&order.reference_photos)
+            .unwrap_or_else(|_| serde_json::json!([]));
+
         let insert_res = sqlx::query(
             r#"
             INSERT INTO orders (
@@ -156,6 +196,7 @@ impl OrderRepo for PgOrderRepo {
                 total_kopeks, prepay_kopeks, paid_kopeks, kopek_hint, bonus_used_points,
                 client_marked_paid, client_paid_at, delivery_method, delivery_address,
                 delivery_tracking_number, pickup_note, client_comment, handover_note,
+                reference_photos, payment_receipt_url,
                 source_qr_code, idempotency_key, created_at, updated_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
@@ -163,7 +204,8 @@ impl OrderRepo for PgOrderRepo {
                 $11, $12, $13, $14, $15,
                 $16, $17, $18, $19,
                 $20, $21, $22, $23,
-                $24, $25, $26, $27
+                $24, $25,
+                $26, $27, $28, $29
             )
             "#,
         )
@@ -180,7 +222,7 @@ impl OrderRepo for PgOrderRepo {
         .bind(order.total_kopeks.as_i64())
         .bind(order.prepay_kopeks.as_i64())
         .bind(order.paid_kopeks.as_i64())
-        .bind(order.kopek_hint)
+        .bind(unique_kopek_hint)
         .bind(order.bonus_used_points)
         .bind(order.client_marked_paid)
         .bind(order.client_paid_at)
@@ -190,6 +232,8 @@ impl OrderRepo for PgOrderRepo {
         .bind(&order.pickup_note)
         .bind(&order.client_comment)
         .bind(&order.handover_note)
+        .bind(ref_photos_json)
+        .bind(&order.payment_receipt_url)
         .bind(&validated_qr_code)
         .bind(&order.idempotency_key)
         .bind(order.created_at)
@@ -274,15 +318,6 @@ impl OrderRepo for PgOrderRepo {
         row.as_ref().map(row_to_order_view).transpose()
     }
 
-    async fn exists_by_id(&self, order_id: OrderId) -> Result<bool, DomainError> {
-        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orders WHERE id = $1)")
-            .bind(order_id.0)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| db_err("order_exists_by_id", &e))?;
-        Ok(exists)
-    }
-
     async fn update_order_for_master(
         &self,
         master_id: MasterId,
@@ -344,8 +379,9 @@ impl OrderRepo for PgOrderRepo {
             SET status = $3,
                 client_marked_paid = $4,
                 client_paid_at = $5,
-                updated_at = $6
-            WHERE id = $1 AND client_user_id = $2 AND updated_at = $7
+                payment_receipt_url = $6,
+                updated_at = $7
+            WHERE id = $1 AND client_user_id = $2 AND updated_at = $8
             "#,
         )
         .bind(order.id.0)
@@ -353,6 +389,7 @@ impl OrderRepo for PgOrderRepo {
         .bind(order.status.as_str())
         .bind(order.client_marked_paid)
         .bind(order.client_paid_at)
+        .bind(&order.payment_receipt_url)
         .bind(order.updated_at)
         .bind(expected_updated_at)
         .execute(&self.pool)
@@ -385,6 +422,10 @@ impl OrderRepo for PgOrderRepo {
         status: Option<OrderStatus>,
         payment_state: Option<&str>,
         search_query: Option<&str>,
+        min_kopeks: Option<i64>,
+        max_kopeks: Option<i64>,
+        date_from: Option<DateTime<Utc>>,
+        date_to: Option<DateTime<Utc>>,
         cursor: Option<OrderCursor>,
         limit: i64,
     ) -> Result<OrderListPage, DomainError> {
@@ -406,7 +447,8 @@ impl OrderRepo for PgOrderRepo {
                 $3::text IS NULL
                 OR ($3 = 'unpaid' AND o.paid_kopeks = 0 AND o.total_kopeks > 0)
                 OR ($3 = 'partial' AND o.paid_kopeks > 0 AND o.paid_kopeks < o.total_kopeks)
-                OR ($3 = 'paid' AND o.paid_kopeks >= o.total_kopeks)
+                OR ($3 = 'paid' AND o.paid_kopeks >= o.total_kopeks AND o.total_kopeks > 0)
+                OR ($3 = 'not_required' AND o.total_kopeks = 0)
               )
               AND (
                 $4::text IS NULL
@@ -414,9 +456,13 @@ impl OrderRepo for PgOrderRepo {
                 OR o.item_title ILIKE $4 ESCAPE '\'
                 OR o.client_display_name ILIKE $4 ESCAPE '\'
               )
-              AND ($5::timestamptz IS NULL OR (o.created_at, o.id) < ($5, $6))
+              AND ($5::bigint IS NULL OR o.total_kopeks >= $5)
+              AND ($6::bigint IS NULL OR o.total_kopeks <= $6)
+              AND ($7::timestamptz IS NULL OR o.created_at >= $7)
+              AND ($8::timestamptz IS NULL OR o.created_at <= $8)
+              AND ($9::timestamptz IS NULL OR (o.created_at, o.id) < ($9, $10))
             ORDER BY o.created_at DESC, o.id DESC
-            LIMIT $7"#
+            LIMIT $11"#
         );
 
         let rows = sqlx::query(&sql)
@@ -424,6 +470,10 @@ impl OrderRepo for PgOrderRepo {
             .bind(status_str)
             .bind(payment_str)
             .bind(search_like)
+            .bind(min_kopeks)
+            .bind(max_kopeks)
+            .bind(date_from)
+            .bind(date_to)
             .bind(cursor_ts)
             .bind(cursor_id)
             .bind(fetch_limit)

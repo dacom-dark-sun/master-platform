@@ -90,6 +90,8 @@ export const useOrdersStore = defineStore('orders', () => {
   const masterLoading = ref(false);
   const masterLoaded = ref(false);
   const activeStatusFilter = ref<string>('all');
+  const activePaymentFilter = ref<string>('all');
+  const searchQuery = ref<string>('');
 
   const clientOrders = ref<OrderDto[]>([]);
   const clientNextCursor = ref<string | null>(null);
@@ -104,12 +106,21 @@ export const useOrdersStore = defineStore('orders', () => {
     return copy;
   }
 
-  async function loadMasterOrders(status = activeStatusFilter.value, append = false) {
+  async function loadMasterOrders(
+    status = activeStatusFilter.value,
+    append = false,
+    paymentState = activePaymentFilter.value,
+    q = searchQuery.value
+  ) {
     masterLoading.value = true;
     activeStatusFilter.value = status;
+    activePaymentFilter.value = paymentState;
+    searchQuery.value = q;
     try {
       const page = await listMasterOrders({
         status,
+        paymentState,
+        q,
         cursor: append ? (masterNextCursor.value ?? undefined) : undefined,
         limit: 20,
       });
@@ -142,8 +153,8 @@ export const useOrdersStore = defineStore('orders', () => {
     return created;
   }
 
-  async function clientMarkPaid(id: string) {
-    const updated = await markClientOrderPaid(id);
+  async function clientMarkPaid(id: string, receiptUrl?: string) {
+    const updated = await markClientOrderPaid(id, receiptUrl);
     clientOrders.value = upsertInList(clientOrders.value, updated);
     return updated;
   }
@@ -196,6 +207,8 @@ export const useOrdersStore = defineStore('orders', () => {
     masterNextCursor.value = null;
     masterLoaded.value = false;
     activeStatusFilter.value = 'all';
+    activePaymentFilter.value = 'all';
+    searchQuery.value = '';
     clientOrders.value = [];
     clientNextCursor.value = null;
     clientLoaded.value = false;
@@ -207,6 +220,8 @@ export const useOrdersStore = defineStore('orders', () => {
     masterLoading,
     masterLoaded,
     activeStatusFilter,
+    activePaymentFilter,
+    searchQuery,
     clientOrders,
     clientNextCursor,
     clientLoading,

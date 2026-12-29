@@ -293,6 +293,29 @@
             ></textarea>
           </label>
 
+          <div class="field">
+            <span class="field-label">Фото-референсы (до 5 файлов, необязательно)</span>
+            <label class="ref-upload-btn">
+              <input
+                type="file"
+                accept="image/*"
+                class="sr-only"
+                :disabled="uploadingRef || orderForm.reference_photos.length >= 5"
+                @change="handleReferenceUpload"
+              />
+              <span>{{ uploadingRef ? 'Загружаем фото...' : 'Прикрепить фото-референс' }}</span>
+            </label>
+            <div v-if="orderForm.reference_photos.length > 0" class="ref-preview-row">
+              <img
+                v-for="url in orderForm.reference_photos"
+                :key="url"
+                :src="url"
+                alt="Референс"
+                class="ref-preview-img"
+              />
+            </div>
+          </div>
+
           <p v-if="orderError" class="feedback is-error" role="alert">{{ orderError }}</p>
 
           <BaseButton
@@ -344,6 +367,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router';
 import {
   ApiClientError,
   fetchPublicStorefront,
+  uploadClientOrderMedia,
   type CatalogItemDto,
   type PublicStorefrontDto,
 } from '../../api/client';
@@ -376,6 +400,7 @@ const notFound = ref(false);
 const activeCategory = ref<'all' | ItemCategoryCode>('all');
 const selectedItem = ref<CatalogItemDto | null>(null);
 const submittingOrder = ref(false);
+const uploadingRef = ref(false);
 const orderError = ref('');
 const orderIdempotencyKey = ref('');
 const orderForm = reactive({
@@ -383,6 +408,7 @@ const orderForm = reactive({
   carrier: 'cdek' as 'cdek' | 'post',
   delivery_address: '',
   client_comment: '',
+  reference_photos: [] as string[],
 });
 
 function generateIdempotencyKey(): string {
@@ -421,7 +447,25 @@ function openItemSheet(item: CatalogItemDto) {
   orderForm.carrier = m?.delivery_cdek_enabled ? 'cdek' : 'post';
   orderForm.delivery_address = '';
   orderForm.client_comment = '';
+  orderForm.reference_photos = [];
   selectedItem.value = item;
+}
+
+async function handleReferenceUpload(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file || !storefront.value) return;
+  orderError.value = '';
+  uploadingRef.value = true;
+  try {
+    const uploaded = await uploadClientOrderMedia(storefront.value.master.slug, file);
+    orderForm.reference_photos.push(uploaded.url);
+  } catch (err) {
+    orderError.value = err instanceof ApiClientError ? err.message : 'Не удалось загрузить фото';
+  } finally {
+    uploadingRef.value = false;
+    input.value = '';
+  }
 }
 
 async function submitOrder() {
@@ -445,6 +489,7 @@ async function submitOrder() {
         delivery_method: deliveryMethod,
         delivery_address: deliveryMethod === 'pickup' ? '' : orderForm.delivery_address,
         client_comment: orderForm.client_comment,
+        reference_photos: orderForm.reference_photos,
         bonus_used_points: 0,
         source_qr_code: qrSource.value || null,
       },
@@ -1034,5 +1079,43 @@ onMounted(async () => {
   border-radius: var(--r-s);
   background: var(--danger-tint);
   color: var(--danger);
+}
+
+.ref-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--r-s);
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  width: fit-content;
+}
+
+.ref-preview-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ref-preview-img {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-xs);
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
 }
 </style>

@@ -267,9 +267,22 @@ export function listClientOrders(cursor?: string, limit = 20): Promise<OrderList
   return apiRequest<OrderListResponse>(`/api/v1/client/orders?${params.toString()}`);
 }
 
-export function markClientOrderPaid(id: string): Promise<OrderDto> {
+export function uploadClientOrderMedia(masterSlug: string, file: File): Promise<UploadedMediaDto> {
+  const fd = new FormData();
+  fd.append('file', file);
+  return apiRequest<UploadedMediaDto>(
+    `/api/v1/client/orders/media/${encodeURIComponent(masterSlug)}`,
+    {
+      method: 'POST',
+      body: fd,
+    }
+  );
+}
+
+export function markClientOrderPaid(id: string, receiptUrl?: string): Promise<OrderDto> {
   return apiRequest<OrderDto>(`/api/v1/client/orders/${encodeURIComponent(id)}/mark-paid`, {
     method: 'POST',
+    body: JSON.stringify({ receipt_url: receiptUrl ?? null }),
   });
 }
 
@@ -281,11 +294,17 @@ export function cancelClientOrder(id: string): Promise<OrderDto> {
 
 export function listMasterOrders(options?: {
   status?: string;
+  paymentState?: string;
+  q?: string;
   cursor?: string;
   limit?: number;
 }): Promise<OrderListResponse> {
   const params = new URLSearchParams();
   if (options?.status && options.status !== 'all') params.set('status', options.status);
+  if (options?.paymentState && options.paymentState !== 'all') {
+    params.set('payment_state', options.paymentState);
+  }
+  if (options?.q?.trim()) params.set('q', options.q.trim());
   if (options?.cursor) params.set('cursor', options.cursor);
   params.set('limit', String(options?.limit ?? 20));
   return apiRequest<OrderListResponse>(`/api/v1/master/orders?${params.toString()}`);

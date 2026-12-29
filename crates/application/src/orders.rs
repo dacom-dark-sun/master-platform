@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use master_platform_domain::orders::{
     CreateOrderParams, DeliveryMethod, Order, OrderCursor, OrderListPage, OrderRepo, OrderStatus,
     OrderView,
@@ -15,6 +15,7 @@ pub struct CreateClientOrderInput {
     pub delivery_method: String,
     pub delivery_address: String,
     pub client_comment: String,
+    pub reference_photos: Vec<String>,
     pub bonus_used_points: i32,
     pub source_qr_code: Option<String>,
     pub idempotency_key: Option<String>,
@@ -83,6 +84,7 @@ impl OrderService {
                 delivery_method,
                 delivery_address: input.delivery_address,
                 client_comment: input.client_comment,
+                reference_photos: input.reference_photos,
                 bonus_used_points: input.bonus_used_points,
                 source_qr_code: input.source_qr_code,
                 idempotency_key: input.idempotency_key,
@@ -101,6 +103,10 @@ impl OrderService {
         status_raw: Option<&str>,
         payment_state_raw: Option<&str>,
         search_raw: Option<&str>,
+        min_kopeks: Option<i64>,
+        max_kopeks: Option<i64>,
+        date_from: Option<DateTime<Utc>>,
+        date_to: Option<DateTime<Utc>>,
         cursor: Option<OrderCursor>,
         limit: i64,
     ) -> Result<OrderListPage, DomainError> {
@@ -118,9 +124,10 @@ impl OrderService {
             Some("unpaid") => Some("unpaid"),
             Some("partial") => Some("partial"),
             Some("paid") => Some("paid"),
+            Some("not_required") => Some("not_required"),
             Some(_) => {
                 return Err(DomainError::Validation(
-                    "Допустимые фильтры оплаты: all, unpaid, partial, paid".into(),
+                    "Допустимые фильтры оплаты: all, unpaid, partial, paid, not_required".into(),
                 ));
             }
             None => None,
@@ -136,6 +143,10 @@ impl OrderService {
                 status,
                 payment_state,
                 search.as_deref(),
+                min_kopeks,
+                max_kopeks,
+                date_from,
+                date_to,
                 cursor,
                 clamped_limit,
             )
@@ -158,10 +169,11 @@ impl OrderService {
         &self,
         client_user_id: UserId,
         order_id: OrderId,
+        receipt_url: Option<String>,
     ) -> Result<OrderView, DomainError> {
         let mut view = self.load_client_order_strict(client_user_id, order_id).await?;
         let prev_updated_at = view.order.updated_at;
-        view.order.mark_client_paid(Utc::now())?;
+        view.order.mark_client_paid(receipt_url, Utc::now())?;
         let updated = self
             .orders
             .update_order_for_client(client_user_id, prev_updated_at, &view.order)
@@ -284,15 +296,14 @@ impl OrderService {
         master_id: MasterId,
         order_id: OrderId,
     ) -> Result<OrderView, DomainError> {
-        if let Some(view) = self.orders.find_for_master(master_id, order_id).await? {
-            return Ok(view);
-        }
-        if self.orders.exists_by_id(order_id).await? {
-            return Err(DomainError::Forbidden(
-                "Недостаточно прав для работы с чужим заказом".into(),
-            ));
-        }
-        Err(DomainError::NotFound("Заказ не найден".into()))
+        self.orders
+            .find_for_master(master_id, order_id)
+            .await?
+            .ok_or_else(|| {
+                DomainError::Forbidden(
+                    "Заказ не найден или недоступен для текущего мастера".into(),
+                )
+            })
     }
 
     async fn load_client_order_strict(
@@ -300,15 +311,14 @@ impl OrderService {
         client_user_id: UserId,
         order_id: OrderId,
     ) -> Result<OrderView, DomainError> {
-        if let Some(view) = self.orders.find_for_client(client_user_id, order_id).await? {
-            return Ok(view);
-        }
-        if self.orders.exists_by_id(order_id).await? {
-            return Err(DomainError::Forbidden(
-                "Недостаточно прав для работы с чужим заказом".into(),
-            ));
-        }
-        Err(DomainError::NotFound("Заказ не найден".into()))
+        self.orders
+            .find_for_client(client_user_id, order_id)
+            .await?
+            .ok_or_else(|| {
+                DomainError::Forbidden(
+                    "Заказ не найден или недоступен для текущего аккаунта".into(),
+                )
+            })
     }
 
     async fn emit_order_event(&self, view: &OrderView, event_type: &str) {

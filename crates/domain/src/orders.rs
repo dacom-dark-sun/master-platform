@@ -154,6 +154,8 @@ pub struct Order {
     pub pickup_note: String,
     pub client_comment: String,
     pub handover_note: String,
+    pub reference_photos: Vec<String>,
+    pub payment_receipt_url: Option<String>,
     pub source_qr_code: Option<String>,
     pub idempotency_key: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -173,6 +175,7 @@ pub struct CreateOrderParams {
     pub delivery_method: DeliveryMethod,
     pub delivery_address: String,
     pub client_comment: String,
+    pub reference_photos: Vec<String>,
     pub bonus_used_points: i32,
     pub source_qr_code: Option<String>,
     pub idempotency_key: Option<String>,
@@ -346,6 +349,27 @@ impl Order {
             Some(s) => Some(s),
         };
 
+        let mut reference_photos = Vec::new();
+        if params.reference_photos.len() > 5 {
+            return Err(DomainError::Validation(
+                "Можно прикрепить не более 5 фото-референсов к заявке".into(),
+            ));
+        }
+        for raw in params.reference_photos {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !(trimmed.starts_with("/api/v1/media/") || trimmed.starts_with("https://"))
+                || trimmed.len() > 512
+            {
+                return Err(DomainError::Validation(
+                    "Некорректная ссылка на фото-референс".into(),
+                ));
+            }
+            reference_photos.push(trimmed);
+        }
+
         Ok(Self {
             id: OrderId(id),
             order_number,
@@ -370,6 +394,8 @@ impl Order {
             pickup_note,
             client_comment,
             handover_note: String::new(),
+            reference_photos,
+            payment_receipt_url: None,
             source_qr_code,
             idempotency_key,
             created_at: now,
@@ -381,8 +407,12 @@ impl Order {
         (self.total_kopeks.as_i64() - self.paid_kopeks.as_i64()).max(0)
     }
 
-    /// Клиент нажал «Я оплатил» (предоплату или остаток).
-    pub fn mark_client_paid(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    /// Клиент нажал «Я оплатил» (предоплату или остаток) с опциональным чеком (FR26).
+    pub fn mark_client_paid(
+        &mut self,
+        receipt_url: Option<String>,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
         if self.status == OrderStatus::Cancelled {
             return Err(DomainError::Conflict(
                 "Нельзя отметить оплату для отменённого заказа".into(),
@@ -392,6 +422,15 @@ impl Order {
             return Err(DomainError::Conflict(
                 "Оплата по этому заказу уже подтверждена в полном объёме".into(),
             ));
+        }
+        if let Some(raw) = receipt_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            if !(raw.starts_with("/api/v1/media/") || raw.starts_with("https://")) || raw.len() > 512
+            {
+                return Err(DomainError::Validation(
+                    "Некорректная ссылка на чек оплаты".into(),
+                ));
+            }
+            self.payment_receipt_url = Some(raw);
         }
         self.client_marked_paid = true;
         self.client_paid_at = Some(now);
@@ -460,6 +499,7 @@ impl Order {
     }
 
     /// Мастер берёт изделие в работу (`item -> in_progress`) или подтверждает запись (`service -> confirmed`).
+    /// Строгий инвариант: заказы с обязательной предоплатой (`awaiting_payment`) сначала требуют подтверждения предоплаты.
     pub fn advance_to_work(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
         if self.status.is_terminal() {
             return Err(DomainError::Conflict(
@@ -467,30 +507,34 @@ impl Order {
             ));
         }
         match self.item_kind {
-            OrderKind::Item => match self.status {
-                OrderStatus::New | OrderStatus::AwaitingPayment | OrderStatus::PaidPrepay => {
+            OrderKind::Item => {
+                if self.status == OrderStatus::PaidPrepay
+                    || (self.status == OrderStatus::New && self.prepay_kopeks.as_i64() == 0)
+                {
                     self.status = OrderStatus::InProgress;
                     self.updated_at = now;
                     Ok(())
+                } else {
+                    Err(DomainError::Conflict(
+                        "Сначала подтвердите предоплату, затем переводите изделие в работу".into(),
+                    ))
                 }
-                _ => Err(DomainError::Conflict(
-                    "Перевод в работу доступен для новых и оплаченных заявок".into(),
-                )),
-            },
-            OrderKind::Service => match self.status {
-                OrderStatus::New | OrderStatus::AwaitingPayment => {
+            }
+            OrderKind::Service => {
+                if self.status == OrderStatus::New && self.prepay_kopeks.as_i64() == 0 {
                     self.status = OrderStatus::Confirmed;
                     self.updated_at = now;
                     Ok(())
+                } else {
+                    Err(DomainError::Conflict(
+                        "Запись с предоплатой подтверждается после подтверждения оплаты".into(),
+                    ))
                 }
-                _ => Err(DomainError::Conflict(
-                    "Запись на услугу или занятие уже подтверждена".into(),
-                )),
-            },
+            }
         }
     }
 
-    /// Мастер нажимает «Готов — оповестить клиента» (только для `item`: самовывоз или трек-номер СДЭК/Почты).
+    /// Мастер нажимает «Готов — оповестить клиента» (только для `item` из этапа `in_progress` или обновления `ready_handover`).
     pub fn notify_handover(
         &mut self,
         tracking_number: String,
@@ -502,13 +546,12 @@ impl Order {
                 "Передача с трек-номером применяется только к изделиям; для услуг используйте завершение".into(),
             ));
         }
-        let allowed_for_handover = matches!(
+        if !matches!(
             self.status,
-            OrderStatus::PaidPrepay | OrderStatus::InProgress | OrderStatus::ReadyHandover
-        ) || (self.status == OrderStatus::New && self.prepay_kopeks.as_i64() == 0);
-        if !allowed_for_handover {
+            OrderStatus::InProgress | OrderStatus::ReadyHandover
+        ) {
             return Err(DomainError::Conflict(
-                "Оповестить о готовности можно после подтверждения или взятия заказа в работу".into(),
+                "Оповестить о готовности можно только после взятия заказа в работу".into(),
             ));
         }
 
@@ -622,8 +665,6 @@ pub trait OrderRepo: Send + Sync {
         order_id: OrderId,
     ) -> Result<Option<OrderView>, DomainError>;
 
-    async fn exists_by_id(&self, order_id: OrderId) -> Result<bool, DomainError>;
-
     async fn update_order_for_master(
         &self,
         master_id: MasterId,
@@ -644,6 +685,10 @@ pub trait OrderRepo: Send + Sync {
         status: Option<OrderStatus>,
         payment_state: Option<&str>,
         search_query: Option<&str>,
+        min_kopeks: Option<i64>,
+        max_kopeks: Option<i64>,
+        date_from: Option<DateTime<Utc>>,
+        date_to: Option<DateTime<Utc>>,
         cursor: Option<OrderCursor>,
         limit: i64,
     ) -> Result<OrderListPage, DomainError>;
@@ -734,6 +779,7 @@ mod tests {
                 delivery_method: DeliveryMethod::Cdek,
                 delivery_address: "".into(),
                 client_comment: String::new(),
+                reference_photos: vec![],
                 bonus_used_points: 0,
                 source_qr_code: Some("fair-18".into()),
                 idempotency_key: Some("k1".into()),
@@ -751,6 +797,7 @@ mod tests {
                 delivery_method: DeliveryMethod::Cdek,
                 delivery_address: "Москва, ПВЗ СДЭК ул. Мясницкая 24".into(),
                 client_comment: "Тёмная глазурь".into(),
+                reference_photos: vec![],
                 bonus_used_points: 0,
                 source_qr_code: Some("fair-18".into()),
                 idempotency_key: Some("k1".into()),
@@ -764,7 +811,7 @@ mod tests {
         assert!((1..=99).contains(&order.kopek_hint));
 
         // Клиент отметил оплату
-        order.mark_client_paid(now).unwrap();
+        order.mark_client_paid(None, now).unwrap();
         assert!(order.client_marked_paid);
 
         // Мастер подтвердил предоплату 3000 ₽
@@ -810,6 +857,7 @@ mod tests {
                 delivery_method: DeliveryMethod::Pickup,
                 delivery_address: String::new(),
                 client_comment: "Суббота 14:00".into(),
+                reference_photos: vec![],
                 bonus_used_points: 0,
                 source_qr_code: None,
                 idempotency_key: None,

@@ -16,8 +16,9 @@ use crate::http::routes::health::{healthz, metrics, HealthResponse};
 use crate::http::routes::orders::{
     cancel_client_order, cancel_master_order, complete_master_order, confirm_master_order_payment,
     create_client_order, list_client_orders, list_master_orders, mark_client_order_paid,
-    notify_master_order_handover, start_master_order_work, ConfirmPaymentRequest,
-    CreateOrderRequest, NotifyHandoverRequest, OrderDto, OrderListResponse,
+    notify_master_order_handover, start_master_order_work, upload_client_order_media,
+    ConfirmPaymentRequest, CreateOrderRequest, MarkPaidRequest, NotifyHandoverRequest, OrderDto,
+    OrderListResponse,
 };
 use crate::http::routes::qr::{
     create_master_qr_code, delete_master_qr_code, download_master_qr_code, list_master_qr_codes,
@@ -104,6 +105,7 @@ pub struct AppState {
         routes::qr::download_master_qr_code,
         routes::orders::create_client_order,
         routes::orders::list_client_orders,
+        routes::orders::upload_client_order_media,
         routes::orders::mark_client_order_paid,
         routes::orders::cancel_client_order,
         routes::orders::list_master_orders,
@@ -143,6 +145,7 @@ pub struct AppState {
         OrderDto,
         OrderListResponse,
         CreateOrderRequest,
+        MarkPaidRequest,
         ConfirmPaymentRequest,
         NotifyHandoverRequest
     ))
@@ -221,6 +224,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/client/orders",
             get(list_client_orders).post(create_client_order),
+        )
+        .route(
+            "/api/v1/client/orders/media/{master_slug}",
+            post(upload_client_order_media),
         )
         .route(
             "/api/v1/client/orders/{id}/mark-paid",
