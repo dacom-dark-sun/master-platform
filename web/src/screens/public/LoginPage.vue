@@ -373,7 +373,7 @@ onMounted(async () => {
   padding: 0 14px;
   border-radius: var(--r-s);
   border: 1px solid var(--border-strong);
-  background: var(--bg);
+  background: var(--surface-muted);
   color: var(--ink);
   font-size: 15px;
 }
@@ -474,19 +474,26 @@ onMounted(async () => {
 
 .oauth-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1fr;
   gap: 8px;
+}
+
+@media (min-width: 480px) {
+  .oauth-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 
 .oauth-btn {
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0 12px;
   border-radius: var(--r-s);
   background: var(--surface-muted);
   border: 1px solid var(--border);
   color: var(--ink);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .legal-note {

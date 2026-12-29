@@ -327,6 +327,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "description": "Одноразовый код авторизации OAuth2",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Подписанный state с одноразовым nonce",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -334,7 +352,7 @@
             "description": "Перенаправление в /app после установки cookie сессии"
           },
           "403": {
-            "description": "Недействительный OAuth state или отказ провайдера",
+            "description": "Недействительный OAuth state/nonce или отказ провайдера",
             "content": {
               "application/json": {
                 "schema": {
@@ -371,11 +389,38 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "qr_src",
+            "in": "query",
+            "description": "Необязательный код QR-источника (ASCII буквы, цифры, - и _)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "consent_pdn",
+            "in": "query",
+            "description": "Явное согласие 152-ФЗ РФ",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "consent_marketing",
+            "in": "query",
+            "description": "Согласие на анонсы мастеров",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Подписанный state и ссылка авторизации",
+            "description": "Подписанный state, HttpOnly nonce-cookie и ссылка авторизации",
             "content": {
               "application/json": {
                 "schema": {

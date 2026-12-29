@@ -571,7 +571,12 @@ export interface operations {
     };
     oauth_callback: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Одноразовый код авторизации OAuth2 */
+                code: string;
+                /** @description Подписанный state с одноразовым nonce */
+                state: string;
+            };
             header?: never;
             path: {
                 /** @description Провайдер OAuth: vk или yandex */
@@ -588,7 +593,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Недействительный OAuth state или отказ провайдера */
+            /** @description Недействительный OAuth state/nonce или отказ провайдера */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -610,7 +615,14 @@ export interface operations {
     };
     oauth_start: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Необязательный код QR-источника (ASCII буквы, цифры, - и _) */
+                qr_src?: string;
+                /** @description Явное согласие 152-ФЗ РФ */
+                consent_pdn?: boolean;
+                /** @description Согласие на анонсы мастеров */
+                consent_marketing?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Провайдер OAuth: vk или yandex */
@@ -620,7 +632,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Подписанный state и ссылка авторизации */
+            /** @description Подписанный state, HttpOnly nonce-cookie и ссылка авторизации */
             200: {
                 headers: {
                     [name: string]: unknown;

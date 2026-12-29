@@ -53,7 +53,7 @@
       </section>
 
       <section class="card">
-        <h2 class="section-title">Согласия и защита данных (152-ФЗ РФ)</h2>
+        <h2 class="section-title">Согласия и защита данных (152-ФЗ&nbsp;РФ)</h2>
         <p class="section-sub">
           Согласия фиксируются с датой, версией документа и точкой входа. Анонсы мастеров можно отключить в&nbsp;один клик.
         </p>
@@ -82,7 +82,9 @@
               <span class="ci-name">
                 {{ c.consent_type === 'pdn_152fz' ? 'Обработка ПДн (152-ФЗ)' : 'Анонсы мастеров' }}
               </span>
-              <span class="ci-sub num">{{ c.document_version }} · {{ c.entry_point }}</span>
+              <span class="ci-sub num">
+                {{ formatConsentDate(c.created_at) }} · {{ c.document_version }} · {{ formatEntryPoint(c.entry_point) }}
+              </span>
             </div>
             <StatusBadge :tone="c.granted ? 'jade' : 'neutral'" :shape="c.granted ? 'check' : 'dot'">
               {{ c.granted ? 'Подтверждено' : 'Отозвано' }}
@@ -145,6 +147,29 @@ const marketingGranted = computed(() => {
   const latest = auth.consents.find((c) => c.consent_type === 'marketing_announcements');
   return latest ? latest.granted : false;
 });
+
+const dateFormatter = new Intl.DateTimeFormat('ru-RU', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+function formatConsentDate(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : dateFormatter.format(d);
+}
+
+const ENTRY_POINT_LABELS: Record<string, string> = {
+  email_otp_login: 'вход по коду на почту',
+  account_settings: 'настройки аккаунта',
+  oauth_vk: 'вход через ВКонтакте ID',
+  oauth_yandex: 'вход через Яндекс ID',
+  telegram_login: 'вход через Telegram',
+  dev_sandbox: 'тестовый вход',
+};
+
+function formatEntryPoint(raw: string): string {
+  return ENTRY_POINT_LABELS[raw] ?? 'личный кабинет';
+}
 
 async function toggleMarketingConsent() {
   pageError.value = '';
@@ -333,10 +358,17 @@ onMounted(async () => {
 
 .meta-row {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  gap: 2px;
   font-size: 14px;
-  flex-wrap: wrap;
+}
+
+@media (min-width: 480px) {
+  .meta-row {
+    flex-direction: row;
+    justify-content: space-between;
+    gap: 12px;
+  }
 }
 
 .meta-row dt {
@@ -405,7 +437,11 @@ onMounted(async () => {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--surface);
+}
+
+.switch-btn.is-on .switch-thumb {
+  background: var(--on-jade);
 }
 
 .consent-log {
@@ -455,7 +491,7 @@ onMounted(async () => {
   padding: 0 14px;
   border-radius: var(--r-s);
   border: 1px solid var(--border-strong);
-  background: var(--bg);
+  background: var(--surface-muted);
   color: var(--ink);
   font-size: 14.5px;
 }
