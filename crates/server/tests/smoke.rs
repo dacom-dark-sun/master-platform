@@ -3,7 +3,7 @@ use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
-use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender};
+use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
 use master_platform_infrastructure::postgres::NoopHealthChecker;
 use master_platform_server::http::{build_router, AppState};
@@ -15,9 +15,8 @@ fn test_router(dev_sandbox: bool) -> axum::Router {
         check_health: Arc::new(CheckHealth::new(Arc::new(NoopHealthChecker), dev_sandbox)),
         identity: None,
         crypto: Arc::new(AppCrypto::new(b"test-secret-key-for-smoke".to_vec())),
+        oauth: Arc::new(OAuthClient::new(None, None, None, None)),
         public_url: "https://example.test".to_string(),
-        vk_client_id: None,
-        yandex_client_id: None,
         telegram_bot_token: None,
         dev_sandbox,
     };
@@ -135,6 +134,10 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     let crypto = Arc::new(AppCrypto::new(b"ci-integration-secret-key".to_vec()));
     let email_sender = Arc::new(ConfiguredEmailSender {
         smtp_host: None,
+        smtp_port: 587,
+        smtp_user: None,
+        smtp_password: None,
+        smtp_from: "no-reply@example.test".to_string(),
         dev_sandbox: true,
     });
     let identity_repo = Arc::new(PgIdentityRepo::new(pool.clone()));
@@ -152,9 +155,8 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         )),
         identity: Some(identity),
         crypto,
+        oauth: Arc::new(OAuthClient::new(None, None, None, None)),
         public_url: "http://127.0.0.1:8085".to_string(),
-        vk_client_id: None,
-        yandex_client_id: None,
         telegram_bot_token: None,
         dev_sandbox: true,
     };
@@ -310,4 +312,39 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         .await
         .unwrap();
     assert_eq!(after_logout.status(), StatusCode::UNAUTHORIZED);
+
+    // 7. Проверка per-email rate-limit (5 OTP за 10 минут -> 6-й даёт 429 RATE_LIMITED)
+    let rl_email = format!("rl-{}@example.ru", uuid::Uuid::now_v7());
+    for _ in 0..5 {
+        let r = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/auth/email/request-otp")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({ "email": rl_email, "purpose": "login" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+    }
+    let sixth = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/email/request-otp")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "email": rl_email, "purpose": "login" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sixth.status(), StatusCode::TOO_MANY_REQUESTS);
 }

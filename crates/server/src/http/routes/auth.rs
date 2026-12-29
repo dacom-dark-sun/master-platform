@@ -6,6 +6,7 @@ use crate::http::rate_limit::extract_client_ip_str;
 use crate::http::AppState;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::Redirect;
 use axum::Json;
 use axum_extra::extract::cookie::CookieJar;
 use chrono::{DateTime, Utc};
@@ -50,6 +51,7 @@ pub struct ConsentRecordDto {
     pub id: Uuid,
     pub consent_type: String,
     pub document_version: String,
+    pub entry_point: String,
     pub granted: bool,
     pub created_at: DateTime<Utc>,
 }
@@ -60,6 +62,7 @@ impl From<ConsentRecord> for ConsentRecordDto {
             id: c.id,
             consent_type: c.consent_type.as_str().to_string(),
             document_version: c.document_version,
+            entry_point: c.entry_point,
             granted: c.granted,
             created_at: c.created_at,
         }
@@ -90,6 +93,8 @@ pub struct VerifyOtpRequest {
     pub consent_pdn: bool,
     #[serde(default)]
     pub consent_marketing: bool,
+    #[serde(default)]
+    pub entry_point: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -114,6 +119,8 @@ pub struct AuthMeResponse {
 pub struct RecordConsentRequest {
     pub consent_type: String,
     pub granted: bool,
+    #[serde(default)]
+    pub entry_point: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -124,6 +131,8 @@ pub struct TelegramLoginRequest {
     pub last_name: Option<String>,
     #[serde(default)]
     pub username: Option<String>,
+    #[serde(default)]
+    pub photo_url: Option<String>,
     pub auth_date: i64,
     pub hash: String,
     #[serde(default)]
@@ -136,6 +145,16 @@ pub struct TelegramLoginRequest {
 pub struct OAuthStartQuery {
     #[serde(default)]
     pub qr_src: Option<String>,
+    #[serde(default)]
+    pub consent_pdn: Option<bool>,
+    #[serde(default)]
+    pub consent_marketing: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct OAuthCallbackQuery {
+    pub code: String,
+    pub state: String,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -183,8 +202,10 @@ fn hash_user_agent(state: &AppState, headers: &HeaderMap) -> Option<String> {
     request_body = RequestOtpRequest,
     responses(
         (status = 200, description = "Одноразовый код отправлен на почту", body = RequestOtpResponse),
+        (status = 401, description = "Требуется авторизация для verify_email", body = ApiErrorResponse),
         (status = 422, description = "Некорректный адрес электронной почты", body = ApiErrorResponse),
-        (status = 429, description = "Превышен лимит запросов кода", body = ApiErrorResponse)
+        (status = 429, description = "Превышен лимит запросов кода", body = ApiErrorResponse),
+        (status = 503, description = "Почтовый шлюз временно недоступен", body = ApiErrorResponse)
     )
 )]
 pub async fn request_email_otp(
@@ -221,6 +242,7 @@ pub async fn request_email_otp(
     request_body = VerifyOtpRequest,
     responses(
         (status = 200, description = "Успешный вход и установка cookie сессии", body = AuthSessionResponse),
+        (status = 403, description = "Аккаунт заблокирован", body = ApiErrorResponse),
         (status = 422, description = "Неверный код или отсутствует согласие 152-ФЗ", body = ApiErrorResponse),
         (status = 429, description = "Превышено число попыток ввода кода", body = ApiErrorResponse)
     )
@@ -236,6 +258,12 @@ pub async fn verify_email_otp(
     let code = OtpCode::parse(&req.code)?;
     let ip_hash = hash_request_ip(&state, &headers);
     let ua_hash = hash_user_agent(&state, &headers);
+    let entry_point = req
+        .entry_point
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 64)
+        .unwrap_or("email_otp_login");
 
     let login = identity
         .verify_email_otp_login(
@@ -244,6 +272,7 @@ pub async fn verify_email_otp(
             req.display_name,
             req.consent_pdn,
             req.consent_marketing,
+            entry_point,
             Some(&ip_hash),
             ua_hash.as_deref(),
         )
@@ -269,6 +298,7 @@ pub async fn verify_email_otp(
     responses(
         (status = 200, description = "Электронная почта подтверждена", body = AuthUserDto),
         (status = 401, description = "Требуется авторизация", body = ApiErrorResponse),
+        (status = 403, description = "Код относится к другому аккаунту", body = ApiErrorResponse),
         (status = 409, description = "Почта уже занята другим аккаунтом", body = ApiErrorResponse),
         (status = 422, description = "Неверный код подтверждения", body = ApiErrorResponse)
     )
@@ -295,7 +325,8 @@ pub async fn confirm_email(
     responses(
         (status = 200, description = "Успешный вход через Telegram", body = AuthSessionResponse),
         (status = 403, description = "Подпись Telegram не прошла проверку", body = ApiErrorResponse),
-        (status = 422, description = "Некорректные данные или отсутствует согласие 152-ФЗ", body = ApiErrorResponse)
+        (status = 422, description = "Некорректные данные или отсутствует согласие 152-ФЗ", body = ApiErrorResponse),
+        (status = 503, description = "Вход через Telegram не настроен", body = ApiErrorResponse)
     )
 )]
 pub async fn telegram_login(
@@ -311,6 +342,7 @@ pub async fn telegram_login(
         first_name: req.first_name.clone(),
         last_name: req.last_name.clone(),
         username: req.username.clone(),
+        photo_url: req.photo_url.clone(),
         auth_date: req.auth_date,
         hash: req.hash,
     };
@@ -330,8 +362,10 @@ pub async fn telegram_login(
             req.username.as_deref(),
             &display_name,
             None,
+            false,
             req.consent_pdn,
             req.consent_marketing,
+            "telegram_login",
             Some(&ip_hash),
             ua_hash.as_deref(),
         )
@@ -376,6 +410,8 @@ pub async fn oauth_start(
     let signed_state = state.crypto.sign_oauth_state(&OAuthStatePayload {
         provider: provider_norm.clone(),
         qr_src: query.qr_src.filter(|s| !s.trim().is_empty()),
+        consent_pdn: query.consent_pdn.unwrap_or(false),
+        consent_marketing: query.consent_marketing.unwrap_or(false),
         issued_at: Utc::now().timestamp(),
     })?;
 
@@ -385,16 +421,16 @@ pub async fn oauth_start(
     );
 
     let (configured, auth_url) = match provider_norm.as_str() {
-        "vk" => match &state.vk_client_id {
+        "vk" => match &state.oauth.vk_client_id {
             Some(cid) => (
                 true,
                 Some(format!(
-                    "https://id.vk.com/authorize?response_type=code&client_id={cid}&redirect_uri={callback}&state={signed_state}"
+                    "https://oauth.vk.com/authorize?response_type=code&client_id={cid}&redirect_uri={callback}&state={signed_state}&v=5.199"
                 )),
             ),
             None => (false, None),
         },
-        "yandex" => match &state.yandex_client_id {
+        "yandex" => match &state.oauth.yandex_client_id {
             Some(cid) => (
                 true,
                 Some(format!(
@@ -412,6 +448,86 @@ pub async fn oauth_start(
         state: signed_state,
         auth_url,
     }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/oauth/{provider}/callback",
+    tag = "auth",
+    params(
+        ("provider" = String, Path, description = "Провайдер OAuth: vk или yandex")
+    ),
+    responses(
+        (status = 303, description = "Перенаправление в /app после установки cookie сессии"),
+        (status = 403, description = "Недействительный OAuth state или отказ провайдера", body = ApiErrorResponse),
+        (status = 422, description = "Некорректные параметры callback или нет согласия 152-ФЗ", body = ApiErrorResponse)
+    )
+)]
+pub async fn oauth_callback(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+    Query(query): Query<OAuthCallbackQuery>,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> Result<(CookieJar, Redirect), ApiError> {
+    let identity = require_identity(&state)?;
+    let provider_norm = provider.trim().to_ascii_lowercase();
+    if provider_norm != "vk" && provider_norm != "yandex" {
+        return Err(ApiError(DomainError::Validation(
+            "Поддерживаются только провайдеры vk и yandex".into(),
+        )));
+    }
+
+    let state_payload = state.crypto.verify_oauth_state(&query.state)?;
+    if state_payload.provider != provider_norm {
+        return Err(ApiError(DomainError::Forbidden(
+            "Провайдер в OAuth state не совпадает".into(),
+        )));
+    }
+
+    let callback_uri = format!(
+        "{}/api/v1/auth/oauth/{provider_norm}/callback",
+        state.public_url.trim_end_matches('/')
+    );
+    let (auth_provider, profile, entry_point) = match provider_norm.as_str() {
+        "vk" => (
+            AuthProvider::Vk,
+            state.oauth.exchange_vk_code(&query.code, &callback_uri).await?,
+            "oauth_vk",
+        ),
+        "yandex" => (
+            AuthProvider::Yandex,
+            state.oauth.exchange_yandex_code(&query.code).await?,
+            "oauth_yandex",
+        ),
+        _ => unreachable!(),
+    };
+
+    let ip_hash = hash_request_ip(&state, &headers);
+    let ua_hash = hash_user_agent(&state, &headers);
+    let login = identity
+        .login_with_provider(
+            auth_provider,
+            &profile.provider_user_id,
+            profile.username.as_deref(),
+            &profile.display_name,
+            profile.email.as_ref(),
+            profile.email_verified,
+            state_payload.consent_pdn,
+            state_payload.consent_marketing,
+            entry_point,
+            Some(&ip_hash),
+            ua_hash.as_deref(),
+        )
+        .await?;
+
+    let is_https = state.public_url.starts_with("https://");
+    let jar = jar.add(build_session_cookie(login.session_token, is_https));
+    let target = match state_payload.qr_src {
+        Some(qr) => format!("/app?qr_src={qr}"),
+        None => "/app".to_string(),
+    };
+    Ok((jar, Redirect::to(&target)))
 }
 
 #[utoipa::path(
@@ -451,6 +567,8 @@ pub async fn sandbox_login(
             Some(&email),
             true,
             true,
+            true,
+            "dev_sandbox",
             Some(&ip_hash),
             ua_hash.as_deref(),
         )
@@ -537,8 +655,20 @@ pub async fn record_consent(
     let identity = require_identity(&state)?;
     let consent_type = ConsentType::parse(&req.consent_type)?;
     let ip_hash = hash_request_ip(&state, &headers);
+    let entry_point = req
+        .entry_point
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 64)
+        .unwrap_or("account_settings");
     let rec = identity
-        .record_consent(principal.user.id, consent_type, req.granted, Some(&ip_hash))
+        .record_consent(
+            principal.user.id,
+            consent_type,
+            entry_point,
+            req.granted,
+            Some(&ip_hash),
+        )
         .await?;
     Ok(Json(ConsentRecordDto::from(rec)))
 }

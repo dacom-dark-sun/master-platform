@@ -14,7 +14,7 @@
         @click="toggleTheme"
       >
         <AppIcon :name="theme === 'light' ? 'moon' : 'sun'" :size="16" />
-        <span>{{ theme === 'light' ? 'Тёмная' : 'Светлая' }}</span>
+        <span class="theme-label">{{ theme === 'light' ? 'Тёмная' : 'Светлая' }}</span>
       </button>
     </header>
 
@@ -86,14 +86,24 @@
           </label>
 
           <label class="check-row">
-            <input v-model="consentPdn" type="checkbox" class="check-input" />
+            <input
+              v-model="consentPdn"
+              data-testid="consent-pdn"
+              type="checkbox"
+              class="check-input"
+            />
             <span class="check-text">
               Даю согласие на обработку персональных данных в&nbsp;соответствии с&nbsp;152-ФЗ РФ
             </span>
           </label>
 
           <label class="check-row">
-            <input v-model="consentMarketing" type="checkbox" class="check-input" />
+            <input
+              v-model="consentMarketing"
+              data-testid="consent-marketing"
+              type="checkbox"
+              class="check-input"
+            />
             <span class="check-text">
               Согласен получать короткие анонсы от&nbsp;мастеров (отписка в&nbsp;один клик)
             </span>
@@ -115,10 +125,13 @@
           <button type="button" class="oauth-btn" @click="handleOAuth('yandex')">
             Яндекс ID
           </button>
+          <button type="button" class="oauth-btn" @click="handleTelegramHint">
+            Telegram
+          </button>
         </div>
 
         <p class="legal-note">
-          Подтверждая почту одноразовым кодом, вы получаете доступ ко&nbsp;всем инструментам платформы без комиссии.
+          Вход по одноразовому коду на почту доступен сразу и&nbsp;подтверждает ваш email для уведомлений.
         </p>
       </section>
     </main>
@@ -132,36 +145,23 @@ import { ApiClientError, startOAuth } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
 import AppIcon from '../../ui/components/AppIcon.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
+import { useTheme } from '../../ui/theme';
 
-const THEME_STORAGE_KEY = 'mp_theme';
 const router = useRouter();
 const auth = useAuthStore();
+const { theme, toggleTheme } = useTheme();
 
-const theme = ref<'light' | 'dark'>('light');
 const step = ref<'email' | 'code'>('email');
 const email = ref('');
 const otpCode = ref('');
 const displayName = ref('');
-const consentPdn = ref(true);
-const consentMarketing = ref(true);
+// 152-ФЗ РФ: согласия не могут быть предустановлены заранее — пользователь отмечает их явно.
+const consentPdn = ref(false);
+const consentMarketing = ref(false);
 const sandboxHint = ref<string | null>(null);
 const submitting = ref(false);
 const errorMessage = ref('');
 const infoMessage = ref('');
-
-function applyTheme(next: 'light' | 'dark') {
-  theme.value = next;
-  document.documentElement.setAttribute('data-theme', next);
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, next);
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function toggleTheme() {
-  applyTheme(theme.value === 'light' ? 'dark' : 'light');
-}
 
 async function handleRequestOtp() {
   errorMessage.value = '';
@@ -189,6 +189,7 @@ async function handleVerifyOtp() {
       display_name: displayName.value || undefined,
       consent_pdn: consentPdn.value,
       consent_marketing: consentMarketing.value,
+      entry_point: 'email_otp_login',
     });
     await router.push('/app');
   } catch (err) {
@@ -204,7 +205,11 @@ async function handleOAuth(provider: 'vk' | 'yandex') {
   infoMessage.value = '';
   try {
     const qrSrc = localStorage.getItem('mp_qr_src') ?? undefined;
-    const res = await startOAuth(provider, qrSrc);
+    const res = await startOAuth(provider, {
+      qrSrc,
+      consentPdn: consentPdn.value,
+      consentMarketing: consentMarketing.value,
+    });
     if (res.configured && res.auth_url) {
       window.location.href = res.auth_url;
       return;
@@ -217,15 +222,13 @@ async function handleOAuth(provider: 'vk' | 'yandex') {
   }
 }
 
+function handleTelegramHint() {
+  errorMessage.value = '';
+  infoMessage.value =
+    'Вход через Telegram Login активируется после подключения токена бота оператором. Сейчас доступен вход по коду на почту.';
+}
+
 onMounted(async () => {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'dark' || saved === 'light') {
-      applyTheme(saved);
-    }
-  } catch {
-    // ignore
-  }
   if (await auth.loadSession()) {
     await router.replace('/app');
   }
@@ -266,6 +269,7 @@ onMounted(async () => {
   color: var(--on-primary);
   display: grid;
   place-items: center;
+  flex-shrink: 0;
 }
 
 .brand-name {
@@ -273,6 +277,7 @@ onMounted(async () => {
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .theme-btn {
@@ -282,13 +287,26 @@ onMounted(async () => {
   gap: 6px;
   min-height: 44px;
   min-width: 44px;
-  padding: 0 16px;
-  border-radius: var(--r-pill);
+  padding: 0 12px;
+  border-radius: var(--r-s);
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--ink-2);
   font-size: 13px;
   font-weight: 600;
+}
+
+.theme-label {
+  display: none;
+}
+
+@media (min-width: 480px) {
+  .theme-btn {
+    padding: 0 14px;
+  }
+  .theme-label {
+    display: inline;
+  }
 }
 
 .auth-main {
@@ -303,7 +321,7 @@ onMounted(async () => {
   max-width: 440px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-xl);
+  border-radius: var(--r-l);
   padding: 24px;
   box-shadow: var(--shadow-card);
   display: flex;
@@ -379,18 +397,20 @@ onMounted(async () => {
   gap: 10px;
   font-size: 13.5px;
   color: var(--ink-2);
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--r-s);
   background: var(--surface-muted);
 }
 
 .link-btn {
+  display: inline-flex;
+  align-items: center;
   color: var(--ink);
   font-weight: 600;
   font-size: 13px;
   text-decoration: underline;
-  min-height: 36px;
-  padding: 0 6px;
+  min-height: 44px;
+  padding: 0 8px;
 }
 
 .check-row {
@@ -454,18 +474,18 @@ onMounted(async () => {
 
 .oauth-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
 }
 
 .oauth-btn {
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 8px;
   border-radius: var(--r-s);
   background: var(--surface-muted);
   border: 1px solid var(--border);
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 

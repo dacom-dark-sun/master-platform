@@ -15,7 +15,7 @@
           @click="toggleTheme"
         >
           <AppIcon :name="theme === 'light' ? 'moon' : 'sun'" :size="16" />
-          <span>{{ theme === 'light' ? 'Тёмная' : 'Светлая' }}</span>
+          <span class="theme-label">{{ theme === 'light' ? 'Тёмная' : 'Светлая' }}</span>
         </button>
         <button type="button" class="logout-btn" @click="handleLogout">
           Выйти
@@ -24,11 +24,13 @@
     </header>
 
     <main v-if="auth.user" class="container">
+      <p v-if="pageError" class="feedback is-error" role="alert">{{ pageError }}</p>
+
       <section class="card profile-card">
         <div class="profile-head">
           <div>
             <h1 class="page-title">{{ auth.user.display_name }}</h1>
-            <p class="page-sub">Единый аккаунт платформы · 0 % комиссии</p>
+            <p class="page-sub">Единый аккаунт платформы · <span class="num">0 %</span> комиссии</p>
           </div>
           <StatusBadge
             :tone="auth.user.email_verified ? 'jade' : 'warn'"
@@ -53,29 +55,35 @@
       <section class="card">
         <h2 class="section-title">Согласия и защита данных (152-ФЗ РФ)</h2>
         <p class="section-sub">
-          Все согласия сохраняются в неизменяемом журнале. Уведомления от мастеров можно отключить в&nbsp;один клик.
+          Согласия фиксируются с датой, версией документа и точкой входа. Анонсы мастеров можно отключить в&nbsp;один клик.
         </p>
 
         <div class="consent-toggle-row">
-          <div>
+          <div class="ct-copy">
             <div class="ct-title">Короткие анонсы от мастеров</div>
-            <div class="ct-desc">Получать уведомления о новых изделиях и мастер-классах</div>
+            <div class="ct-desc">Уведомления о новых изделиях и мастер-классах</div>
           </div>
           <button
             type="button"
-            class="toggle-pill"
+            role="switch"
+            :aria-checked="marketingGranted"
+            class="switch-btn"
             :class="{ 'is-on': marketingGranted }"
             @click="toggleMarketingConsent"
           >
-            {{ marketingGranted ? 'Включено' : 'Отключено' }}
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span class="switch-text">{{ marketingGranted ? 'Вкл' : 'Выкл' }}</span>
           </button>
         </div>
 
         <ul class="consent-log">
           <li v-for="c in auth.consents" :key="c.id" class="consent-item">
-            <span class="ci-name">
-              {{ c.consent_type === 'pdn_152fz' ? 'Обработка ПДн (152-ФЗ)' : 'Анонсы мастеров' }}
-            </span>
+            <div class="ci-meta">
+              <span class="ci-name">
+                {{ c.consent_type === 'pdn_152fz' ? 'Обработка ПДн (152-ФЗ)' : 'Анонсы мастеров' }}
+              </span>
+              <span class="ci-sub num">{{ c.document_version }} · {{ c.entry_point }}</span>
+            </div>
             <StatusBadge :tone="c.granted ? 'jade' : 'neutral'" :shape="c.granted ? 'check' : 'dot'">
               {{ c.granted ? 'Подтверждено' : 'Отозвано' }}
             </StatusBadge>
@@ -121,38 +129,30 @@ import { useAuthStore } from '../../stores/authStore';
 import AppIcon from '../../ui/components/AppIcon.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
 import StatusBadge from '../../ui/components/StatusBadge.vue';
+import { useTheme } from '../../ui/theme';
 
-const THEME_STORAGE_KEY = 'mp_theme';
 const router = useRouter();
 const auth = useAuthStore();
+const { theme, toggleTheme } = useTheme();
 
-const theme = ref<'light' | 'dark'>('light');
 const newEmail = ref('');
 const confirmCode = ref('');
 const emailStep = ref<'request' | 'confirm'>('request');
 const emailMessage = ref('');
+const pageError = ref('');
 
 const marketingGranted = computed(() => {
   const latest = auth.consents.find((c) => c.consent_type === 'marketing_announcements');
   return latest ? latest.granted : false;
 });
 
-function applyTheme(next: 'light' | 'dark') {
-  theme.value = next;
-  document.documentElement.setAttribute('data-theme', next);
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, next);
-  } catch {
-    // ignore
-  }
-}
-
-function toggleTheme() {
-  applyTheme(theme.value === 'light' ? 'dark' : 'light');
-}
-
 async function toggleMarketingConsent() {
-  await auth.updateConsent('marketing_announcements', !marketingGranted.value);
+  pageError.value = '';
+  try {
+    await auth.updateConsent('marketing_announcements', !marketingGranted.value);
+  } catch (err) {
+    pageError.value = err instanceof ApiClientError ? err.message : 'Не удалось обновить согласие';
+  }
 }
 
 async function handleEmailStep() {
@@ -176,19 +176,16 @@ async function handleEmailStep() {
 }
 
 async function handleLogout() {
-  await auth.logout();
-  await router.push('/login');
+  pageError.value = '';
+  try {
+    await auth.logout();
+    await router.push('/login');
+  } catch (err) {
+    pageError.value = err instanceof ApiClientError ? err.message : 'Не удалось завершить сессию';
+  }
 }
 
 onMounted(async () => {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'dark' || saved === 'light') {
-      applyTheme(saved);
-    }
-  } catch {
-    // ignore
-  }
   const ok = await auth.loadSession();
   if (!ok) {
     await router.replace('/login');
@@ -230,6 +227,7 @@ onMounted(async () => {
   color: var(--on-primary);
   display: grid;
   place-items: center;
+  flex-shrink: 0;
 }
 
 .brand-name {
@@ -237,6 +235,7 @@ onMounted(async () => {
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .top-actions {
@@ -252,13 +251,27 @@ onMounted(async () => {
   justify-content: center;
   gap: 6px;
   min-height: 44px;
-  padding: 0 14px;
-  border-radius: var(--r-pill);
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: var(--r-s);
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--ink-2);
   font-size: 13px;
   font-weight: 600;
+}
+
+.theme-label {
+  display: none;
+}
+
+@media (min-width: 480px) {
+  .theme-btn {
+    padding: 0 14px;
+  }
+  .theme-label {
+    display: inline;
+  }
 }
 
 .container {
@@ -343,7 +356,11 @@ onMounted(async () => {
   padding: 12px 14px;
   border-radius: var(--r-s);
   background: var(--surface-muted);
-  flex-wrap: wrap;
+}
+
+.ct-copy {
+  min-width: 0;
+  flex: 1;
 }
 
 .ct-title {
@@ -356,21 +373,39 @@ onMounted(async () => {
   color: var(--ink-3);
 }
 
-.toggle-pill {
+.switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-height: 44px;
-  padding: 0 16px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
+  padding: 0 10px;
+  border-radius: var(--r-s);
   color: var(--ink-2);
   font-size: 13px;
   font-weight: 600;
+  flex-shrink: 0;
 }
 
-.toggle-pill.is-on {
-  background: var(--jade-tint);
-  color: var(--jade-ink);
-  border-color: transparent;
+.switch-track {
+  width: 40px;
+  height: 24px;
+  border-radius: var(--r-pill);
+  background: var(--border-strong);
+  padding: 3px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.switch-btn.is-on .switch-track {
+  background: var(--jade);
+  justify-content: flex-end;
+}
+
+.switch-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
 }
 
 .consent-log {
@@ -385,9 +420,20 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 0;
+  padding: 10px 0;
   border-top: 1px solid var(--border);
   font-size: 13.5px;
+}
+
+.ci-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ci-sub {
+  font-size: 12px;
+  color: var(--ink-3);
 }
 
 .inline-form {
@@ -417,5 +463,12 @@ onMounted(async () => {
 .feedback {
   font-size: 13px;
   color: var(--ink-2);
+}
+
+.feedback.is-error {
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  background: var(--danger-tint);
+  color: var(--danger);
 }
 </style>

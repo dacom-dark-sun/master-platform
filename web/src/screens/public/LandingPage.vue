@@ -16,7 +16,7 @@
           @click="toggleTheme"
         >
           <AppIcon :name="theme === 'light' ? 'moon' : 'sun'" :size="16" />
-          <span>{{ theme === 'light' ? 'Тёмная' : 'Светлая' }}</span>
+          <span class="theme-label">{{ theme === 'light' ? 'Тёмная' : 'Светлая' }}</span>
         </button>
       </div>
     </header>
@@ -79,7 +79,7 @@
           <div class="p-icon is-neutral"><AppIcon name="store" :size="20" /></div>
           <h2 class="p-title">
             <span>Единая витрина</span>
-            <code class="slug-chip">/@slug</code>
+            <code class="slug-chip">/@мастер</code>
           </h2>
           <p class="p-desc">
             Изделия, заказы, услуги и&nbsp;мастер-классы на&nbsp;одной странице с&nbsp;гибкими предоплатами.
@@ -113,41 +113,27 @@
     </main>
 
     <footer class="foot">
-      <span>Платформа мастеров · 0 % комиссии · 152-ФЗ РФ</span>
+      <span>Платформа мастеров · <span class="num">0 %</span> комиссии · <span class="num">152-ФЗ</span> РФ</span>
       <span>Прямые продажи без посредников</span>
     </footer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { onMounted, reactive } from 'vue';
 import { RouterLink } from 'vue-router';
 import { fetchHealth } from '../../api/client';
 import AppIcon from '../../ui/components/AppIcon.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
 import StatusBadge from '../../ui/components/StatusBadge.vue';
+import { useTheme } from '../../ui/theme';
 
-const THEME_STORAGE_KEY = 'mp_theme';
-const theme = ref<'light' | 'dark'>('light');
+const { theme, toggleTheme } = useTheme();
 const health = reactive({
   status: 'loading',
   version: '0.1.0',
   database: 'not_configured',
 });
-
-function applyTheme(next: 'light' | 'dark') {
-  theme.value = next;
-  document.documentElement.setAttribute('data-theme', next);
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, next);
-  } catch {
-    // ignore storage restrictions
-  }
-}
-
-function toggleTheme() {
-  applyTheme(theme.value === 'light' ? 'dark' : 'light');
-}
 
 function scrollToFeatures() {
   const el = document.getElementById('features');
@@ -155,15 +141,6 @@ function scrollToFeatures() {
 }
 
 onMounted(async () => {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'dark' || saved === 'light') {
-      applyTheme(saved);
-    }
-  } catch {
-    // ignore storage restrictions
-  }
-
   try {
     const data = await fetchHealth();
     health.status = data.status ?? 'ok';
@@ -203,10 +180,11 @@ onMounted(async () => {
   width: 36px;
   height: 36px;
   border-radius: 11px;
-  background: var(--jade);
-  color: var(--on-jade);
+  background: var(--primary);
+  color: var(--on-primary);
   display: grid;
   place-items: center;
+  flex-shrink: 0;
 }
 
 .brand-name {
@@ -214,6 +192,7 @@ onMounted(async () => {
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .top-actions {
@@ -228,7 +207,7 @@ onMounted(async () => {
   justify-content: center;
   min-height: 44px;
   padding: 0 16px;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-s);
   background: var(--primary);
   color: var(--on-primary);
   text-decoration: none;
@@ -243,13 +222,26 @@ onMounted(async () => {
   gap: 6px;
   min-height: 44px;
   min-width: 44px;
-  padding: 0 16px;
-  border-radius: var(--r-pill);
+  padding: 0 12px;
+  border-radius: var(--r-s);
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--ink-2);
   font-size: 13px;
   font-weight: 600;
+}
+
+.theme-label {
+  display: none;
+}
+
+@media (min-width: 480px) {
+  .theme-btn {
+    padding: 0 14px;
+  }
+  .theme-label {
+    display: inline;
+  }
 }
 
 .container {

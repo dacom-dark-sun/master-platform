@@ -8,7 +8,7 @@
 | :--- | :--- | :--- | :--- |
 | `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E02` |
 | `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E02` |
-| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, OAuth, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `reqwest`, `sha2`, `hmac`, `rand`, `base64`, `hex` | `E01–E02` |
+| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `reqwest`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex` | `E01–E02` |
 | `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8`, `axum-extra`, `utoipa 5`, `rust-embed 8`, `tower-http 0.6` | `E01–E02` |
 
 ## 2. Вертикальные срезы
@@ -34,7 +34,8 @@
 | `POST /api/v1/auth/email/verify-otp` | Вход/регистрация по коду с фиксацией согласий 152-ФЗ и установкой `HttpOnly` cookie `mp_session` |
 | `POST /api/v1/auth/email/confirm` | Подтверждение или смена email для авторизованного пользователя (`AuthUser`) |
 | `POST /api/v1/auth/telegram` | Вход через Telegram Login Widget с проверкой HMAC-SHA256 |
-| `GET /api/v1/auth/oauth/{provider}/start` | Подписанный HMAC `state` (с `qr_src`) и ссылка авторизации VK ID / Яндекс ID |
+| `GET /api/v1/auth/oauth/{provider}/start` | Подписанный HMAC `state` (с `qr_src` и флагами 152-ФЗ) и ссылка авторизации VK ID / Яндекс ID |
+| `GET /api/v1/auth/oauth/{provider}/callback` | Обмен OAuth `code` на профиль VK ID / Яндекс ID, атомарная регистрация/вход и редирект в `/app` |
 | `POST /api/v1/auth/sandbox-login` | Тестовый вход (активен строго при `DEV_SANDBOX=1`, иначе `404`) |
 | `GET /api/v1/auth/me` | Текущий профиль и журнал согласий 152-ФЗ (`AuthUser`) |
 | `POST /api/v1/auth/logout` | Отзыв сессии в PostgreSQL и очистка cookie `mp_session` |
@@ -49,6 +50,7 @@
 
 - `20261229200000_init_meta.sql` — служебная таблица `platform_meta`.
 - `20261229210500_identity.sql` — таблицы `users`, `auth_identities`, `sessions`, `email_otps`, `consent_audit_log`, `api_tokens`.
+- `20261229211500_consent_entry_point.sql` — поле `entry_point` в `consent_audit_log` (FR4) и индекс окна rate-limit `idx_email_otps_rate_window`.
 - Ежедневное резервное копирование и проверка восстановления (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) (`03:15 UTC`, хранение 14 дней) и еженедельный restore-drill [deploy/scripts/verify-restore.sh](../deploy/scripts/verify-restore.sh) (`03:45 UTC` по воскресеньям, контроль `RTO <= 4 ч`).
 
 ## 5. События SSE и очереди `jobs`

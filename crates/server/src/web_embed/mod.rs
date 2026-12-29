@@ -52,8 +52,12 @@ pub async fn static_or_spa(State(state): State<AppState>, uri: Uri) -> impl Into
     };
 
     let html = String::from_utf8_lossy(&index_file.data);
-    // До подключения таблицы masters в E03 любые /@slug-заглушки помечаются noindex.
-    let robots_noindex = raw_path.starts_with("/@");
+    // Кабинеты (/app, /login, /admin) и заглушки /@slug (до E03) закрыты от индексации.
+    let robots_noindex = raw_path.starts_with("/@")
+        || raw_path == "/login"
+        || raw_path == "/app"
+        || raw_path.starts_with("/app/")
+        || raw_path.starts_with("/admin");
     let rendered = inject_meta(&html, raw_path, &state.public_url, robots_noindex);
 
     Response::builder()

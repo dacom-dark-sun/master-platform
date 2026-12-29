@@ -188,8 +188,36 @@ pub struct ConsentRecord {
     pub user_id: UserId,
     pub consent_type: ConsentType,
     pub document_version: String,
+    pub entry_point: String,
     pub granted: bool,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AtomicRegisterInput {
+    pub display_name: String,
+    pub email: Option<Email>,
+    pub email_verified: bool,
+    pub role: UserRole,
+    pub provider: AuthProvider,
+    pub provider_user_id: String,
+    pub provider_username: Option<String>,
+    pub document_version: String,
+    pub entry_point: String,
+    pub consent_marketing: bool,
+    pub ip_hash: Option<String>,
+    pub session_token_hash: String,
+    pub user_agent_hash: Option<String>,
+    pub session_expires_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OtpConsumeOutcome {
+    Consumed,
+    NotFoundOrExpired,
+    WrongUser,
+    MaxAttemptsExceeded,
+    InvalidCode,
 }
 
 #[derive(Debug, Clone)]
@@ -216,6 +244,12 @@ pub trait IdentityRepo: Send + Sync {
         email_verified: bool,
         role: UserRole,
     ) -> Result<User, DomainError>;
+
+    /// Атомарно в одной транзакции создаёт пользователя, связку провайдера, согласия 152-ФЗ и сессию.
+    async fn register_user_atomic(
+        &self,
+        input: &AtomicRegisterInput,
+    ) -> Result<(User, Uuid), DomainError>;
 
     async fn link_provider_identity(
         &self,
@@ -251,6 +285,13 @@ pub trait IdentityRepo: Send + Sync {
         token_hash: &str,
     ) -> Result<Option<(User, Vec<String>)>, DomainError>;
 
+    async fn count_recent_otps(
+        &self,
+        email: &Email,
+        since: DateTime<Utc>,
+    ) -> Result<i64, DomainError>;
+
+    /// Инвалидирует предыдущие активные OTP для пары (email, purpose) и создаёт новый в одной транзакции.
     async fn create_email_otp(
         &self,
         email: &Email,
@@ -260,20 +301,22 @@ pub trait IdentityRepo: Send + Sync {
         expires_at: DateTime<Utc>,
     ) -> Result<Uuid, DomainError>;
 
-    async fn find_latest_active_otp(
+    /// Атомарно (под блокировкой строки FOR UPDATE) проверяет и потребляет OTP либо инкрементирует attempts.
+    async fn verify_and_consume_otp_atomic(
         &self,
         email: &Email,
         purpose: OtpPurpose,
-    ) -> Result<Option<OtpChallenge>, DomainError>;
-
-    async fn increment_otp_attempts(&self, otp_id: Uuid) -> Result<(), DomainError>;
-    async fn mark_otp_consumed(&self, otp_id: Uuid) -> Result<(), DomainError>;
+        expected_user_id: Option<UserId>,
+        expected_code_hash: &str,
+        max_attempts: i32,
+    ) -> Result<OtpConsumeOutcome, DomainError>;
 
     async fn record_consent(
         &self,
         user_id: UserId,
         consent_type: ConsentType,
         document_version: &str,
+        entry_point: &str,
         granted: bool,
         ip_hash: Option<&str>,
     ) -> Result<ConsentRecord, DomainError>;

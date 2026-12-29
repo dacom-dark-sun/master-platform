@@ -8,8 +8,14 @@ pub struct AppConfig {
     pub database_url: Option<String>,
     pub app_secret_key: String,
     pub smtp_host: Option<String>,
+    pub smtp_port: u16,
+    pub smtp_user: Option<String>,
+    pub smtp_password: Option<String>,
+    pub smtp_from: String,
     pub vk_client_id: Option<String>,
+    pub vk_client_secret: Option<String>,
     pub yandex_client_id: Option<String>,
+    pub yandex_client_secret: Option<String>,
     pub telegram_bot_token: Option<String>,
     pub dev_sandbox: bool,
 }
@@ -64,14 +70,26 @@ impl AppConfig {
                 }
             });
 
+        let smtp_port = opt_env("SMTP_PORT")
+            .and_then(|v| v.parse::<u16>().ok())
+            .unwrap_or(587);
+        let smtp_from = opt_env("SMTP_FROM")
+            .unwrap_or_else(|| "no-reply@xn----8sbecnpeek0bbdaogk9aw0b.xn--p1ai".to_string());
+
         Self {
             bind_addr,
             public_url,
             database_url,
             app_secret_key,
             smtp_host: opt_env("SMTP_HOST"),
+            smtp_port,
+            smtp_user: opt_env("SMTP_USER"),
+            smtp_password: opt_env("SMTP_PASSWORD"),
+            smtp_from,
             vk_client_id: opt_env("VK_CLIENT_ID"),
+            vk_client_secret: opt_env("VK_CLIENT_SECRET"),
             yandex_client_id: opt_env("YANDEX_CLIENT_ID"),
+            yandex_client_secret: opt_env("YANDEX_CLIENT_SECRET"),
             telegram_bot_token: opt_env("TELEGRAM_BOT_TOKEN"),
             dev_sandbox,
         }

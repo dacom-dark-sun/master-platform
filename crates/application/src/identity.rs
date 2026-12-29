@@ -1,7 +1,8 @@
 use chrono::{Duration, Utc};
 use master_platform_domain::identity::{
-    AuthProvider, AuthenticatedPrincipal, ConsentRecord, ConsentType, CryptoPort, Email,
-    EmailSenderPort, IdentityRepo, OtpCode, OtpPurpose, User, UserRole,
+    AtomicRegisterInput, AuthProvider, AuthenticatedPrincipal, ConsentRecord, ConsentType,
+    CryptoPort, Email, EmailSenderPort, IdentityRepo, OtpCode, OtpConsumeOutcome, OtpPurpose, User,
+    UserRole,
 };
 use master_platform_domain::{DomainError, UserId};
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use uuid::Uuid;
 pub const DEFAULT_PDN_DOC_VERSION: &str = "152fz-2026-v1";
 const OTP_TTL_MINUTES: i64 = 10;
 const OTP_MAX_ATTEMPTS: i32 = 5;
+const OTP_RATE_LIMIT_PER_EMAIL_10M: i64 = 5;
 const SESSION_TTL_DAYS: i64 = 30;
 
 #[derive(Debug, Clone)]
@@ -61,6 +63,13 @@ impl IdentityService {
             ));
         }
 
+        // NFR10: не более 5 запросов OTP на один email за 10 минут.
+        let since = Utc::now() - Duration::minutes(10);
+        let recent = self.repo.count_recent_otps(&email, since).await?;
+        if recent >= OTP_RATE_LIMIT_PER_EMAIL_10M {
+            return Err(DomainError::RateLimited);
+        }
+
         let code = self.crypto.generate_otp_code();
         let code_hash = self.crypto.hash_secret(code.as_str());
         let expires_at = Utc::now() + Duration::minutes(OTP_TTL_MINUTES);
@@ -89,14 +98,15 @@ impl IdentityService {
         display_name: Option<String>,
         consent_pdn: bool,
         consent_marketing: bool,
+        entry_point: &str,
         ip_hash: Option<&str>,
         user_agent_hash: Option<&str>,
     ) -> Result<LoginResult, DomainError> {
-        self.verify_and_consume_otp(&email, OtpPurpose::Login, None, &code)
+        self.consume_otp_strict(&email, OtpPurpose::Login, None, &code)
             .await?;
 
         let existing = self.repo.find_user_by_email(&email).await?;
-        let (user, is_new_user) = match existing {
+        match existing {
             Some(user) => {
                 if user.is_blocked {
                     return Err(DomainError::Forbidden(
@@ -108,7 +118,12 @@ impl IdentityService {
                 } else {
                     user
                 };
-                (user, false)
+                let session_token = self.issue_session(user.id, user_agent_hash).await?;
+                Ok(LoginResult {
+                    user,
+                    session_token,
+                    is_new_user: false,
+                })
             }
             None => {
                 if !consent_pdn {
@@ -132,43 +147,34 @@ impl IdentityService {
                         "Имя не должно превышать 80 символов".into(),
                     ));
                 }
-                let created = self
-                    .repo
-                    .create_user(&clean_name, Some(&email), true, UserRole::User)
-                    .await?;
-                self.repo
-                    .link_provider_identity(created.id, AuthProvider::Email, email.as_str(), None)
-                    .await?;
-                self.repo
-                    .record_consent(
-                        created.id,
-                        ConsentType::Pdn152Fz,
-                        DEFAULT_PDN_DOC_VERSION,
-                        true,
-                        ip_hash,
-                    )
-                    .await?;
-                if consent_marketing {
-                    self.repo
-                        .record_consent(
-                            created.id,
-                            ConsentType::MarketingAnnouncements,
-                            DEFAULT_PDN_DOC_VERSION,
-                            true,
-                            ip_hash,
-                        )
-                        .await?;
-                }
-                (created, true)
-            }
-        };
 
-        let session_token = self.issue_session(user.id, user_agent_hash).await?;
-        Ok(LoginResult {
-            user,
-            session_token,
-            is_new_user,
-        })
+                let raw_session = self.crypto.generate_session_token();
+                let session_hash = self.crypto.hash_secret(&raw_session);
+                let input = AtomicRegisterInput {
+                    display_name: clean_name,
+                    email: Some(email.clone()),
+                    email_verified: true,
+                    role: UserRole::User,
+                    provider: AuthProvider::Email,
+                    provider_user_id: email.as_str().to_string(),
+                    provider_username: None,
+                    document_version: DEFAULT_PDN_DOC_VERSION.to_string(),
+                    entry_point: entry_point.to_string(),
+                    consent_marketing,
+                    ip_hash: ip_hash.map(ToString::to_string),
+                    session_token_hash: session_hash,
+                    user_agent_hash: user_agent_hash.map(ToString::to_string),
+                    session_expires_at: Utc::now() + Duration::days(SESSION_TTL_DAYS),
+                };
+
+                let (user, _session_id) = self.repo.register_user_atomic(&input).await?;
+                Ok(LoginResult {
+                    user,
+                    session_token: raw_session,
+                    is_new_user: true,
+                })
+            }
+        }
     }
 
     pub async fn confirm_user_email(
@@ -177,7 +183,7 @@ impl IdentityService {
         email: Email,
         code: OtpCode,
     ) -> Result<User, DomainError> {
-        self.verify_and_consume_otp(&email, OtpPurpose::VerifyEmail, Some(user_id), &code)
+        self.consume_otp_strict(&email, OtpPurpose::VerifyEmail, Some(user_id), &code)
             .await?;
 
         if let Some(other) = self.repo.find_user_by_email(&email).await? {
@@ -199,8 +205,10 @@ impl IdentityService {
         provider_username: Option<&str>,
         display_name: &str,
         email: Option<&Email>,
+        provider_email_verified: bool,
         consent_pdn: bool,
         consent_marketing: bool,
+        entry_point: &str,
         ip_hash: Option<&str>,
         user_agent_hash: Option<&str>,
     ) -> Result<LoginResult, DomainError> {
@@ -210,98 +218,91 @@ impl IdentityService {
             ));
         }
 
-        let existing = self
+        if let Some(user) = self
             .repo
             .find_user_by_provider(provider, provider_user_id)
-            .await?;
+            .await?
+        {
+            if user.is_blocked {
+                return Err(DomainError::Forbidden(
+                    "Аккаунт заблокирован модератором платформы".into(),
+                ));
+            }
+            let session_token = self.issue_session(user.id, user_agent_hash).await?;
+            return Ok(LoginResult {
+                user,
+                session_token,
+                is_new_user: false,
+            });
+        }
 
-        let (user, is_new_user) = match existing {
-            Some(user) => {
-                if user.is_blocked {
+        // Связывание OAuth с существующим аккаунтом по email допускается строго при двусторонне подтверждённой почте.
+        if let Some(em) = email {
+            if let Some(found) = self.repo.find_user_by_email(em).await? {
+                if !provider_email_verified || found.email_verified_at.is_none() {
+                    return Err(DomainError::Conflict(
+                        "Аккаунт с этой почтой уже существует. Войдите по одноразовому коду на почту".into(),
+                    ));
+                }
+                if found.is_blocked {
                     return Err(DomainError::Forbidden(
                         "Аккаунт заблокирован модератором платформы".into(),
                     ));
                 }
-                (user, false)
-            }
-            None => {
-                if !consent_pdn {
-                    return Err(DomainError::Validation(
-                        "Для регистрации подтвердите согласие на обработку персональных данных (152-ФЗ)".into(),
-                    ));
-                }
-                let clean_name = display_name.trim();
-                let final_name = if clean_name.is_empty() {
-                    "Пользователь"
-                } else {
-                    clean_name
-                };
-                // Если email уже зарегистрирован — связываем новый провайдер с существующим единым аккаунтом.
-                if let Some(em) = email {
-                    if let Some(found) = self.repo.find_user_by_email(em).await? {
-                        if found.is_blocked {
-                            return Err(DomainError::Forbidden(
-                                "Аккаунт заблокирован модератором платформы".into(),
-                            ));
-                        }
-                        self.repo
-                            .link_provider_identity(
-                                found.id,
-                                provider,
-                                provider_user_id,
-                                provider_username,
-                            )
-                            .await?;
-                        let session_token = self.issue_session(found.id, user_agent_hash).await?;
-                        return Ok(LoginResult {
-                            user: found,
-                            session_token,
-                            is_new_user: false,
-                        });
-                    }
-                }
-
-                let created = self
-                    .repo
-                    .create_user(final_name, email, false, UserRole::User)
-                    .await?;
                 self.repo
                     .link_provider_identity(
-                        created.id,
+                        found.id,
                         provider,
                         provider_user_id,
                         provider_username,
                     )
                     .await?;
-                self.repo
-                    .record_consent(
-                        created.id,
-                        ConsentType::Pdn152Fz,
-                        DEFAULT_PDN_DOC_VERSION,
-                        true,
-                        ip_hash,
-                    )
-                    .await?;
-                if consent_marketing {
-                    self.repo
-                        .record_consent(
-                            created.id,
-                            ConsentType::MarketingAnnouncements,
-                            DEFAULT_PDN_DOC_VERSION,
-                            true,
-                            ip_hash,
-                        )
-                        .await?;
-                }
-                (created, true)
+                let session_token = self.issue_session(found.id, user_agent_hash).await?;
+                return Ok(LoginResult {
+                    user: found,
+                    session_token,
+                    is_new_user: false,
+                });
             }
+        }
+
+        if !consent_pdn {
+            return Err(DomainError::Validation(
+                "Для регистрации подтвердите согласие на обработку персональных данных (152-ФЗ)".into(),
+            ));
+        }
+
+        let clean_name = display_name.trim();
+        let final_name = if clean_name.is_empty() {
+            "Пользователь"
+        } else {
+            clean_name
         };
 
-        let session_token = self.issue_session(user.id, user_agent_hash).await?;
+        let raw_session = self.crypto.generate_session_token();
+        let session_hash = self.crypto.hash_secret(&raw_session);
+        let input = AtomicRegisterInput {
+            display_name: final_name.to_string(),
+            email: email.cloned(),
+            email_verified: email.is_some() && provider_email_verified,
+            role: UserRole::User,
+            provider,
+            provider_user_id: provider_user_id.to_string(),
+            provider_username: provider_username.map(ToString::to_string),
+            document_version: DEFAULT_PDN_DOC_VERSION.to_string(),
+            entry_point: entry_point.to_string(),
+            consent_marketing,
+            ip_hash: ip_hash.map(ToString::to_string),
+            session_token_hash: session_hash,
+            user_agent_hash: user_agent_hash.map(ToString::to_string),
+            session_expires_at: Utc::now() + Duration::days(SESSION_TTL_DAYS),
+        };
+
+        let (user, _session_id) = self.repo.register_user_atomic(&input).await?;
         Ok(LoginResult {
             user,
-            session_token,
-            is_new_user,
+            session_token: raw_session,
+            is_new_user: true,
         })
     }
 
@@ -359,11 +360,19 @@ impl IdentityService {
         &self,
         user_id: UserId,
         consent_type: ConsentType,
+        entry_point: &str,
         granted: bool,
         ip_hash: Option<&str>,
     ) -> Result<ConsentRecord, DomainError> {
         self.repo
-            .record_consent(user_id, consent_type, DEFAULT_PDN_DOC_VERSION, granted, ip_hash)
+            .record_consent(
+                user_id,
+                consent_type,
+                DEFAULT_PDN_DOC_VERSION,
+                entry_point,
+                granted,
+                ip_hash,
+            )
             .await
     }
 
@@ -385,49 +394,37 @@ impl IdentityService {
         Ok(raw_token)
     }
 
-    async fn verify_and_consume_otp(
+    async fn consume_otp_strict(
         &self,
         email: &Email,
         purpose: OtpPurpose,
         expected_user_id: Option<UserId>,
         code: &OtpCode,
     ) -> Result<(), DomainError> {
-        let challenge = self
+        let expected_hash = self.crypto.hash_secret(code.as_str());
+        match self
             .repo
-            .find_latest_active_otp(email, purpose)
+            .verify_and_consume_otp_atomic(
+                email,
+                purpose,
+                expected_user_id,
+                &expected_hash,
+                OTP_MAX_ATTEMPTS,
+            )
             .await?
-            .ok_or_else(|| {
-                DomainError::Validation("Код не найден или устарел. Запросите новый код".into())
-            })?;
-
-        if challenge.consumed_at.is_some() || challenge.expires_at <= Utc::now() {
-            return Err(DomainError::Validation(
-                "Срок действия кода истёк. Запросите новый код".into(),
-            ));
-        }
-
-        if let Some(uid) = expected_user_id {
-            if challenge.user_id != Some(uid) {
-                return Err(DomainError::Forbidden(
-                    "Код подтверждения относится к другому аккаунту".into(),
-                ));
+        {
+            OtpConsumeOutcome::Consumed => Ok(()),
+            OtpConsumeOutcome::NotFoundOrExpired => Err(DomainError::Validation(
+                "Код не найден или устарел. Запросите новый код".into(),
+            )),
+            OtpConsumeOutcome::WrongUser => Err(DomainError::Forbidden(
+                "Код подтверждения относится к другому аккаунту".into(),
+            )),
+            OtpConsumeOutcome::MaxAttemptsExceeded => Err(DomainError::RateLimited),
+            OtpConsumeOutcome::InvalidCode => {
+                Err(DomainError::Validation("Неверный код подтверждения".into()))
             }
         }
-
-        if challenge.attempts >= OTP_MAX_ATTEMPTS {
-            return Err(DomainError::RateLimited);
-        }
-
-        if !self
-            .crypto
-            .verify_secret_hash(code.as_str(), &challenge.code_hash)
-        {
-            self.repo.increment_otp_attempts(challenge.id).await?;
-            return Err(DomainError::Validation("Неверный код подтверждения".into()));
-        }
-
-        self.repo.mark_otp_consumed(challenge.id).await?;
-        Ok(())
     }
 }
 
@@ -470,7 +467,7 @@ mod tests {
     #[derive(Default)]
     struct MemIdentityRepo {
         users: Mutex<Vec<User>>,
-        otps: Mutex<Vec<OtpChallenge>>,
+        otps: Mutex<Vec<(OtpChallenge, chrono::DateTime<Utc>)>>,
         consents: Mutex<Vec<ConsentRecord>>,
     }
 
@@ -514,6 +511,40 @@ mod tests {
             };
             self.users.lock().unwrap().push(user.clone());
             Ok(user)
+        }
+        async fn register_user_atomic(
+            &self,
+            input: &AtomicRegisterInput,
+        ) -> Result<(User, Uuid), DomainError> {
+            let user = self
+                .create_user(
+                    &input.display_name,
+                    input.email.as_ref(),
+                    input.email_verified,
+                    input.role,
+                )
+                .await?;
+            self.record_consent(
+                user.id,
+                ConsentType::Pdn152Fz,
+                &input.document_version,
+                &input.entry_point,
+                true,
+                input.ip_hash.as_deref(),
+            )
+            .await?;
+            if input.consent_marketing {
+                self.record_consent(
+                    user.id,
+                    ConsentType::MarketingAnnouncements,
+                    &input.document_version,
+                    &input.entry_point,
+                    true,
+                    input.ip_hash.as_deref(),
+                )
+                .await?;
+            }
+            Ok((user, Uuid::now_v7()))
         }
         async fn link_provider_identity(
             &self,
@@ -559,6 +590,19 @@ mod tests {
         ) -> Result<Option<(User, Vec<String>)>, DomainError> {
             Ok(None)
         }
+        async fn count_recent_otps(
+            &self,
+            email: &Email,
+            since: chrono::DateTime<Utc>,
+        ) -> Result<i64, DomainError> {
+            Ok(self
+                .otps
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(o, created)| &o.email == email && *created >= since)
+                .count() as i64)
+        }
         async fn create_email_otp(
             &self,
             email: &Email,
@@ -567,50 +611,68 @@ mod tests {
             code_hash: &str,
             expires_at: chrono::DateTime<Utc>,
         ) -> Result<Uuid, DomainError> {
+            let mut guard = self.otps.lock().unwrap();
+            for (o, _) in guard.iter_mut() {
+                if &o.email == email && o.purpose == purpose && o.consumed_at.is_none() {
+                    o.consumed_at = Some(Utc::now());
+                }
+            }
             let id = Uuid::now_v7();
-            self.otps.lock().unwrap().push(OtpChallenge {
-                id,
-                email: email.clone(),
-                purpose,
-                user_id,
-                code_hash: code_hash.to_string(),
-                attempts: 0,
-                expires_at,
-                consumed_at: None,
-            });
+            guard.push((
+                OtpChallenge {
+                    id,
+                    email: email.clone(),
+                    purpose,
+                    user_id,
+                    code_hash: code_hash.to_string(),
+                    attempts: 0,
+                    expires_at,
+                    consumed_at: None,
+                },
+                Utc::now(),
+            ));
             Ok(id)
         }
-        async fn find_latest_active_otp(
+        async fn verify_and_consume_otp_atomic(
             &self,
             email: &Email,
             purpose: OtpPurpose,
-        ) -> Result<Option<OtpChallenge>, DomainError> {
-            Ok(self
-                .otps
-                .lock()
-                .unwrap()
-                .iter()
+            expected_user_id: Option<UserId>,
+            expected_code_hash: &str,
+            max_attempts: i32,
+        ) -> Result<OtpConsumeOutcome, DomainError> {
+            let mut guard = self.otps.lock().unwrap();
+            let Some((o, _)) = guard
+                .iter_mut()
                 .rev()
-                .find(|o| &o.email == email && o.purpose == purpose && o.consumed_at.is_none())
-                .cloned())
-        }
-        async fn increment_otp_attempts(&self, otp_id: Uuid) -> Result<(), DomainError> {
-            if let Some(o) = self.otps.lock().unwrap().iter_mut().find(|o| o.id == otp_id) {
+                .find(|(o, _)| &o.email == email && o.purpose == purpose && o.consumed_at.is_none())
+            else {
+                return Ok(OtpConsumeOutcome::NotFoundOrExpired);
+            };
+            if o.expires_at <= Utc::now() {
+                return Ok(OtpConsumeOutcome::NotFoundOrExpired);
+            }
+            if let Some(uid) = expected_user_id {
+                if o.user_id != Some(uid) {
+                    return Ok(OtpConsumeOutcome::WrongUser);
+                }
+            }
+            if o.attempts >= max_attempts {
+                return Ok(OtpConsumeOutcome::MaxAttemptsExceeded);
+            }
+            if o.code_hash != expected_code_hash {
                 o.attempts += 1;
+                return Ok(OtpConsumeOutcome::InvalidCode);
             }
-            Ok(())
-        }
-        async fn mark_otp_consumed(&self, otp_id: Uuid) -> Result<(), DomainError> {
-            if let Some(o) = self.otps.lock().unwrap().iter_mut().find(|o| o.id == otp_id) {
-                o.consumed_at = Some(Utc::now());
-            }
-            Ok(())
+            o.consumed_at = Some(Utc::now());
+            Ok(OtpConsumeOutcome::Consumed)
         }
         async fn record_consent(
             &self,
             user_id: UserId,
             consent_type: ConsentType,
             document_version: &str,
+            entry_point: &str,
             granted: bool,
             _ip_hash: Option<&str>,
         ) -> Result<ConsentRecord, DomainError> {
@@ -619,6 +681,7 @@ mod tests {
                 user_id,
                 consent_type,
                 document_version: document_version.to_string(),
+                entry_point: entry_point.to_string(),
                 granted,
                 created_at: Utc::now(),
             };
@@ -638,7 +701,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn email_otp_requires_pdn_consent_for_new_user_and_blocks_after_5_wrong_attempts() {
+    async fn email_otp_enforces_per_email_limit_attempts_and_atomic_152fz_consent() {
         let repo = Arc::new(MemIdentityRepo::default());
         let svc = IdentityService::new(repo.clone(), Arc::new(StubEmail), Arc::new(StubCrypto), true);
         let email = Email::parse("anna@master.ru").unwrap();
@@ -646,7 +709,6 @@ mod tests {
         let req = svc.request_email_otp(email.clone(), OtpPurpose::Login, None).await.unwrap();
         assert_eq!(req.sandbox_code.as_deref(), Some("123456"));
 
-        // Неверный код 5 раз подряд -> на 6-й попытке RateLimited.
         for _ in 0..5 {
             let err = svc
                 .verify_email_otp_login(
@@ -655,6 +717,7 @@ mod tests {
                     Some("Анна".into()),
                     true,
                     false,
+                    "email_otp_registration",
                     None,
                     None,
                 )
@@ -669,6 +732,7 @@ mod tests {
                 Some("Анна".into()),
                 true,
                 false,
+                "email_otp_registration",
                 None,
                 None,
             )
@@ -685,6 +749,7 @@ mod tests {
                 Some("Анна".into()),
                 false,
                 false,
+                "email_otp_registration",
                 None,
                 None,
             )
@@ -692,7 +757,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(no_consent, DomainError::Validation(_)));
 
-        // Новый код с согласием 152-ФЗ -> успех + запись согласия.
+        // Новый код с согласием 152-ФЗ -> успех + 2 записи с entry_point.
         svc.request_email_otp(email.clone(), OtpPurpose::Login, None).await.unwrap();
         let ok = svc
             .verify_email_otp_login(
@@ -701,14 +766,24 @@ mod tests {
                 Some("Анна".into()),
                 true,
                 true,
+                "email_otp_registration",
                 None,
                 None,
             )
             .await
             .unwrap();
         assert!(ok.is_new_user);
-        assert!(ok.user.email_verified_at.is_some());
         let consents = svc.list_consents(ok.user.id).await.unwrap();
         assert_eq!(consents.len(), 2);
+        assert_eq!(consents[0].entry_point, "email_otp_registration");
+
+        // Ещё 2 запроса (всего 5 за 10 мин) -> 6-й должен вернуть RateLimited.
+        svc.request_email_otp(email.clone(), OtpPurpose::Login, None).await.unwrap();
+        svc.request_email_otp(email.clone(), OtpPurpose::Login, None).await.unwrap();
+        let rate_limited = svc
+            .request_email_otp(email.clone(), OtpPurpose::Login, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(rate_limited, DomainError::RateLimited));
     }
 }

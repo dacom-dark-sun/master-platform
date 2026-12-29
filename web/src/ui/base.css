@@ -55,3 +55,14 @@ select:focus-visible {
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.025em;
 }
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.theme-switching,
+.theme-switching * {
+  transition: none !important;
+}

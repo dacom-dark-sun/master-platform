@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use master_platform_domain::identity::{
-    AuthProvider, ConsentRecord, ConsentType, Email, IdentityRepo, OtpChallenge, OtpPurpose, User,
-    UserRole,
+    AtomicRegisterInput, AuthProvider, ConsentRecord, ConsentType, Email, IdentityRepo,
+    OtpConsumeOutcome, OtpPurpose, User, UserRole,
 };
 use master_platform_domain::{DomainError, UserId};
 use sqlx::{PgPool, Row};
@@ -118,6 +118,94 @@ impl IdentityRepo for PgIdentityRepo {
         Self::map_user(&row)
     }
 
+    async fn register_user_atomic(
+        &self,
+        input: &AtomicRegisterInput,
+    ) -> Result<(User, Uuid), DomainError> {
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_err)?;
+        let user_id = Uuid::now_v7();
+        let verified_at: Option<DateTime<Utc>> = if input.email_verified {
+            Some(Utc::now())
+        } else {
+            None
+        };
+
+        let user_row = sqlx::query(
+            "INSERT INTO users (id, display_name, email, email_verified_at, role)
+             VALUES ($1, $2, $3, $4, $5)
+             RETURNING id, display_name, email, email_verified_at, phone, role, is_blocked, created_at",
+        )
+        .bind(user_id)
+        .bind(&input.display_name)
+        .bind(input.email.as_ref().map(Email::as_str))
+        .bind(verified_at)
+        .bind(input.role.as_str())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(map_sqlx_err)?;
+
+        sqlx::query(
+            "INSERT INTO auth_identities (id, user_id, provider, provider_user_id, provider_username)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(user_id)
+        .bind(input.provider.as_str())
+        .bind(&input.provider_user_id)
+        .bind(input.provider_username.as_deref())
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_err)?;
+
+        sqlx::query(
+            "INSERT INTO consent_audit_log (id, user_id, consent_type, document_version, entry_point, granted, ip_hash)
+             VALUES ($1, $2, $3, $4, $5, true, $6)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(user_id)
+        .bind(ConsentType::Pdn152Fz.as_str())
+        .bind(&input.document_version)
+        .bind(&input.entry_point)
+        .bind(input.ip_hash.as_deref())
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_err)?;
+
+        if input.consent_marketing {
+            sqlx::query(
+                "INSERT INTO consent_audit_log (id, user_id, consent_type, document_version, entry_point, granted, ip_hash)
+                 VALUES ($1, $2, $3, $4, $5, true, $6)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(user_id)
+            .bind(ConsentType::MarketingAnnouncements.as_str())
+            .bind(&input.document_version)
+            .bind(&input.entry_point)
+            .bind(input.ip_hash.as_deref())
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_err)?;
+        }
+
+        let session_id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO sessions (id, user_id, token_hash, user_agent_hash, expires_at)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(session_id)
+        .bind(user_id)
+        .bind(&input.session_token_hash)
+        .bind(input.user_agent_hash.as_deref())
+        .bind(input.session_expires_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_err)?;
+
+        tx.commit().await.map_err(map_sqlx_err)?;
+        let user = Self::map_user(&user_row)?;
+        Ok((user, session_id))
+    }
+
     async fn link_provider_identity(
         &self,
         user_id: UserId,
@@ -127,8 +215,7 @@ impl IdentityRepo for PgIdentityRepo {
     ) -> Result<(), DomainError> {
         sqlx::query(
             "INSERT INTO auth_identities (id, user_id, provider, provider_user_id, provider_username)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (provider, provider_user_id) DO NOTHING",
+             VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(Uuid::now_v7())
         .bind(user_id.0)
@@ -245,6 +332,22 @@ impl IdentityRepo for PgIdentityRepo {
         Ok(Some((user, scopes)))
     }
 
+    async fn count_recent_otps(
+        &self,
+        email: &Email,
+        since: DateTime<Utc>,
+    ) -> Result<i64, DomainError> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM email_otps WHERE email = $1 AND created_at >= $2",
+        )
+        .bind(email.as_str())
+        .bind(since)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx_err)?;
+        Ok(count)
+    }
+
     async fn create_email_otp(
         &self,
         email: &Email,
@@ -253,6 +356,19 @@ impl IdentityRepo for PgIdentityRepo {
         code_hash: &str,
         expires_at: DateTime<Utc>,
     ) -> Result<Uuid, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_err)?;
+        // Инвалидируем все прежние неиспользованные OTP для этой пары (email, purpose).
+        sqlx::query(
+            "UPDATE email_otps
+             SET consumed_at = now()
+             WHERE email = $1 AND purpose = $2 AND consumed_at IS NULL",
+        )
+        .bind(email.as_str())
+        .bind(purpose.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_err)?;
+
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO email_otps (id, email, purpose, user_id, code_hash, expires_at)
@@ -264,68 +380,96 @@ impl IdentityRepo for PgIdentityRepo {
         .bind(user_id.map(|u| u.0))
         .bind(code_hash)
         .bind(expires_at)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(map_sqlx_err)?;
+
+        tx.commit().await.map_err(map_sqlx_err)?;
         Ok(id)
     }
 
-    async fn find_latest_active_otp(
+    async fn verify_and_consume_otp_atomic(
         &self,
         email: &Email,
         purpose: OtpPurpose,
-    ) -> Result<Option<OtpChallenge>, DomainError> {
+        expected_user_id: Option<UserId>,
+        expected_code_hash: &str,
+        max_attempts: i32,
+    ) -> Result<OtpConsumeOutcome, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_err)?;
+
         let row = sqlx::query(
-            "SELECT id, email, purpose, user_id, code_hash, attempts, expires_at, consumed_at
+            "SELECT id, user_id, code_hash, attempts, expires_at
              FROM email_otps
              WHERE email = $1 AND purpose = $2 AND consumed_at IS NULL
              ORDER BY created_at DESC
-             LIMIT 1",
+             LIMIT 1
+             FOR UPDATE",
         )
         .bind(email.as_str())
         .bind(purpose.as_str())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(map_sqlx_err)?;
 
         let Some(r) = row else {
-            return Ok(None);
+            return Ok(OtpConsumeOutcome::NotFoundOrExpired);
         };
-        let em: String = r.try_get("email").map_err(map_sqlx_err)?;
-        let purpose_str: String = r.try_get("purpose").map_err(map_sqlx_err)?;
-        let uid: Option<Uuid> = r.try_get("user_id").map_err(map_sqlx_err)?;
-        Ok(Some(OtpChallenge {
-            id: r.try_get("id").map_err(map_sqlx_err)?,
-            email: Email::parse(&em)?,
-            purpose: if purpose_str == "verify_email" {
-                OtpPurpose::VerifyEmail
-            } else {
-                OtpPurpose::Login
-            },
-            user_id: uid.map(UserId),
-            code_hash: r.try_get("code_hash").map_err(map_sqlx_err)?,
-            attempts: r.try_get("attempts").map_err(map_sqlx_err)?,
-            expires_at: r.try_get("expires_at").map_err(map_sqlx_err)?,
-            consumed_at: r.try_get("consumed_at").map_err(map_sqlx_err)?,
-        }))
-    }
 
-    async fn increment_otp_attempts(&self, otp_id: Uuid) -> Result<(), DomainError> {
-        sqlx::query("UPDATE email_otps SET attempts = attempts + 1 WHERE id = $1")
-            .bind(otp_id)
-            .execute(&self.pool)
-            .await
-            .map_err(map_sqlx_err)?;
-        Ok(())
-    }
+        let otp_id: Uuid = r.try_get("id").map_err(map_sqlx_err)?;
+        let otp_user_id: Option<Uuid> = r.try_get("user_id").map_err(map_sqlx_err)?;
+        let code_hash: String = r.try_get("code_hash").map_err(map_sqlx_err)?;
+        let attempts: i32 = r.try_get("attempts").map_err(map_sqlx_err)?;
+        let expires_at: DateTime<Utc> = r.try_get("expires_at").map_err(map_sqlx_err)?;
 
-    async fn mark_otp_consumed(&self, otp_id: Uuid) -> Result<(), DomainError> {
+        if expires_at <= Utc::now() {
+            sqlx::query("UPDATE email_otps SET consumed_at = now() WHERE id = $1")
+                .bind(otp_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_sqlx_err)?;
+            tx.commit().await.map_err(map_sqlx_err)?;
+            return Ok(OtpConsumeOutcome::NotFoundOrExpired);
+        }
+
+        if let Some(uid) = expected_user_id {
+            if otp_user_id != Some(uid.0) {
+                return Ok(OtpConsumeOutcome::WrongUser);
+            }
+        }
+
+        if attempts >= max_attempts {
+            return Ok(OtpConsumeOutcome::MaxAttemptsExceeded);
+        }
+
+        // Constant-time сравнение хэша.
+        let mut diff = 0u8;
+        let a = code_hash.as_bytes();
+        let b = expected_code_hash.as_bytes();
+        let eq = a.len() == b.len() && {
+            for (x, y) in a.iter().zip(b.iter()) {
+                diff |= x ^ y;
+            }
+            diff == 0
+        };
+
+        if !eq {
+            sqlx::query("UPDATE email_otps SET attempts = attempts + 1 WHERE id = $1")
+                .bind(otp_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_sqlx_err)?;
+            tx.commit().await.map_err(map_sqlx_err)?;
+            return Ok(OtpConsumeOutcome::InvalidCode);
+        }
+
         sqlx::query("UPDATE email_otps SET consumed_at = now() WHERE id = $1")
             .bind(otp_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
-        Ok(())
+        tx.commit().await.map_err(map_sqlx_err)?;
+        Ok(OtpConsumeOutcome::Consumed)
     }
 
     async fn record_consent(
@@ -333,19 +477,21 @@ impl IdentityRepo for PgIdentityRepo {
         user_id: UserId,
         consent_type: ConsentType,
         document_version: &str,
+        entry_point: &str,
         granted: bool,
         ip_hash: Option<&str>,
     ) -> Result<ConsentRecord, DomainError> {
         let id = Uuid::now_v7();
         let row = sqlx::query(
-            "INSERT INTO consent_audit_log (id, user_id, consent_type, document_version, granted, ip_hash)
-             VALUES ($1, $2, $3, $4, $5, $6)
-             RETURNING id, user_id, consent_type, document_version, granted, created_at",
+            "INSERT INTO consent_audit_log (id, user_id, consent_type, document_version, entry_point, granted, ip_hash)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             RETURNING id, user_id, consent_type, document_version, entry_point, granted, created_at",
         )
         .bind(id)
         .bind(user_id.0)
         .bind(consent_type.as_str())
         .bind(document_version)
+        .bind(entry_point)
         .bind(granted)
         .bind(ip_hash)
         .fetch_one(&self.pool)
@@ -358,6 +504,7 @@ impl IdentityRepo for PgIdentityRepo {
             user_id: UserId(row.try_get("user_id").map_err(map_sqlx_err)?),
             consent_type: ConsentType::parse(&ct)?,
             document_version: row.try_get("document_version").map_err(map_sqlx_err)?,
+            entry_point: row.try_get("entry_point").map_err(map_sqlx_err)?,
             granted: row.try_get("granted").map_err(map_sqlx_err)?,
             created_at: row.try_get("created_at").map_err(map_sqlx_err)?,
         })
@@ -365,7 +512,7 @@ impl IdentityRepo for PgIdentityRepo {
 
     async fn list_consents(&self, user_id: UserId) -> Result<Vec<ConsentRecord>, DomainError> {
         let rows = sqlx::query(
-            "SELECT id, user_id, consent_type, document_version, granted, created_at
+            "SELECT id, user_id, consent_type, document_version, entry_point, granted, created_at
              FROM consent_audit_log
              WHERE user_id = $1
              ORDER BY created_at DESC
@@ -384,6 +531,7 @@ impl IdentityRepo for PgIdentityRepo {
                 user_id: UserId(row.try_get("user_id").map_err(map_sqlx_err)?),
                 consent_type: ConsentType::parse(&ct)?,
                 document_version: row.try_get("document_version").map_err(map_sqlx_err)?,
+                entry_point: row.try_get("entry_point").map_err(map_sqlx_err)?,
                 granted: row.try_get("granted").map_err(map_sqlx_err)?,
                 created_at: row.try_get("created_at").map_err(map_sqlx_err)?,
             });

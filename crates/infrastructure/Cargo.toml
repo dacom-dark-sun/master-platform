@@ -9,6 +9,7 @@ base64.workspace = true
 chrono.workspace = true
 hex.workspace = true
 hmac.workspace = true
+lettre.workspace = true
 master-platform-domain = { path = "../domain" }
 rand.workspace = true
 reqwest.workspace = true

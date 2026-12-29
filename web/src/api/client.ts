@@ -81,6 +81,7 @@ export function verifyEmailOtp(payload: {
   display_name?: string;
   consent_pdn: boolean;
   consent_marketing: boolean;
+  entry_point?: string;
 }): Promise<AuthSessionResponse> {
   return apiRequest<AuthSessionResponse>('/api/v1/auth/email/verify-otp', {
     method: 'POST',
@@ -105,15 +106,25 @@ export function logoutSession(): Promise<void> {
 
 export function recordConsent(
   consent_type: 'pdn_152fz' | 'marketing_announcements',
-  granted: boolean
+  granted: boolean,
+  entry_point?: string
 ): Promise<ConsentRecordDto> {
   return apiRequest<ConsentRecordDto>('/api/v1/auth/consents', {
     method: 'POST',
-    body: JSON.stringify({ consent_type, granted }),
+    body: JSON.stringify({ consent_type, granted, entry_point }),
   });
 }
 
-export function startOAuth(provider: 'vk' | 'yandex', qrSrc?: string): Promise<OAuthStartResponse> {
-  const qs = qrSrc ? `?qr_src=${encodeURIComponent(qrSrc)}` : '';
-  return apiRequest<OAuthStartResponse>(`/api/v1/auth/oauth/${provider}/start${qs}`);
+export function startOAuth(
+  provider: 'vk' | 'yandex',
+  options?: { qrSrc?: string; consentPdn?: boolean; consentMarketing?: boolean }
+): Promise<OAuthStartResponse> {
+  const params = new URLSearchParams();
+  if (options?.qrSrc) params.set('qr_src', options.qrSrc);
+  if (options?.consentPdn) params.set('consent_pdn', 'true');
+  if (options?.consentMarketing) params.set('consent_marketing', 'true');
+  const qs = params.toString();
+  return apiRequest<OAuthStartResponse>(
+    `/api/v1/auth/oauth/${provider}/start${qs ? `?${qs}` : ''}`
+  );
 }

@@ -3,6 +3,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chrono::Utc;
 use hmac::{Hmac, Mac};
+use lettre::message::header::ContentType;
+use lettre::transport::smtp::authentication::Credentials;
+use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use master_platform_domain::identity::{CryptoPort, Email, EmailSenderPort, OtpCode, OtpPurpose};
 use master_platform_domain::DomainError;
 use rand::RngCore;
@@ -38,7 +41,9 @@ impl AppCrypto {
             .split_once('.')
             .ok_or_else(|| DomainError::Validation("Некорректный state OAuth".into()))?;
         if !self.verify_secret_hash(encoded, sig) {
-            return Err(DomainError::Forbidden("Подпись OAuth state недействительна".into()));
+            return Err(DomainError::Forbidden(
+                "Подпись OAuth state недействительна".into(),
+            ));
         }
         let bytes = URL_SAFE_NO_PAD
             .decode(encoded)
@@ -47,7 +52,9 @@ impl AppCrypto {
             .map_err(|_| DomainError::Validation("Некорректное содержимое OAuth state".into()))?;
         let now = Utc::now().timestamp();
         if (now - payload.issued_at).abs() > 900 {
-            return Err(DomainError::Validation("Срок действия OAuth state истёк".into()));
+            return Err(DomainError::Validation(
+                "Срок действия OAuth state истёк".into(),
+            ));
         }
         Ok(payload)
     }
@@ -57,6 +64,8 @@ impl AppCrypto {
 pub struct OAuthStatePayload {
     pub provider: String,
     pub qr_src: Option<String>,
+    pub consent_pdn: bool,
+    pub consent_marketing: bool,
     pub issued_at: i64,
 }
 
@@ -104,11 +113,12 @@ pub struct TelegramLoginPayload {
     pub first_name: String,
     pub last_name: Option<String>,
     pub username: Option<String>,
+    pub photo_url: Option<String>,
     pub auth_date: i64,
     pub hash: String,
 }
 
-/// Проверяет криптографическую подпись Telegram Login Widget по стандарту Telegram.
+/// Проверяет криптографическую подпись Telegram Login Widget по стандарту Telegram (включая photo_url).
 pub fn verify_telegram_login(
     payload: &TelegramLoginPayload,
     bot_token: &str,
@@ -133,6 +143,11 @@ pub fn verify_telegram_login(
     if let Some(last) = &payload.last_name {
         if !last.is_empty() {
             fields.push(("last_name".into(), last.clone()));
+        }
+    }
+    if let Some(photo) = &payload.photo_url {
+        if !photo.is_empty() {
+            fields.push(("photo_url".into(), photo.clone()));
         }
     }
     if let Some(uname) = &payload.username {
@@ -161,10 +176,205 @@ pub fn verify_telegram_login(
     Ok(())
 }
 
-/// Адаптер отправки OTP-писем (152-ФЗ: в логи никогда не попадают email-адрес и сам код).
+/// Профиль пользователя, полученный от OAuth2-провайдера (VK ID / Яндекс ID).
+#[derive(Debug, Clone)]
+pub struct OAuthExternalProfile {
+    pub provider_user_id: String,
+    pub display_name: String,
+    pub username: Option<String>,
+    pub email: Option<Email>,
+    pub email_verified: bool,
+}
+
+#[derive(Clone)]
+pub struct OAuthClient {
+    http: reqwest::Client,
+    pub vk_client_id: Option<String>,
+    pub vk_client_secret: Option<String>,
+    pub yandex_client_id: Option<String>,
+    pub yandex_client_secret: Option<String>,
+}
+
+impl OAuthClient {
+    pub fn new(
+        vk_client_id: Option<String>,
+        vk_client_secret: Option<String>,
+        yandex_client_id: Option<String>,
+        yandex_client_secret: Option<String>,
+    ) -> Self {
+        Self {
+            http: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .expect("reqwest client"),
+            vk_client_id,
+            vk_client_secret,
+            yandex_client_id,
+            yandex_client_secret,
+        }
+    }
+
+    pub async fn exchange_yandex_code(&self, code: &str) -> Result<OAuthExternalProfile, DomainError> {
+        let (Some(client_id), Some(client_secret)) = (&self.yandex_client_id, &self.yandex_client_secret)
+        else {
+            return Err(DomainError::ServiceUnavailable(
+                "Яндекс ID не настроен на сервере".into(),
+            ));
+        };
+
+        #[derive(Deserialize)]
+        struct YandexTokenResp {
+            access_token: String,
+        }
+        #[derive(Deserialize)]
+        struct YandexInfoResp {
+            id: String,
+            login: Option<String>,
+            real_name: Option<String>,
+            display_name: Option<String>,
+            default_email: Option<String>,
+        }
+
+        let token_res: YandexTokenResp = self
+            .http
+            .post("https://oauth.yandex.ru/token")
+            .form(&[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("client_id", client_id.as_str()),
+                ("client_secret", client_secret.as_str()),
+            ])
+            .send()
+            .await
+            .map_err(|_| DomainError::ServiceUnavailable("Не удалось связаться с Яндекс ID".into()))?
+            .error_for_status()
+            .map_err(|_| DomainError::Forbidden("Яндекс ID отклонил код авторизации".into()))?
+            .json()
+            .await
+            .map_err(|_| DomainError::Internal("yandex token parse error".into()))?;
+
+        let info: YandexInfoResp = self
+            .http
+            .get("https://login.yandex.ru/info?format=json")
+            .header("Authorization", format!("OAuth {}", token_res.access_token))
+            .send()
+            .await
+            .map_err(|_| DomainError::ServiceUnavailable("Не удалось получить профиль Яндекс ID".into()))?
+            .error_for_status()
+            .map_err(|_| DomainError::Forbidden("Яндекс ID отклонил запрос профиля".into()))?
+            .json()
+            .await
+            .map_err(|_| DomainError::Internal("yandex profile parse error".into()))?;
+
+        let parsed_email = info
+            .default_email
+            .as_deref()
+            .and_then(|s| Email::parse(s).ok());
+        let name = info
+            .real_name
+            .or(info.display_name)
+            .or_else(|| info.login.clone())
+            .unwrap_or_else(|| "Пользователь Яндекс".to_string());
+
+        Ok(OAuthExternalProfile {
+            provider_user_id: info.id,
+            display_name: name,
+            username: info.login,
+            email: parsed_email,
+            email_verified: true,
+        })
+    }
+
+    pub async fn exchange_vk_code(
+        &self,
+        code: &str,
+        redirect_uri: &str,
+    ) -> Result<OAuthExternalProfile, DomainError> {
+        let (Some(client_id), Some(client_secret)) = (&self.vk_client_id, &self.vk_client_secret)
+        else {
+            return Err(DomainError::ServiceUnavailable(
+                "ВКонтакте ID не настроен на сервере".into(),
+            ));
+        };
+
+        #[derive(Deserialize)]
+        struct VkTokenResp {
+            access_token: String,
+            user_id: i64,
+            email: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct VkUserItem {
+            first_name: String,
+            last_name: String,
+            screen_name: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct VkUsersResp {
+            response: Vec<VkUserItem>,
+        }
+
+        let token_res: VkTokenResp = self
+            .http
+            .post("https://oauth.vk.com/access_token")
+            .form(&[
+                ("client_id", client_id.as_str()),
+                ("client_secret", client_secret.as_str()),
+                ("redirect_uri", redirect_uri),
+                ("code", code),
+            ])
+            .send()
+            .await
+            .map_err(|_| DomainError::ServiceUnavailable("Не удалось связаться с ВКонтакте ID".into()))?
+            .error_for_status()
+            .map_err(|_| DomainError::Forbidden("ВКонтакте ID отклонил код авторизации".into()))?
+            .json()
+            .await
+            .map_err(|_| DomainError::Internal("vk token parse error".into()))?;
+
+        let users_res: VkUsersResp = self
+            .http
+            .get("https://api.vk.com/method/users.get")
+            .query(&[
+                ("user_ids", token_res.user_id.to_string()),
+                ("fields", "screen_name".to_string()),
+                ("v", "5.199".to_string()),
+                ("access_token", token_res.access_token),
+            ])
+            .send()
+            .await
+            .map_err(|_| DomainError::ServiceUnavailable("Не удалось получить профиль ВКонтакте".into()))?
+            .error_for_status()
+            .map_err(|_| DomainError::Forbidden("ВКонтакте API отклонил запрос профиля".into()))?
+            .json()
+            .await
+            .map_err(|_| DomainError::Internal("vk profile parse error".into()))?;
+
+        let (display_name, username) = match users_res.response.into_iter().next() {
+            Some(u) => (format!("{} {}", u.first_name, u.last_name).trim().to_string(), u.screen_name),
+            None => (format!("Пользователь VK {}", token_res.user_id), None),
+        };
+        let parsed_email = token_res.email.as_deref().and_then(|s| Email::parse(s).ok());
+
+        Ok(OAuthExternalProfile {
+            provider_user_id: token_res.user_id.to_string(),
+            display_name,
+            username,
+            email: parsed_email,
+            // VK OAuth email не всегда подтверждён для автосвязывания без OTP.
+            email_verified: false,
+        })
+    }
+}
+
+/// Адаптер отправки OTP-писем по SMTP через lettre (152-ФЗ: без ПДн и кода в логах).
 #[derive(Clone)]
 pub struct ConfiguredEmailSender {
     pub smtp_host: Option<String>,
+    pub smtp_port: u16,
+    pub smtp_user: Option<String>,
+    pub smtp_password: Option<String>,
+    pub smtp_from: String,
     pub dev_sandbox: bool,
 }
 
@@ -172,25 +382,64 @@ pub struct ConfiguredEmailSender {
 impl EmailSenderPort for ConfiguredEmailSender {
     async fn send_otp(
         &self,
-        _to: &Email,
-        _code: &OtpCode,
+        to: &Email,
+        code: &OtpCode,
         purpose: OtpPurpose,
     ) -> Result<(), DomainError> {
         if self.dev_sandbox {
             tracing::info!(purpose = purpose.as_str(), "sandbox email otp generated");
             return Ok(());
         }
-        if self.smtp_host.as_deref().unwrap_or("").trim().is_empty() {
-            tracing::warn!(
-                purpose = purpose.as_str(),
-                "SMTP_HOST is not configured; OTP email delivery skipped"
-            );
-            return Err(DomainError::ServiceUnavailable(
-                "Отправка писем временно недоступна".into(),
-            ));
+
+        let host = self
+            .smtp_host
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                tracing::warn!(purpose = purpose.as_str(), "SMTP_HOST is not configured");
+                DomainError::ServiceUnavailable("Отправка писем временно недоступна".into())
+            })?;
+
+        let subject = match purpose {
+            OtpPurpose::Login => "Код входа — Платформа мастеров",
+            OtpPurpose::VerifyEmail => "Подтверждение почты — Платформа мастеров",
+        };
+        let body = format!(
+            "Ваш одноразовый код: {}\n\nКод действует 10 минут. Никому не сообщайте его.\nПлатформа мастеров",
+            code.as_str()
+        );
+
+        let message = Message::builder()
+            .from(
+                self.smtp_from
+                    .parse()
+                    .map_err(|_| DomainError::Internal("invalid SMTP_FROM address".into()))?,
+            )
+            .to(to
+                .as_str()
+                .parse()
+                .map_err(|_| DomainError::Validation("Некорректный адрес получателя".into()))?)
+            .subject(subject)
+            .header(ContentType::TEXT_PLAIN)
+            .body(body)
+            .map_err(|_| DomainError::Internal("failed to build otp email".into()))?;
+
+        let mut builder = AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)
+            .map_err(|_| DomainError::ServiceUnavailable("Ошибка настройки SMTP-релея".into()))?
+            .port(self.smtp_port);
+
+        if let (Some(user), Some(pass)) = (&self.smtp_user, &self.smtp_password) {
+            builder = builder.credentials(Credentials::new(user.clone(), pass.clone()));
         }
-        // Базовая SMTP-отправка расширяется в E07 вместе с очередью jobs и почтовыми шаблонами.
-        tracing::info!(purpose = purpose.as_str(), "otp email queued for delivery");
+
+        let mailer = builder.build();
+        mailer.send(message).await.map_err(|_| {
+            tracing::error!(purpose = purpose.as_str(), "smtp transport send failed");
+            DomainError::ServiceUnavailable("Не удалось отправить письмо с кодом".into())
+        })?;
+
+        tracing::info!(purpose = purpose.as_str(), "otp email sent via smtp");
         Ok(())
     }
 }
@@ -205,6 +454,8 @@ mod tests {
         let payload = OAuthStatePayload {
             provider: "vk".into(),
             qr_src: Some("fair-may-18".into()),
+            consent_pdn: true,
+            consent_marketing: false,
             issued_at: Utc::now().timestamp(),
         };
         let signed = crypto.sign_oauth_state(&payload).unwrap();
@@ -216,10 +467,10 @@ mod tests {
     }
 
     #[test]
-    fn telegram_hmac_verification_accepts_valid_and_rejects_bad_hash() {
+    fn telegram_hmac_verification_supports_photo_url_and_rejects_bad_hash() {
         let bot_token = "123456:TEST-BOT-TOKEN";
         let now = 1_700_000_000;
-        let check_string = "auth_date=1700000000\nfirst_name=Anna\nid=42\nusername=anna_craft";
+        let check_string = "auth_date=1700000000\nfirst_name=Anna\nid=42\nphoto_url=https://t.me/i/userpic/1.jpg\nusername=anna_craft";
         let secret_key = Sha256::digest(bot_token.as_bytes());
         let mut mac = HmacSha256::new_from_slice(&secret_key).unwrap();
         mac.update(check_string.as_bytes());
@@ -230,6 +481,7 @@ mod tests {
             first_name: "Anna".into(),
             last_name: None,
             username: Some("anna_craft".into()),
+            photo_url: Some("https://t.me/i/userpic/1.jpg".into()),
             auth_date: now,
             hash: valid_hash,
         };

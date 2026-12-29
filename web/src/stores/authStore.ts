@@ -47,6 +47,7 @@ export const useAuthStore = defineStore('auth', () => {
     display_name?: string;
     consent_pdn: boolean;
     consent_marketing: boolean;
+    entry_point?: string;
   }) {
     const res = await verifyEmailOtp(payload);
     user.value = res.user;
@@ -62,9 +63,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function updateConsent(
     consentType: 'pdn_152fz' | 'marketing_announcements',
-    granted: boolean
+    granted: boolean,
+    entryPoint = 'account_settings'
   ) {
-    const rec = await recordConsent(consentType, granted);
+    const rec = await recordConsent(consentType, granted, entryPoint);
     consents.value = [rec, ...consents.value];
     return rec;
   }

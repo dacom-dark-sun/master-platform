@@ -36,6 +36,7 @@ test('landing page health, OG meta and light/dark screenshots (390px + 1280px)',
     await page.screenshot({
       path: path.join(SHOTS_DIR, `landing-${vp.name}-light.png`),
       fullPage: true,
+      animations: 'disabled',
     });
 
     await page.locator('.theme-btn').click();
@@ -43,13 +44,14 @@ test('landing page health, OG meta and light/dark screenshots (390px + 1280px)',
     await page.screenshot({
       path: path.join(SHOTS_DIR, `landing-${vp.name}-dark.png`),
       fullPage: true,
+      animations: 'disabled',
     });
     await page.locator('.theme-btn').click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   }
 });
 
-test('E02 Email OTP login, 152-FZ consent log, account screen and logout (390px + 1280px)', async ({
+test('E02 Email OTP login, explicit 152-FZ consent, account screen and logout (390px + 1280px)', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -59,6 +61,7 @@ test('E02 Email OTP login, 152-FZ consent log, account screen and logout (390px 
   await page.screenshot({
     path: path.join(SHOTS_DIR, 'login-mobile-390-light.png'),
     fullPage: true,
+    animations: 'disabled',
   });
 
   await page.locator('.theme-btn').click();
@@ -66,10 +69,27 @@ test('E02 Email OTP login, 152-FZ consent log, account screen and logout (390px 
   await page.screenshot({
     path: path.join(SHOTS_DIR, 'login-mobile-390-dark.png'),
     fullPage: true,
+    animations: 'disabled',
   });
   await page.locator('.theme-btn').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.screenshot({
+    path: path.join(SHOTS_DIR, 'login-desktop-1280-light.png'),
+    fullPage: true,
+    animations: 'disabled',
+  });
+  await page.locator('.theme-btn').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.screenshot({
+    path: path.join(SHOTS_DIR, 'login-desktop-1280-dark.png'),
+    fullPage: true,
+    animations: 'disabled',
+  });
+  await page.locator('.theme-btn').click();
+
+  await page.setViewportSize({ width: 390, height: 844 });
   const testEmail = `e2e-${Date.now()}@master.ru`;
   await page.locator('input[name="email"]').fill(testEmail);
   await page.getByRole('button', { name: 'Получить одноразовый код' }).click();
@@ -78,6 +98,12 @@ test('E02 Email OTP login, 152-FZ consent log, account screen and logout (390px 
   await expect(hint).toBeVisible();
   const code = (await hint.locator('strong').innerText()).trim();
   expect(code).toMatch(/^\d{6}$/);
+
+  // По 152-ФЗ чекбоксы согласия по умолчанию сняты — проверяем это явно!
+  const pdnBox = page.getByTestId('consent-pdn');
+  await expect(pdnBox).not.toBeChecked();
+  await pdnBox.check();
+  await page.getByTestId('consent-marketing').check();
 
   await page.locator('input.code-input').fill(code);
   await page.locator('input[autocomplete="name"]').fill('Анна Керамика');
@@ -90,12 +116,14 @@ test('E02 Email OTP login, 152-FZ consent log, account screen and logout (390px 
   await page.screenshot({
     path: path.join(SHOTS_DIR, 'account-mobile-390-light.png'),
     fullPage: true,
+    animations: 'disabled',
   });
   await page.locator('.theme-btn').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.screenshot({
     path: path.join(SHOTS_DIR, 'account-mobile-390-dark.png'),
     fullPage: true,
+    animations: 'disabled',
   });
   await page.locator('.theme-btn').click();
 
@@ -103,12 +131,14 @@ test('E02 Email OTP login, 152-FZ consent log, account screen and logout (390px 
   await page.screenshot({
     path: path.join(SHOTS_DIR, 'account-desktop-1280-light.png'),
     fullPage: true,
+    animations: 'disabled',
   });
   await page.locator('.theme-btn').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.screenshot({
     path: path.join(SHOTS_DIR, 'account-desktop-1280-dark.png'),
     fullPage: true,
+    animations: 'disabled',
   });
 
   await page.getByRole('button', { name: 'Выйти' }).click();

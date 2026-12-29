@@ -6,9 +6,9 @@ pub mod routes;
 use crate::http::error::{ApiError, ApiErrorBody, ApiErrorResponse};
 use crate::http::rate_limit::{rate_limit_middleware, security_headers_middleware, IpRateLimiter};
 use crate::http::routes::auth::{
-    confirm_email, get_me, logout, oauth_start, record_consent, request_email_otp, sandbox_login,
-    telegram_login, verify_email_otp, AuthMeResponse, AuthSessionResponse, AuthUserDto,
-    ConfirmEmailRequest, ConsentRecordDto, OAuthStartResponse, RecordConsentRequest,
+    confirm_email, get_me, logout, oauth_callback, oauth_start, record_consent, request_email_otp,
+    sandbox_login, telegram_login, verify_email_otp, AuthMeResponse, AuthSessionResponse,
+    AuthUserDto, ConfirmEmailRequest, ConsentRecordDto, OAuthStartResponse, RecordConsentRequest,
     RequestOtpRequest, RequestOtpResponse, SandboxLoginRequest, TelegramLoginRequest,
     VerifyOtpRequest,
 };
@@ -20,7 +20,7 @@ use axum::{Json, Router};
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
 use master_platform_domain::DomainError;
-use master_platform_infrastructure::auth::AppCrypto;
+use master_platform_infrastructure::auth::{AppCrypto, OAuthClient};
 use std::sync::Arc;
 use std::time::Duration;
 use tower_http::compression::CompressionLayer;
@@ -33,9 +33,8 @@ pub struct AppState {
     pub check_health: Arc<CheckHealth>,
     pub identity: Option<Arc<IdentityService>>,
     pub crypto: Arc<AppCrypto>,
+    pub oauth: Arc<OAuthClient>,
     pub public_url: String,
-    pub vk_client_id: Option<String>,
-    pub yandex_client_id: Option<String>,
     pub telegram_bot_token: Option<String>,
     pub dev_sandbox: bool,
 }
@@ -55,6 +54,7 @@ pub struct AppState {
         routes::auth::confirm_email,
         routes::auth::telegram_login,
         routes::auth::oauth_start,
+        routes::auth::oauth_callback,
         routes::auth::sandbox_login,
         routes::auth::get_me,
         routes::auth::logout,
@@ -113,6 +113,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/auth/email/confirm", post(confirm_email))
         .route("/api/v1/auth/telegram", post(telegram_login))
         .route("/api/v1/auth/oauth/{provider}/start", get(oauth_start))
+        .route("/api/v1/auth/oauth/{provider}/callback", get(oauth_callback))
         .route("/api/v1/auth/sandbox-login", post(sandbox_login))
         .route("/api/v1/auth/me", get(get_me))
         .route("/api/v1/auth/logout", post(logout))
@@ -129,7 +130,6 @@ pub fn build_router(state: AppState) -> Router {
         .layer(CompressionLayer::new())
         .layer(
             TraceLayer::new_for_http().make_span_with(|req: &axum::http::Request<_>| {
-                // Логируем только путь без query-параметров (152-ФЗ: защита токенов/OTP в URL).
                 tracing::info_span!(
                     "http_request",
                     method = %req.method(),

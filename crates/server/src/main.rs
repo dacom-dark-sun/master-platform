@@ -1,7 +1,7 @@
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
 use master_platform_domain::ports::HealthCheckPort;
-use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender};
+use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
 use master_platform_infrastructure::postgres::{
     connect_pool, run_migrations, NoopHealthChecker, PgHealthChecker,
@@ -23,8 +23,18 @@ async fn main() {
 
     let cfg = AppConfig::from_env();
     let crypto = Arc::new(AppCrypto::new(cfg.app_secret_key.as_bytes().to_vec()));
+    let oauth = Arc::new(OAuthClient::new(
+        cfg.vk_client_id.clone(),
+        cfg.vk_client_secret.clone(),
+        cfg.yandex_client_id.clone(),
+        cfg.yandex_client_secret.clone(),
+    ));
     let email_sender = Arc::new(ConfiguredEmailSender {
         smtp_host: cfg.smtp_host.clone(),
+        smtp_port: cfg.smtp_port,
+        smtp_user: cfg.smtp_user.clone(),
+        smtp_password: cfg.smtp_password.clone(),
+        smtp_from: cfg.smtp_from.clone(),
         dev_sandbox: cfg.dev_sandbox,
     });
 
@@ -61,9 +71,8 @@ async fn main() {
         check_health: Arc::new(CheckHealth::new(health_port, cfg.dev_sandbox)),
         identity: identity_svc,
         crypto,
+        oauth,
         public_url: cfg.public_url.clone(),
-        vk_client_id: cfg.vk_client_id.clone(),
-        yandex_client_id: cfg.yandex_client_id.clone(),
         telegram_bot_token: cfg.telegram_bot_token.clone(),
         dev_sandbox: cfg.dev_sandbox,
     };
