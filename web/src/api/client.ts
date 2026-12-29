@@ -293,7 +293,7 @@ export function listMasterOrders(options?: {
 
 export function confirmMasterOrderPayment(
   id: string,
-  payload: ConfirmPaymentRequest = {}
+  payload: ConfirmPaymentRequest
 ): Promise<OrderDto> {
   return apiRequest<OrderDto>(
     `/api/v1/master/orders/${encodeURIComponent(id)}/confirm-payment`,

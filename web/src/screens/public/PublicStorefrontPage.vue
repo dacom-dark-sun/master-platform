@@ -377,12 +377,20 @@ const activeCategory = ref<'all' | ItemCategoryCode>('all');
 const selectedItem = ref<CatalogItemDto | null>(null);
 const submittingOrder = ref(false);
 const orderError = ref('');
+const orderIdempotencyKey = ref('');
 const orderForm = reactive({
   mode: 'pickup' as 'pickup' | 'shipping',
   carrier: 'cdek' as 'cdek' | 'post',
   delivery_address: '',
   client_comment: '',
 });
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `ord-${crypto.randomUUID()}`;
+  }
+  return `ord-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 const hasShipping = computed(() => {
   const m = storefront.value?.master;
@@ -407,6 +415,7 @@ function selectDeliveryMode(mode: 'pickup' | 'shipping') {
 
 function openItemSheet(item: CatalogItemDto) {
   orderError.value = '';
+  orderIdempotencyKey.value = generateIdempotencyKey();
   const m = storefront.value?.master;
   orderForm.mode = m && !m.pickup_enabled && hasShipping.value ? 'shipping' : 'pickup';
   orderForm.carrier = m?.delivery_cdek_enabled ? 'cdek' : 'post';
@@ -426,7 +435,9 @@ async function submitOrder() {
       : orderForm.mode === 'pickup'
         ? 'pickup'
         : orderForm.carrier;
-    const idemKey = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    if (!orderIdempotencyKey.value) {
+      orderIdempotencyKey.value = generateIdempotencyKey();
+    }
     await orders.submitClientOrder(
       {
         master_slug: storefront.value.master.slug,
@@ -437,8 +448,9 @@ async function submitOrder() {
         bonus_used_points: 0,
         source_qr_code: qrSource.value || null,
       },
-      idemKey
+      orderIdempotencyKey.value
     );
+    orderIdempotencyKey.value = '';
     selectedItem.value = null;
     await router.push('/app/client/orders');
   } catch (err) {

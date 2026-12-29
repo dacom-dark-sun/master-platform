@@ -162,7 +162,10 @@ pub struct ListClientOrdersQuery {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ConfirmPaymentRequest {
-    pub amount_kopeks: Option<i64>,
+    /// Явная сумма подтверждаемого платежа в копейках.
+    pub amount_kopeks: i64,
+    /// Ожидаемая ранее подтверждённая сумма в копейках (защита от двойного подтверждения при повторе).
+    pub expected_paid_kopeks: i64,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -337,7 +340,12 @@ pub async fn confirm_master_order_payment(
     scope.require_scope("orders:write")?;
     let svc = require_orders(&state)?;
     let updated = svc
-        .confirm_payment(scope.master_id, OrderId(id), req.amount_kopeks)
+        .confirm_payment(
+            scope.master_id,
+            OrderId(id),
+            req.amount_kopeks,
+            req.expected_paid_kopeks,
+        )
         .await?;
     Ok(Json(OrderDto::from(updated)))
 }

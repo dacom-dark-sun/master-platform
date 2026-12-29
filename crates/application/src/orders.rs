@@ -147,18 +147,18 @@ impl OrderService {
         &self,
         master_id: MasterId,
         order_id: OrderId,
-        amount_kopeks: Option<i64>,
+        amount_kopeks: i64,
+        expected_paid_kopeks: i64,
     ) -> Result<OrderView, DomainError> {
         let mut view = self.load_master_order_strict(master_id, order_id).await?;
+        if view.order.paid_kopeks.as_i64() != expected_paid_kopeks {
+            return Err(DomainError::Conflict(
+                "Сумма подтверждённой оплаты уже изменилась — обновите заказ".into(),
+            ));
+        }
         let prev_updated_at = view.order.updated_at;
-        let default_amount = if view.order.paid_kopeks.as_i64() < view.order.prepay_kopeks.as_i64() {
-            view.order.prepay_kopeks.as_i64() - view.order.paid_kopeks.as_i64()
-        } else {
-            view.order.remaining_kopeks()
-        };
-        let chosen = amount_kopeks.unwrap_or(default_amount);
         view.order
-            .confirm_payment(MoneyKopeks::new(chosen)?, Utc::now())?;
+            .confirm_payment(MoneyKopeks::new(amount_kopeks)?, Utc::now())?;
         let updated = self
             .orders
             .update_order_for_master(master_id, prev_updated_at, &view.order)

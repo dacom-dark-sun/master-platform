@@ -84,30 +84,33 @@ pub async fn events_stream(
         }
 
         loop {
-            match rx.recv().await {
-                Ok(ev) => {
-                    if ev.recipient_user_id != user_id || ev.id <= last_sent_id {
-                        continue;
+            tokio::select! {
+                _ = tx.closed() => break,
+                msg = rx.recv() => match msg {
+                    Ok(ev) => {
+                        if ev.recipient_user_id != user_id || ev.id <= last_sent_id {
+                            continue;
+                        }
+                        last_sent_id = ev.id;
+                        if tx.send(Ok(format_sse_event(&ev))).await.is_err() {
+                            break;
+                        }
                     }
-                    last_sent_id = ev.id;
-                    if tx.send(Ok(format_sse_event(&ev))).await.is_err() {
-                        break;
-                    }
-                }
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if let Ok(missed) = bus.replay_since(user_id, last_sent_id, 100).await {
-                        for ev in missed {
-                            if ev.id <= last_sent_id {
-                                continue;
-                            }
-                            last_sent_id = ev.id;
-                            if tx.send(Ok(format_sse_event(&ev))).await.is_err() {
-                                return;
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if let Ok(missed) = bus.replay_since(user_id, last_sent_id, 100).await {
+                            for ev in missed {
+                                if ev.id <= last_sent_id {
+                                    continue;
+                                }
+                                last_sent_id = ev.id;
+                                if tx.send(Ok(format_sse_event(&ev))).await.is_err() {
+                                    return;
+                                }
                             }
                         }
                     }
+                    Err(broadcast::error::RecvError::Closed) => break,
                 }
-                Err(broadcast::error::RecvError::Closed) => break,
             }
         }
     });

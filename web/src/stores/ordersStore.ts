@@ -154,9 +154,14 @@ export const useOrdersStore = defineStore('orders', () => {
     return updated;
   }
 
-  async function masterConfirmPayment(id: string, amountKopeks?: number) {
+  async function masterConfirmPayment(
+    id: string,
+    amountKopeks: number,
+    expectedPaidKopeks: number
+  ) {
     const updated = await confirmMasterOrderPayment(id, {
-      amount_kopeks: amountKopeks ?? null,
+      amount_kopeks: amountKopeks,
+      expected_paid_kopeks: expectedPaidKopeks,
     });
     masterOrders.value = upsertInList(masterOrders.value, updated);
     return updated;

@@ -853,7 +853,13 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
                 .uri(format!("/api/v1/master/orders/{order_id}/confirm-payment"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::COOKIE, &m2_cookie)
-                .body(Body::from("{}"))
+                .body(Body::from(
+                    serde_json::json!({
+                        "amount_kopeks": 84000,
+                        "expected_paid_kopeks": 0
+                    })
+                    .to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -884,7 +890,13 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
                 .uri(format!("/api/v1/master/orders/{order_id}/confirm-payment"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::COOKIE, &m1_cookie)
-                .body(Body::from("{}"))
+                .body(Body::from(
+                    serde_json::json!({
+                        "amount_kopeks": 84000,
+                        "expected_paid_kopeks": 0
+                    })
+                    .to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -896,6 +908,28 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     .unwrap();
     assert_eq!(cp_json["status"], "paid_prepay");
     assert_eq!(cp_json["paid_kopeks"], 84000);
+
+    // Повторное подтверждение предоплаты с устаревшим expected_paid_kopeks=0 -> 409 Conflict.
+    let dup_confirm = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/master/orders/{order_id}/confirm-payment"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "amount_kopeks": 84000,
+                        "expected_paid_kopeks": 0
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dup_confirm.status(), StatusCode::CONFLICT);
 
     // Клиент не может отменить уже оплаченный заказ -> 409 Conflict.
     let client_cancel_paid = app
@@ -934,7 +968,13 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
                 .uri(format!("/api/v1/master/orders/{order_id}/confirm-payment"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::COOKIE, &m1_cookie)
-                .body(Body::from("{}"))
+                .body(Body::from(
+                    serde_json::json!({
+                        "amount_kopeks": 196000,
+                        "expected_paid_kopeks": 84000
+                    })
+                    .to_string(),
+                ))
                 .unwrap(),
         )
         .await

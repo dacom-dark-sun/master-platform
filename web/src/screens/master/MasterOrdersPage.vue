@@ -384,7 +384,11 @@ async function handleConfirmPayment(order: OrderDto) {
   pageError.value = '';
   busyId.value = order.id;
   try {
-    await orders.masterConfirmPayment(order.id);
+    const amountKopeks =
+      order.paid_kopeks < order.prepay_kopeks
+        ? order.prepay_kopeks - order.paid_kopeks
+        : order.remaining_kopeks;
+    await orders.masterConfirmPayment(order.id, amountKopeks, order.paid_kopeks);
   } catch (err) {
     pageError.value = err instanceof ApiClientError ? err.message : 'Не удалось подтвердить оплату';
   } finally {

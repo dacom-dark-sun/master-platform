@@ -234,14 +234,18 @@ impl Order {
             }
         };
 
-        let delivery_address = params.delivery_address.trim().to_string();
-        if matches!(delivery_method, DeliveryMethod::Cdek | DeliveryMethod::Post) {
-            if delivery_address.chars().count() < 5 || delivery_address.chars().count() > 500 {
+        let delivery_address = if matches!(delivery_method, DeliveryMethod::Cdek | DeliveryMethod::Post) {
+            let trimmed = params.delivery_address.trim().to_string();
+            if trimmed.chars().count() < 5 || trimmed.chars().count() > 500 {
                 return Err(DomainError::Validation(
                     "Укажите адрес доставки или пункта выдачи (от 5 до 500 символов)".into(),
                 ));
             }
-        }
+            trimmed
+        } else {
+            // Минимизация ПДн (152-ФЗ): адрес доставки не хранится для самовывоза и услуг.
+            String::new()
+        };
 
         let client_comment = params.client_comment.trim().to_string();
         if client_comment.chars().count() > 600 {
