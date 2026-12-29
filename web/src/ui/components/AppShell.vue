@@ -420,7 +420,7 @@ onMounted(async () => {
   }
 
   .role-tab {
-    min-height: 36px;
+    min-height: 44px;
     border-radius: 9px;
     font-size: 13px;
     font-weight: 600;
@@ -472,7 +472,7 @@ onMounted(async () => {
   }
 
   .rail-theme-btn {
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 12px;
     border-radius: var(--r-s);
     display: flex;

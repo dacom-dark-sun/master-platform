@@ -702,7 +702,7 @@ onMounted(async () => {
 .qr-right-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 8px;
 }
 
@@ -712,6 +712,9 @@ onMounted(async () => {
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+  }
+  .qr-right-actions {
+    justify-content: flex-end;
   }
 }
 
