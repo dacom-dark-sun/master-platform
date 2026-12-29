@@ -8,7 +8,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use master_platform_domain::identity::{CryptoPort, Email, EmailSenderPort, OtpCode, OtpPurpose};
 use master_platform_domain::DomainError;
-use rand::RngCore;
+use rand::{Rng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -89,9 +89,7 @@ impl CryptoPort for AppCrypto {
     }
 
     fn generate_otp_code(&self) -> OtpCode {
-        let mut bytes = [0u8; 4];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let num = u32::from_be_bytes(bytes) % 1_000_000;
+        let num: u32 = rand::thread_rng().gen_range(0..1_000_000);
         OtpCode::parse(&format!("{num:06}")).expect("6 digits are always valid")
     }
 

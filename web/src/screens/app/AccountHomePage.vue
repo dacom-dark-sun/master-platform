@@ -53,7 +53,7 @@
       </section>
 
       <section class="card">
-        <h2 class="section-title">Согласия и защита данных (152-ФЗ&nbsp;РФ)</h2>
+        <h2 class="section-title">Согласия и защита данных <span class="nowrap">(152&#8209;ФЗ&nbsp;РФ)</span></h2>
         <p class="section-sub">
           Согласия фиксируются с датой, версией документа и точкой входа. Анонсы мастеров можно отключить в&nbsp;один клик.
         </p>
@@ -82,9 +82,8 @@
               <span class="ci-name">
                 {{ c.consent_type === 'pdn_152fz' ? 'Обработка ПДн (152-ФЗ)' : 'Анонсы мастеров' }}
               </span>
-              <span class="ci-sub num">
-                {{ formatConsentDate(c.created_at) }} · {{ c.document_version }} · {{ formatEntryPoint(c.entry_point) }}
-              </span>
+              <span class="ci-sub num">{{ formatConsentDate(c.created_at) }}</span>
+              <span class="ci-sub">{{ c.document_version }} · {{ formatEntryPoint(c.entry_point) }}</span>
             </div>
             <StatusBadge :tone="c.granted ? 'jade' : 'neutral'" :shape="c.granted ? 'check' : 'dot'">
               {{ c.granted ? 'Подтверждено' : 'Отозвано' }}
@@ -348,6 +347,10 @@ onMounted(async () => {
   font-weight: 700;
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 .meta-grid {
   display: flex;
   flex-direction: column;
@@ -378,6 +381,7 @@ onMounted(async () => {
 .meta-row dd {
   font-weight: 600;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 .consent-toggle-row {
@@ -422,7 +426,7 @@ onMounted(async () => {
   width: 40px;
   height: 24px;
   border-radius: var(--r-pill);
-  background: var(--border-strong);
+  background: var(--ink-3);
   padding: 3px;
   display: inline-flex;
   align-items: center;

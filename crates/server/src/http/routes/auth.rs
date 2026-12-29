@@ -174,6 +174,37 @@ pub struct SandboxLoginRequest {
     pub display_name: Option<String>,
 }
 
+fn sanitize_entry_point(raw: Option<&str>, default: &'static str) -> &'static str {
+    match raw.map(str::trim) {
+        Some("email_otp_login") => "email_otp_login",
+        Some("account_settings") => "account_settings",
+        Some("oauth_vk") => "oauth_vk",
+        Some("oauth_yandex") => "oauth_yandex",
+        Some("telegram_login") => "telegram_login",
+        Some("dev_sandbox") => "dev_sandbox",
+        _ => default,
+    }
+}
+
+fn clamp_display_name(raw: &str) -> String {
+    raw.trim().chars().take(80).collect()
+}
+
+fn percent_encode_query(val: &str) -> String {
+    let mut out = String::with_capacity(val.len());
+    for b in val.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+    }
+    out
+}
+
 fn sanitize_qr_src(raw: Option<String>) -> Option<String> {
     let val = raw?.trim().to_string();
     if val.is_empty() || val.len() > 64 {
@@ -274,12 +305,7 @@ pub async fn verify_email_otp(
     let code = OtpCode::parse(&req.code)?;
     let ip_hash = hash_request_ip(&state, &headers);
     let ua_hash = hash_user_agent(&state, &headers);
-    let entry_point = req
-        .entry_point
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 64)
-        .unwrap_or("email_otp_login");
+    let entry_point = sanitize_entry_point(req.entry_point.as_deref(), "email_otp_login");
 
     let login = identity
         .verify_email_otp_login(
@@ -365,10 +391,10 @@ pub async fn telegram_login(
     };
     verify_telegram_login(&payload, bot_token, Utc::now().timestamp())?;
 
-    let display_name = match &req.last_name {
+    let display_name = clamp_display_name(&match &req.last_name {
         Some(last) if !last.trim().is_empty() => format!("{} {}", req.first_name.trim(), last.trim()),
         _ => req.first_name.trim().to_string(),
-    };
+    });
     let ip_hash = hash_request_ip(&state, &headers);
     let ua_hash = hash_user_agent(&state, &headers);
 
@@ -442,24 +468,32 @@ pub async fn oauth_start(
         "{}/api/v1/auth/oauth/{provider_norm}/callback",
         state.public_url.trim_end_matches('/')
     );
+    let encoded_callback = percent_encode_query(&callback);
+    let encoded_state = percent_encode_query(&signed_state);
 
     let (configured, auth_url) = match provider_norm.as_str() {
         "vk" => match &state.oauth.vk_client_id {
-            Some(cid) => (
-                true,
-                Some(format!(
-                    "https://oauth.vk.com/authorize?response_type=code&client_id={cid}&redirect_uri={callback}&state={signed_state}&v=5.199"
-                )),
-            ),
+            Some(cid) => {
+                let encoded_cid = percent_encode_query(cid);
+                (
+                    true,
+                    Some(format!(
+                        "https://oauth.vk.com/authorize?response_type=code&client_id={encoded_cid}&redirect_uri={encoded_callback}&state={encoded_state}&v=5.199"
+                    )),
+                )
+            }
             None => (false, None),
         },
         "yandex" => match &state.oauth.yandex_client_id {
-            Some(cid) => (
-                true,
-                Some(format!(
-                    "https://oauth.yandex.ru/authorize?response_type=code&client_id={cid}&redirect_uri={callback}&state={signed_state}"
-                )),
-            ),
+            Some(cid) => {
+                let encoded_cid = percent_encode_query(cid);
+                (
+                    true,
+                    Some(format!(
+                        "https://oauth.yandex.ru/authorize?response_type=code&client_id={encoded_cid}&redirect_uri={encoded_callback}&state={encoded_state}"
+                    )),
+                )
+            }
             None => (false, None),
         },
         _ => (false, None),
@@ -534,32 +568,41 @@ pub async fn oauth_callback(
         )));
     }
 
+    let is_https = state.public_url.starts_with("https://");
     let callback_uri = format!(
         "{}/api/v1/auth/oauth/{provider_norm}/callback",
         state.public_url.trim_end_matches('/')
     );
-    let (auth_provider, profile, entry_point) = match provider_norm.as_str() {
-        "vk" => (
-            AuthProvider::Vk,
-            state.oauth.exchange_vk_code(&query.code, &callback_uri).await?,
-            "oauth_vk",
-        ),
-        "yandex" => (
-            AuthProvider::Yandex,
-            state.oauth.exchange_yandex_code(&query.code).await?,
-            "oauth_yandex",
-        ),
+    let exchange_res = match provider_norm.as_str() {
+        "vk" => state
+            .oauth
+            .exchange_vk_code(&query.code, &callback_uri)
+            .await
+            .map(|p| (AuthProvider::Vk, p, "oauth_vk")),
+        "yandex" => state
+            .oauth
+            .exchange_yandex_code(&query.code)
+            .await
+            .map(|p| (AuthProvider::Yandex, p, "oauth_yandex")),
         _ => unreachable!(),
+    };
+    let (auth_provider, profile, entry_point) = match exchange_res {
+        Ok(v) => v,
+        Err(_) => {
+            let jar = jar.add(clear_oauth_nonce_cookie(is_https));
+            return Ok((jar, Redirect::to("/login?oauth_error=provider_failed")));
+        }
     };
 
     let ip_hash = hash_request_ip(&state, &headers);
     let ua_hash = hash_user_agent(&state, &headers);
-    let login = identity
+    let safe_name = clamp_display_name(&profile.display_name);
+    let login = match identity
         .login_with_provider(
             auth_provider,
             &profile.provider_user_id,
             profile.username.as_deref(),
-            &profile.display_name,
+            &safe_name,
             profile.email.as_ref(),
             profile.email_verified,
             state_payload.consent_pdn,
@@ -568,9 +611,23 @@ pub async fn oauth_callback(
             Some(&ip_hash),
             ua_hash.as_deref(),
         )
-        .await?;
+        .await
+    {
+        Ok(l) => l,
+        Err(DomainError::Validation(_)) => {
+            let jar = jar.add(clear_oauth_nonce_cookie(is_https));
+            return Ok((jar, Redirect::to("/login?oauth_error=consent_required")));
+        }
+        Err(DomainError::Forbidden(_)) => {
+            let jar = jar.add(clear_oauth_nonce_cookie(is_https));
+            return Ok((jar, Redirect::to("/login?oauth_error=blocked")));
+        }
+        Err(_) => {
+            let jar = jar.add(clear_oauth_nonce_cookie(is_https));
+            return Ok((jar, Redirect::to("/login?oauth_error=provider_failed")));
+        }
+    };
 
-    let is_https = state.public_url.starts_with("https://");
     let jar = jar
         .add(clear_oauth_nonce_cookie(is_https))
         .add(build_session_cookie(login.session_token, is_https));
@@ -709,12 +766,7 @@ pub async fn record_consent(
     let identity = require_identity(&state)?;
     let consent_type = ConsentType::parse(&req.consent_type)?;
     let ip_hash = hash_request_ip(&state, &headers);
-    let entry_point = req
-        .entry_point
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 64)
-        .unwrap_or("account_settings");
+    let entry_point = sanitize_entry_point(req.entry_point.as_deref(), "account_settings");
     let rec = identity
         .record_consent(
             auth.0.user.id,

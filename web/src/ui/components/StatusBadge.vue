@@ -44,6 +44,8 @@ withDefaults(
   font-weight: 600;
   line-height: 1.25;
   width: fit-content;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tone-jade { background: var(--jade-tint); color: var(--jade-ink); }

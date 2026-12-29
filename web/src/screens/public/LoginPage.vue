@@ -85,6 +85,14 @@
             />
           </label>
 
+          <p v-if="errorMessage" class="feedback is-error" role="alert">{{ errorMessage }}</p>
+
+          <BaseButton variant="primary" size="md" :block="true" type="submit" :disabled="submitting">
+            {{ submitting ? 'Проверяем код...' : 'Подтвердить и войти' }}
+          </BaseButton>
+        </form>
+
+        <div class="consents-box">
           <label class="check-row">
             <input
               v-model="consentPdn"
@@ -93,7 +101,7 @@
               class="check-input"
             />
             <span class="check-text">
-              Даю согласие на обработку персональных данных в&nbsp;соответствии с&nbsp;152-ФЗ РФ
+              Даю согласие на обработку персональных данных по&nbsp;<span class="nowrap">152&#8209;ФЗ&nbsp;РФ</span>
             </span>
           </label>
 
@@ -108,13 +116,7 @@
               Согласен получать короткие анонсы от&nbsp;мастеров (отписка в&nbsp;один клик)
             </span>
           </label>
-
-          <p v-if="errorMessage" class="feedback is-error" role="alert">{{ errorMessage }}</p>
-
-          <BaseButton variant="primary" size="md" :block="true" type="submit" :disabled="submitting">
-            {{ submitting ? 'Проверяем код...' : 'Подтвердить и войти' }}
-          </BaseButton>
-        </form>
+        </div>
 
         <div class="divider"><span>или войти через сервис</span></div>
 
@@ -140,13 +142,14 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { RouterLink, useRouter } from 'vue-router';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { ApiClientError, startOAuth } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
 import AppIcon from '../../ui/components/AppIcon.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
 import { useTheme } from '../../ui/theme';
 
+const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const { theme, toggleTheme } = useTheme();
@@ -203,6 +206,11 @@ async function handleVerifyOtp() {
 async function handleOAuth(provider: 'vk' | 'yandex') {
   errorMessage.value = '';
   infoMessage.value = '';
+  if (!consentPdn.value) {
+    errorMessage.value =
+      'Отметьте согласие на обработку персональных данных (152-ФЗ РФ) перед входом через сервис.';
+    return;
+  }
   try {
     const qrSrc = localStorage.getItem('mp_qr_src') ?? undefined;
     const res = await startOAuth(provider, {
@@ -229,6 +237,16 @@ function handleTelegramHint() {
 }
 
 onMounted(async () => {
+  const oauthError = typeof route.query.oauth_error === 'string' ? route.query.oauth_error : '';
+  if (oauthError === 'consent_required') {
+    errorMessage.value =
+      'Для регистрации отметьте согласие на обработку персональных данных (152-ФЗ РФ).';
+  } else if (oauthError === 'blocked') {
+    errorMessage.value = 'Аккаунт ограничен оператором платформы.';
+  } else if (oauthError) {
+    errorMessage.value =
+      'Не удалось завершить вход через внешний сервис. Воспользуйтесь входом по коду на почту.';
+  }
   if (await auth.loadSession()) {
     await router.replace('/app');
   }
@@ -411,6 +429,19 @@ onMounted(async () => {
   text-decoration: underline;
   min-height: 44px;
   padding: 0 8px;
+}
+
+.consents-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-s);
+  background: var(--surface-muted);
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .check-row {

@@ -24,7 +24,7 @@
     <main class="container">
       <section class="hero">
         <div class="hero-copy">
-          <h1 class="hero-title">Личная витрина за 3&nbsp;минуты и&nbsp;своя клиентская база без комиссии</h1>
+          <h1 class="hero-title">Личная витрина за&nbsp;3&nbsp;минуты и&nbsp;своя клиентская база без комиссии</h1>
           <p class="hero-lead">
             Бесплатный веб-инструмент для частных мастеров: изделия в&nbsp;наличии и&nbsp;на&nbsp;заказ, услуги и&nbsp;мастер-классы на&nbsp;одной странице, размеченные QR-коды для ярмарок и&nbsp;прямая оплата на&nbsp;ваши реквизиты.
           </p>
@@ -315,21 +315,6 @@ onMounted(async () => {
   border-radius: var(--r-s);
   background: var(--primary);
   color: var(--on-primary);
-  text-decoration: none;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.api-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  padding: 0 18px;
-  border-radius: var(--r-s);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  color: var(--ink);
   text-decoration: none;
   font-size: 14px;
   font-weight: 600;
