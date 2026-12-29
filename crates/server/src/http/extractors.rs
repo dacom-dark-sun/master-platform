@@ -3,34 +3,28 @@ use crate::http::AppState;
 use axum::extract::FromRequestParts;
 use axum::http::header;
 use axum::http::request::Parts;
-use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
+use axum_extra::extract::cookie::{Cookie, CookieJar};
 use master_platform_domain::identity::{AuthenticatedPrincipal, UserRole};
 use master_platform_domain::DomainError;
 
 pub const SESSION_COOKIE_NAME: &str = "mp_session";
 
 pub fn build_session_cookie(token: String, is_https: bool) -> Cookie<'static> {
-    let mut builder = Cookie::build((SESSION_COOKIE_NAME, token))
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::Lax)
-        .max_age(axum_extra::extract::cookie::time::Duration::days(30));
-    if is_https {
-        builder = builder.secure(true);
-    }
-    builder.build()
+    let secure = if is_https { "; Secure" } else { "" };
+    Cookie::parse(format!(
+        "{SESSION_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000{secure}"
+    ))
+    .expect("valid session cookie")
+    .into_owned()
 }
 
 pub fn clear_session_cookie(is_https: bool) -> Cookie<'static> {
-    let mut builder = Cookie::build((SESSION_COOKIE_NAME, ""))
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::Lax)
-        .max_age(axum_extra::extract::cookie::time::Duration::seconds(0));
-    if is_https {
-        builder = builder.secure(true);
-    }
-    builder.build()
+    let secure = if is_https { "; Secure" } else { "" };
+    Cookie::parse(format!(
+        "{SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}"
+    ))
+    .expect("valid clear cookie")
+    .into_owned()
 }
 
 async fn resolve_principal(
