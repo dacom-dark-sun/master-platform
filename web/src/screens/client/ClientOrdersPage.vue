@@ -140,7 +140,10 @@
         </div>
 
         <!-- Действия клиента -->
-        <div v-if="order.status !== 'completed' && order.status !== 'cancelled'" class="order-actions">
+        <div
+          v-if="order.status !== 'cancelled' && (order.status !== 'completed' || order.remaining_kopeks > 0)"
+          class="order-actions"
+        >
           <div class="actions-left">
             <BaseButton
               v-if="order.remaining_kopeks > 0 && !order.client_marked_paid"
@@ -158,7 +161,7 @@
           </div>
 
           <button
-            v-if="order.paid_kopeks === 0"
+            v-if="order.paid_kopeks === 0 && (order.status === 'new' || order.status === 'awaiting_payment')"
             type="button"
             class="text-btn is-danger"
             :disabled="busyId === order.id"

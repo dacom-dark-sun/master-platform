@@ -99,6 +99,8 @@ impl OrderService {
         &self,
         master_id: MasterId,
         status_raw: Option<&str>,
+        payment_state_raw: Option<&str>,
+        search_raw: Option<&str>,
         cursor: Option<OrderCursor>,
         limit: i64,
     ) -> Result<OrderListPage, DomainError> {
@@ -109,9 +111,34 @@ impl OrderService {
             Some(s) => Some(OrderStatus::parse(s)?),
             None => None,
         };
+        let payment_state = match payment_state_raw
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "all")
+        {
+            Some("unpaid") => Some("unpaid"),
+            Some("partial") => Some("partial"),
+            Some("paid") => Some("paid"),
+            Some(_) => {
+                return Err(DomainError::Validation(
+                    "Допустимые фильтры оплаты: all, unpaid, partial, paid".into(),
+                ));
+            }
+            None => None,
+        };
+        let search = search_raw
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(80).collect::<String>());
         let clamped_limit = limit.clamp(1, 50);
         self.orders
-            .list_for_master(master_id, status, cursor, clamped_limit)
+            .list_for_master(
+                master_id,
+                status,
+                payment_state,
+                search.as_deref(),
+                cursor,
+                clamped_limit,
+            )
             .await
     }
 

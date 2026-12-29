@@ -203,6 +203,11 @@ impl Order {
                 "Витрина мастера сейчас недоступна для новых заявок".into(),
             ));
         }
+        if item.master_id != master.id {
+            return Err(DomainError::Forbidden(
+                "Позиция не принадлежит выбранному мастеру".into(),
+            ));
+        }
         if !item.is_active {
             return Err(DomainError::Validation(
                 "Позиция скрыта мастером и недоступна для заявки".into(),
@@ -378,9 +383,9 @@ impl Order {
 
     /// Клиент нажал «Я оплатил» (предоплату или остаток).
     pub fn mark_client_paid(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
-        if self.status.is_terminal() {
+        if self.status == OrderStatus::Cancelled {
             return Err(DomainError::Conflict(
-                "Нельзя отметить оплату для завершённого или отменённого заказа".into(),
+                "Нельзя отметить оплату для отменённого заказа".into(),
             ));
         }
         if self.paid_kopeks.as_i64() >= self.total_kopeks.as_i64() && self.total_kopeks.as_i64() > 0 {
@@ -397,15 +402,16 @@ impl Order {
         Ok(())
     }
 
-    /// Мастер вручную подтверждает поступление предоплаты, полной оплаты или доплаты остатка.
+    /// Мастер вручную подтверждает поступление предоплаты, полной оплаты или доплаты остатка
+    /// (разрешено в любом не отменённом статусе, включая доплату после выдачи/завершения — FR27).
     pub fn confirm_payment(
         &mut self,
         amount_kopeks: MoneyKopeks,
         now: DateTime<Utc>,
     ) -> Result<(), DomainError> {
-        if self.status.is_terminal() {
+        if self.status == OrderStatus::Cancelled {
             return Err(DomainError::Conflict(
-                "Нельзя подтвердить оплату для завершённого или отменённого заказа".into(),
+                "Нельзя подтвердить оплату для отменённого заказа".into(),
             ));
         }
         if amount_kopeks.as_i64() <= 0 {
@@ -636,6 +642,8 @@ pub trait OrderRepo: Send + Sync {
         &self,
         master_id: MasterId,
         status: Option<OrderStatus>,
+        payment_state: Option<&str>,
+        search_query: Option<&str>,
         cursor: Option<OrderCursor>,
         limit: i64,
     ) -> Result<OrderListPage, DomainError>;

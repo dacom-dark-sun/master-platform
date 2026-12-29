@@ -128,6 +128,26 @@ impl OrderRepo for PgOrderRepo {
             .await
             .map_err(|e| db_err("begin_insert_order", &e))?;
 
+        // Проверяем принадлежность QR-кода целевому мастеру: чужая метка из общей cookie не должна попадать в заказ.
+        let validated_qr_code: Option<String> = match order.source_qr_code.as_deref() {
+            Some(code) => {
+                let owns_qr: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM qr_codes WHERE master_id = $1 AND code = $2)",
+                )
+                .bind(order.master_id.0)
+                .bind(code)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| db_err("validate_order_qr_owner", &e))?;
+                if owns_qr {
+                    Some(code.to_string())
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+
         let insert_res = sqlx::query(
             r#"
             INSERT INTO orders (
@@ -170,7 +190,7 @@ impl OrderRepo for PgOrderRepo {
         .bind(&order.pickup_note)
         .bind(&order.client_comment)
         .bind(&order.handover_note)
-        .bind(&order.source_qr_code)
+        .bind(&validated_qr_code)
         .bind(&order.idempotency_key)
         .bind(order.created_at)
         .bind(order.updated_at)
@@ -194,8 +214,8 @@ impl OrderRepo for PgOrderRepo {
             return Err(db_err("insert_order", &err));
         }
 
-        // Инкрементируем счётчик заказов на QR-коде, если клиент пришёл по размеченному QR этого мастера.
-        if let Some(qr_code) = order.source_qr_code.as_deref() {
+        // Инкрементируем счётчик заказов на QR-коде этого мастера.
+        if let Some(qr_code) = validated_qr_code.as_deref() {
             sqlx::query(
                 r#"
                 UPDATE qr_codes
@@ -363,11 +383,18 @@ impl OrderRepo for PgOrderRepo {
         &self,
         master_id: MasterId,
         status: Option<OrderStatus>,
+        payment_state: Option<&str>,
+        search_query: Option<&str>,
         cursor: Option<OrderCursor>,
         limit: i64,
     ) -> Result<OrderListPage, DomainError> {
         let fetch_limit = limit + 1;
         let status_str = status.map(|s| s.as_str().to_string());
+        let payment_str = payment_state.map(str::to_string);
+        let search_like = search_query.map(|q| {
+            let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            format!("%{escaped}%")
+        });
         let cursor_ts: Option<DateTime<Utc>> = cursor.map(|c| c.created_at);
         let cursor_id: Option<Uuid> = cursor.map(|c| c.id);
 
@@ -375,14 +402,28 @@ impl OrderRepo for PgOrderRepo {
             r#"{ORDER_VIEW_SELECT}
             WHERE o.master_id = $1
               AND ($2::text IS NULL OR o.status = $2)
-              AND ($3::timestamptz IS NULL OR (o.created_at, o.id) < ($3, $4))
+              AND (
+                $3::text IS NULL
+                OR ($3 = 'unpaid' AND o.paid_kopeks = 0 AND o.total_kopeks > 0)
+                OR ($3 = 'partial' AND o.paid_kopeks > 0 AND o.paid_kopeks < o.total_kopeks)
+                OR ($3 = 'paid' AND o.paid_kopeks >= o.total_kopeks)
+              )
+              AND (
+                $4::text IS NULL
+                OR o.order_number ILIKE $4 ESCAPE '\'
+                OR o.item_title ILIKE $4 ESCAPE '\'
+                OR o.client_display_name ILIKE $4 ESCAPE '\'
+              )
+              AND ($5::timestamptz IS NULL OR (o.created_at, o.id) < ($5, $6))
             ORDER BY o.created_at DESC, o.id DESC
-            LIMIT $5"#
+            LIMIT $7"#
         );
 
         let rows = sqlx::query(&sql)
             .bind(master_id.0)
             .bind(status_str)
+            .bind(payment_str)
+            .bind(search_like)
             .bind(cursor_ts)
             .bind(cursor_id)
             .bind(fetch_limit)

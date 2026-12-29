@@ -330,8 +330,9 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
     if (!res.ok) throw new Error(`Master update failed: ${res.status}`);
   }, slug);
 
-  // Открываем экран заказов мастера (SSE подключён!)
-  await page.goto('/app/master/orders', { waitUntil: 'networkidle' });
+  // Открываем экран заказов мастера (SSE подключён; используем domcontentloaded вместо networkidle для streaming-запроса)
+  await page.goto('/app/master/orders', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { level: 1, name: 'Заказы' })).toBeVisible();
 
   // Во втором контексте клиент входит по sandbox-login, открывает витрину /@slug по QR и оформляет заказ СДЭК
   const clientContext = await browser.newContext();

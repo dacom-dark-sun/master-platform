@@ -156,7 +156,10 @@
           </div>
 
           <!-- Конкретные кнопки действий по текущему статусу -->
-          <div v-if="order.status !== 'completed' && order.status !== 'cancelled'" class="order-actions">
+          <div
+            v-if="order.status !== 'cancelled' && (order.status !== 'completed' || order.remaining_kopeks > 0)"
+            class="order-actions"
+          >
             <div class="actions-primary">
               <BaseButton
                 v-if="order.remaining_kopeks > 0"
@@ -208,6 +211,7 @@
             </div>
 
             <button
+              v-if="order.status !== 'completed'"
               type="button"
               class="text-btn is-danger"
               :disabled="busyId === order.id"
@@ -366,7 +370,7 @@ function canNotifyHandover(order: OrderDto): boolean {
 
 function canComplete(order: OrderDto): boolean {
   if (order.item_kind === 'service') {
-    return order.status === 'confirmed' || order.status === 'new';
+    return order.status === 'confirmed' || (order.status === 'new' && order.prepay_kopeks === 0);
   }
   return order.status === 'ready_handover';
 }

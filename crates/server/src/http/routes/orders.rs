@@ -150,6 +150,8 @@ pub struct CreateOrderRequest {
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct ListMasterOrdersQuery {
     pub status: Option<String>,
+    pub payment_state: Option<String>,
+    pub q: Option<String>,
     pub cursor: Option<String>,
     pub limit: Option<i64>,
 }
@@ -313,6 +315,8 @@ pub async fn list_master_orders(
         .list_master_orders(
             scope.master_id,
             query.status.as_deref(),
+            query.payment_state.as_deref(),
+            query.q.as_deref(),
             cursor,
             query.limit.unwrap_or(20),
         )
