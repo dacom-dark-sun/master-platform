@@ -417,7 +417,7 @@ pub async fn list_client_masters(
     auth.require_session_only()?;
     let svc = require_crm(&state)?;
     let verified_email = if auth.0.user.email_verified_at.is_some() {
-        auth.0.user.email.as_deref()
+        auth.0.user.email.as_ref().map(|e| e.as_str())
     } else {
         None
     };
