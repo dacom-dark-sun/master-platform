@@ -74,12 +74,15 @@ jobs:
             release-dist/SHA256SUMS
 
       - name: Trigger Semaphore deploy callback
-        if: ${{ secrets.SEMAPHORE_DEPLOY_WEBHOOK_URL != '' }}
         env:
           WEBHOOK_URL: ${{ secrets.SEMAPHORE_DEPLOY_WEBHOOK_URL }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
+          if [[ -z "${WEBHOOK_URL:-}" ]]; then
+            echo "SEMAPHORE_DEPLOY_WEBHOOK_URL is not configured; skipping deploy callback"
+            exit 0
+          fi
           curl -fsS -X POST "$WEBHOOK_URL" \
             -H "Content-Type: application/json" \
-            -d "{\"tag\":\"${RELEASE_TAG}\",\"sha\":\"${COMMIT_SHA}\"}"
+            -d "{\"tag\":\"${RELEASE_TAG}\",\"sha\":\"${COMMIT_SHA}\",\"ref\":\"refs/heads/main\"}"
