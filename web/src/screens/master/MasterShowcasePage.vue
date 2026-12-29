@@ -108,6 +108,10 @@
         </div>
 
         <div class="ph-actions">
+          <button type="button" class="outline-btn" @click="copyPublicUrl">
+            <AppIcon name="copy" :size="15" />
+            <span>{{ copied ? 'Скопировано' : 'Ссылка' }}</span>
+          </button>
           <a
             :href="`/@${store.profile.slug}`"
             target="_blank"
@@ -130,7 +134,7 @@
         </div>
       </header>
 
-      <!-- Панель ссылки и фильтров категорий -->
+      <!-- Панель фильтров категорий -->
       <section class="toolbar">
         <div class="filter-chips" role="tablist" aria-label="Фильтр по категориям">
           <button
@@ -157,11 +161,6 @@
             <span class="chip-count num">{{ countByCategory(cat.code) }}</span>
           </button>
         </div>
-
-        <button type="button" class="copy-btn" @click="copyPublicUrl">
-          <AppIcon name="copy" :size="15" />
-          <span>{{ copied ? 'Ссылка скопирована' : 'Скопировать ссылку' }}</span>
-        </button>
       </section>
 
       <p v-if="pageError" class="feedback is-error" role="alert">{{ pageError }}</p>
@@ -698,23 +697,24 @@ onMounted(async () => {
 .ph-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
 .outline-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 7px;
   min-height: 44px;
-  padding: 0 16px;
+  padding: 0 14px;
   border-radius: var(--r-s);
   background: var(--surface);
   border: 1px solid var(--border-strong);
   color: var(--ink);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .toolbar {
@@ -723,36 +723,26 @@ onMounted(async () => {
   gap: 10px;
 }
 
-@media (min-width: 720px) {
-  .toolbar {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-}
-
 .filter-chips {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 2px;
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
-  padding: 0 14px;
+  min-height: 38px;
+  padding: 0 12px;
   border-radius: var(--r-pill);
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--ink-2);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .chip.is-active {
@@ -847,11 +837,14 @@ onMounted(async () => {
 .product-media {
   position: relative;
   aspect-ratio: 4 / 3;
+  flex-shrink: 0;
   background: var(--surface-muted);
   overflow: hidden;
 }
 
 .product-img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -859,6 +852,8 @@ onMounted(async () => {
 }
 
 .product-placeholder {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: grid;
@@ -875,6 +870,12 @@ onMounted(async () => {
   gap: 6px;
 }
 
+.media-badges :deep(.status-badge) {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(8, 11, 16, 0.16);
+}
+
 .product-body {
   padding: 16px;
   display: flex;
@@ -887,7 +888,6 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  flex: 1;
 }
 
 .product-title {
@@ -940,6 +940,7 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }

@@ -210,7 +210,7 @@ onMounted(async () => {
   z-index: 20;
   height: 60px;
   padding: 0 16px;
-  background: var(--surface-glass);
+  background: var(--dock-bg);
   backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -298,7 +298,7 @@ onMounted(async () => {
   right: 12px;
   bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   z-index: 30;
-  background: var(--surface-glass);
+  background: var(--dock-bg);
   backdrop-filter: blur(18px);
   border: 1px solid var(--border);
   border-radius: var(--r-xl);

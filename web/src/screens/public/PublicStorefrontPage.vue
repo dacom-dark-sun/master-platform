@@ -506,22 +506,21 @@ onMounted(async () => {
 
 .filter-chips {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 2px;
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
-  padding: 0 14px;
+  min-height: 38px;
+  padding: 0 12px;
   border-radius: var(--r-pill);
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--ink-2);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -569,10 +568,14 @@ onMounted(async () => {
 .product-media {
   position: relative;
   aspect-ratio: 4 / 3;
+  flex-shrink: 0;
   background: var(--surface-muted);
+  overflow: hidden;
 }
 
 .product-img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -580,6 +583,8 @@ onMounted(async () => {
 }
 
 .product-placeholder {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: grid;
@@ -591,6 +596,12 @@ onMounted(async () => {
   position: absolute;
   top: 12px;
   left: 12px;
+}
+
+.media-badges :deep(.status-badge) {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(8, 11, 16, 0.16);
 }
 
 .product-body {

@@ -1,12 +1,67 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 const SHOTS_DIR = path.resolve('e2e-screenshots');
 
-// Минимальный валидный 1x1 PNG (нефритовый пиксель #047857) для теста загрузки фото.
-const TINY_PNG_BASE64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==';
+// Генерируем спокойный студийный PNG 240x300 (проверяет кадрирование 4:3 и WebP/JPEG сжатие <= 300 КБ).
+function makeStudioPng(width: number, height: number): Buffer {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const t = Buffer.from(type, 'ascii');
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+    return Buffer.concat([len, t, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2; // RGB
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 3 + 1);
+    raw[row] = 0;
+    for (let x = 0; x < width; x++) {
+      const idx = row + 1 + x * 3;
+      // Мягкий студийный градиент от светло-серого фона к матовому графитово-нефритовому силуэту кружки.
+      const dx = (x - width / 2) / (width * 0.34);
+      const dy = (y - height * 0.56) / (height * 0.34);
+      const inVessel = Math.abs(dx) < 0.72 && dy > -0.65 && dy < 0.75;
+      if (inVessel) {
+        const shade = Math.round(52 + (1 - Math.abs(dx)) * 34);
+        raw[idx] = shade;
+        raw[idx + 1] = shade + 34;
+        raw[idx + 2] = shade + 28;
+      } else {
+        const bg = Math.round(234 - (y / height) * 18);
+        raw[idx] = bg;
+        raw[idx + 1] = bg + 4;
+        raw[idx + 2] = bg + 8;
+      }
+    }
+  }
+  const idat = zlib.deflateSync(raw);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', idat),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
 
 test.beforeAll(() => {
   fs.mkdirSync(SHOTS_DIR, { recursive: true });
@@ -123,7 +178,7 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await page.getByTestId('item-photo-upload').setInputFiles({
     name: 'mug.png',
     mimeType: 'image/png',
-    buffer: Buffer.from(TINY_PNG_BASE64, 'base64'),
+    buffer: makeStudioPng(240, 300),
   });
   await expect(page.locator('.photo-thumb img')).toBeVisible();
   await page.getByTestId('item-save-btn').click();

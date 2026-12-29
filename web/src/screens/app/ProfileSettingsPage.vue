@@ -31,6 +31,8 @@
         </dl>
 
         <div class="account-actions">
+          <RouterLink to="/app/master/showcase" class="mode-link">Кабинет мастера</RouterLink>
+          <RouterLink to="/app/client/masters" class="mode-link">Кабинет клиента</RouterLink>
           <BaseButton variant="secondary" size="sm" @click="handleLogout">
             Выйти из аккаунта
           </BaseButton>
@@ -238,7 +240,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { RouterLink, useRouter } from 'vue-router';
 import { ApiClientError } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
 import { useShowcaseStore } from '../../stores/showcaseStore';
@@ -521,7 +523,22 @@ onMounted(async () => {
 
 .account-actions {
   display: flex;
-  justify-content: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mode-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--r-s);
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
 }
 
 .form-grid {
