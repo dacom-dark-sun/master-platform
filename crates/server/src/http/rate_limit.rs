@@ -1,6 +1,6 @@
 use crate::http::error::ApiError;
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderValue};
+use axum::http::{header, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use master_platform_domain::DomainError;
@@ -13,45 +13,62 @@ const MAX_TRACKED_IPS: usize = 20_000;
 
 #[derive(Clone)]
 pub struct IpRateLimiter {
-    max_requests: u32,
+    api_max: u32,
+    public_max: u32,
     window: Duration,
-    buckets: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
+    api_buckets: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
+    public_buckets: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
 }
 
 impl IpRateLimiter {
-    pub fn new(max_requests: u32, window: Duration) -> Self {
+    pub fn new(api_max: u32, public_max: u32, window: Duration) -> Self {
         Self {
-            max_requests,
+            api_max,
+            public_max,
             window,
-            buckets: Arc::new(Mutex::new(HashMap::new())),
+            api_buckets: Arc::new(Mutex::new(HashMap::new())),
+            public_buckets: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    pub fn allow(&self, ip: IpAddr) -> bool {
+    pub fn allow_api(&self, ip: IpAddr) -> bool {
+        Self::check_bucket(&self.api_buckets, ip, self.api_max, self.window)
+    }
+
+    pub fn allow_public(&self, ip: IpAddr) -> bool {
+        Self::check_bucket(&self.public_buckets, ip, self.public_max, self.window)
+    }
+
+    fn check_bucket(
+        buckets: &Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
+        ip: IpAddr,
+        max_requests: u32,
+        window: Duration,
+    ) -> bool {
         let now = Instant::now();
-        let Ok(mut map) = self.buckets.lock() else {
-            return true;
+        let mut map = match buckets.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
         };
 
-        // Жёсткий верхний предел карты IP: при переполнении удаляем просроченные, затем старейшую половину.
         if map.len() >= MAX_TRACKED_IPS {
-            map.retain(|_, (_, started)| now.duration_since(*started) < self.window);
+            map.retain(|_, (_, started)| now.duration_since(*started) < window);
             if map.len() >= MAX_TRACKED_IPS {
                 let mut oldest: Vec<(IpAddr, Instant)> =
-                    map.iter().map(|(ip, (_, s))| (*ip, *s)).collect();
+                    map.iter().map(|(k, (_, s))| (*k, *s)).collect();
                 oldest.sort_by_key(|(_, s)| *s);
-                for (ip, _) in oldest.into_iter().take(MAX_TRACKED_IPS / 2) {
-                    map.remove(&ip);
+                for (k, _) in oldest.into_iter().take(MAX_TRACKED_IPS / 2) {
+                    map.remove(&k);
                 }
             }
         }
 
         let entry = map.entry(ip).or_insert((0, now));
-        if now.duration_since(entry.1) >= self.window {
+        if now.duration_since(entry.1) >= window {
             *entry = (1, now);
             return true;
         }
-        if entry.0 >= self.max_requests {
+        if entry.0 >= max_requests {
             return false;
         }
         entry.0 += 1;
@@ -75,20 +92,26 @@ fn extract_client_ip(req: &Request) -> IpAddr {
     IpAddr::V4(Ipv4Addr::LOCALHOST)
 }
 
-fn is_rate_limited_route(path: &str, method: &axum::http::Method) -> bool {
-    // Статика, шрифты, PWA-файлы и служебные пробы не расходуют квоту (защита от CGNAT на ярмарках).
-    if path == "/healthz"
-        || path == "/metrics"
-        || path == "/manifest.webmanifest"
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RateBucketKind {
+    StaticBypass,
+    ApiOrMutation,
+    PublicPageOrHealth,
+}
+
+fn classify_route(path: &str, method: &Method) -> RateBucketKind {
+    if path == "/manifest.webmanifest"
         || path == "/sw.js"
         || path == "/icon.svg"
         || path.starts_with("/assets/")
         || path.starts_with("/fonts/")
     {
-        return false;
+        return RateBucketKind::StaticBypass;
     }
-    // Ограничиваем все API-маршруты и любые мутирующие запросы.
-    path.starts_with("/api/") || *method != axum::http::Method::GET
+    if path.starts_with("/api/") || *method != Method::GET {
+        return RateBucketKind::ApiOrMutation;
+    }
+    RateBucketKind::PublicPageOrHealth
 }
 
 pub async fn rate_limit_middleware(
@@ -96,15 +119,20 @@ pub async fn rate_limit_middleware(
     req: Request,
     next: Next,
 ) -> Response {
-    if !is_rate_limited_route(req.uri().path(), req.method()) {
-        return next.run(req).await;
-    }
-    let ip = extract_client_ip(&req);
-    if !limiter.allow(ip) {
-        let mut resp = ApiError(DomainError::RateLimited).into_response();
-        resp.headers_mut()
-            .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
-        return resp;
+    let kind = classify_route(req.uri().path(), req.method());
+    if kind != RateBucketKind::StaticBypass {
+        let ip = extract_client_ip(&req);
+        let allowed = match kind {
+            RateBucketKind::ApiOrMutation => limiter.allow_api(ip),
+            RateBucketKind::PublicPageOrHealth => limiter.allow_public(ip),
+            RateBucketKind::StaticBypass => true,
+        };
+        if !allowed {
+            let mut resp = ApiError(DomainError::RateLimited).into_response();
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+            return resp;
+        }
     }
     next.run(req).await
 }
@@ -143,14 +171,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rate_limiter_allows_within_quota_and_blocks_excess() {
-        let limiter = IpRateLimiter::new(2, Duration::from_secs(60));
-        let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
-        assert!(limiter.allow(ip));
-        assert!(limiter.allow(ip));
-        assert!(!limiter.allow(ip));
+    fn rate_limiter_separates_api_public_and_static_routes() {
+        assert_eq!(
+            classify_route("/assets/app.js", &Method::GET),
+            RateBucketKind::StaticBypass
+        );
+        assert_eq!(
+            classify_route("/api/v1/orders", &Method::GET),
+            RateBucketKind::ApiOrMutation
+        );
+        assert_eq!(
+            classify_route("/healthz", &Method::GET),
+            RateBucketKind::PublicPageOrHealth
+        );
+        assert_eq!(
+            classify_route("/@anna", &Method::GET),
+            RateBucketKind::PublicPageOrHealth
+        );
 
-        let other = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
-        assert!(limiter.allow(other));
+        let limiter = IpRateLimiter::new(2, 3, Duration::from_secs(60));
+        let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        assert!(limiter.allow_api(ip));
+        assert!(limiter.allow_api(ip));
+        assert!(!limiter.allow_api(ip));
+        // Публичный бакет независим от API-бакета.
+        assert!(limiter.allow_public(ip));
     }
 }

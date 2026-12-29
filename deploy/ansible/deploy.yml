@@ -67,6 +67,7 @@
           DATABASE_URL=postgres://master_platform:${PG_PASS}@127.0.0.1:{{ mp_pg_port }}/master_platform
           APP_SECRET_KEY=${APP_SEC}
           PG_PASSWORD=${PG_PASS}
+          BACKUP_S3_URI={{ BACKUP_S3_URI | default('') }}
           EOF
             chown root:master-platform "{{ mp_dir }}/app.env"
             chmod 0640 "{{ mp_dir }}/app.env"

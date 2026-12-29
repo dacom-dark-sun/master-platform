@@ -57,8 +57,12 @@ async fn api_not_found() -> ApiError {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let limit_per_min = if state.dev_sandbox { 600 } else { 180 };
-    let limiter = IpRateLimiter::new(limit_per_min, Duration::from_secs(60));
+    let (api_limit, public_limit) = if state.dev_sandbox {
+        (600, 1800)
+    } else {
+        (180, 600)
+    };
+    let limiter = IpRateLimiter::new(api_limit, public_limit, Duration::from_secs(60));
 
     Router::new()
         .route("/healthz", get(healthz))

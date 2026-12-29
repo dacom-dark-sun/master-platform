@@ -2,6 +2,19 @@
 # Ежедневное резервное копирование PostgreSQL (NFR15):
 # атомарный сжатый дамп + проверка целостности gzip + хранение 14 дней + опциональная выгрузка в S3 РФ.
 set -euo pipefail
+umask 077
+
+if [[ -f /opt/master-platform/app.env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . /opt/master-platform/app.env
+  set +a
+elif [[ -f /etc/master-platform.env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . /etc/master-platform.env
+  set +a
+fi
 
 BACKUP_DIR="${BACKUP_DIR:-/opt/master-platform/backups}"
 RETENTION_DAYS="${RETENTION_DAYS:-14}"

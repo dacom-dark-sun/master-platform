@@ -58,7 +58,7 @@
 | `DEV_SANDBOX` | Тестовый режим (`0` в prod, `1` в CI/dev) | Нет (`0`) |
 | `DATABASE_URL` | Строка подключения PostgreSQL 17/18 (в prod обязательна, без неё процесс завершается при старте) | Да (в prod/test) |
 | `APP_SECRET_KEY` | Секрет подписи сессий и токенов (с `E02`) | Да (с `E02`) |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PUBLIC_BASE_URL` | Конфигурация S3-хранилища фото в РФ (с `E03`) | Да (с `E03`) |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PUBLIC_BASE_URL`, `BACKUP_S3_URI` | Конфигурация S3-хранилища фото и выгрузки бэкапов PostgreSQL в РФ | Да (с `E03` / off-site бэкап) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Отправка Email OTP и писем уведомлений (с `E02`/`E07`) | Да (в prod с `E02`) |
 | `VK_CLIENT_ID`, `VK_CLIENT_SECRET`, `YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET` | OAuth2-приложения ВКонтакте ID и Яндекс ID (с `E02`) | Нет (опционально) |
 | `TELEGRAM_BOT_TOKEN`, `MAX_BOT_TOKEN` | Токены ботов мессенджеров (с `E07`) | Нет (опционально) |

@@ -26,10 +26,16 @@ docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -c "CREATE DATABASE $
 zcat "$LATEST" | docker exec -i "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$PG_USER" -d "$CHECK_DB" >/dev/null
 MIG_COUNT="$(docker exec "$PG_CONTAINER" psql -tAc "SELECT count(*) FROM _sqlx_migrations WHERE success = true;" -U "$PG_USER" -d "$CHECK_DB")"
 ELAPSED="$(( $(date +%s) - START_TS ))"
+MAX_RTO_SECONDS="${MAX_RTO_SECONDS:-14400}"
 
 if [[ "${MIG_COUNT:-0}" -lt 1 ]]; then
   echo "FAIL: restored database has no applied _sqlx_migrations" >&2
   exit 1
 fi
 
-echo "OK: restore drill passed in ${ELAPSED}s (archive=$(basename "$LATEST"), migrations=${MIG_COUNT})"
+if [[ "$ELAPSED" -gt "$MAX_RTO_SECONDS" ]]; then
+  echo "FAIL: restore elapsed ${ELAPSED}s exceeds RTO limit ${MAX_RTO_SECONDS}s (NFR15)" >&2
+  exit 1
+fi
+
+echo "OK: restore drill passed in ${ELAPSED}s (RTO<=${MAX_RTO_SECONDS}s, archive=$(basename "$LATEST"), migrations=${MIG_COUNT})"
