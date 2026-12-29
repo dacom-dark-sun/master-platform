@@ -6,8 +6,8 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **E01** | Каркас, чистая архитектура, гейты и CI/CD + деплой на `app-1` | `done` | `PASS` | `PASS` | [E01-foundation.md](E01-foundation.md) |
 | **E02** | Единый аккаунт, вход (OAuth + Email OTP) и 152-ФЗ | `done` | `PASS` | `PASS` | [E02-identity.md](E02-identity.md) |
-| **E03** | Личная витрина мастера (`/@slug`), медиа и SEO | `in_progress` | `pending` | `pending` | [E03-showcase.md](E03-showcase.md) |
-| **E04** | Размеченные QR-коды и бессрочная метка источника | `todo` | `pending` | `pending` | [E04-qr.md](E04-qr.md) |
+| **E03** | Личная витрина мастера (`/@slug`), медиа и SEO | `done` | `PASS` | `PASS` | [E03-showcase.md](E03-showcase.md) |
+| **E04** | Размеченные QR-коды и бессрочная метка источника | `in_progress` | `pending` | `pending` | [E04-qr.md](E04-qr.md) |
 | **E05** | Заявки, жизненный цикл заказов, передача и SSE | `todo` | `pending` | `pending` | [E05-orders-sse.md](E05-orders-sse.md) |
 | **E06** | Изолированная CRM, бонусный баланс и «Мои мастера» | `todo` | `pending` | `pending` | [E06-crm-bonuses.md](E06-crm-bonuses.md) |
 | **E07** | Каналы уведомлений, боты, очередь `jobs` и анонсы | `todo` | `pending` | `pending` | [E07-messaging.md](E07-messaging.md) |
