@@ -120,9 +120,9 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload generated OpenAPI + TS schema artifact
-        if: success()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: openapi-artifacts
           path: /tmp/openapi-out/
-          if-no-files-found: warn
+          if-no-files-found: ignore

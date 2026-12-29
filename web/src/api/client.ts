@@ -1,5 +1,7 @@
 import type {
   AdjustBonusRequest,
+  AnnouncementDto,
+  AnnouncementQuotaDto,
   ApiErrorResponse,
   AuthMeResponse,
   AuthSessionResponse,
@@ -7,18 +9,24 @@ import type {
   BonusEntryDto,
   BonusLedgerListResponse,
   CatalogItemDto,
+  ClientAnnouncementDto,
+  ClientAnnouncementListResponse,
   ClientMasterListResponse,
   ClientMasterSummaryDto,
   ConfirmPaymentRequest,
   ConsentRecordDto,
+  CreateAnnouncementRequest,
   CreateMasterClientRequest,
   CreateOrderRequest,
   CreateQrRequest,
   HealthResponse,
+  MasterAnnouncementListResponse,
   MasterClientDto,
   MasterClientListResponse,
   MasterProfileDto,
   MasterProfileEnvelope,
+  NotificationChannelDto,
+  NotificationChannelsResponse,
   NotifyHandoverRequest,
   OAuthStartResponse,
   OrderDto,
@@ -26,31 +34,42 @@ import type {
   PublicStorefrontDto,
   QrCodeDto,
   RequestOtpResponse,
+  StartBindChannelResponse,
+  ToggleChannelRequest,
   UpdateMasterClientRequest,
   UploadedMediaDto,
   UpsertCatalogItemRequest,
   UpsertMasterProfileRequest,
+  WebPushSubscribeRequest,
 } from './types';
 
 export type {
   AdjustBonusRequest,
+  AnnouncementDto,
+  AnnouncementQuotaDto,
   AuthMeResponse,
   AuthSessionResponse,
   AuthUserDto,
   BonusEntryDto,
   BonusLedgerListResponse,
   CatalogItemDto,
+  ClientAnnouncementDto,
+  ClientAnnouncementListResponse,
   ClientMasterListResponse,
   ClientMasterSummaryDto,
   ConfirmPaymentRequest,
   ConsentRecordDto,
+  CreateAnnouncementRequest,
   CreateMasterClientRequest,
   CreateOrderRequest,
   CreateQrRequest,
+  MasterAnnouncementListResponse,
   MasterClientDto,
   MasterClientListResponse,
   MasterProfileDto,
   MasterProfileEnvelope,
+  NotificationChannelDto,
+  NotificationChannelsResponse,
   NotifyHandoverRequest,
   OAuthStartResponse,
   OrderDto,
@@ -58,6 +77,9 @@ export type {
   PublicStorefrontDto,
   QrCodeDto,
   RequestOtpResponse,
+  StartBindChannelResponse,
+  ToggleChannelRequest,
+  WebPushSubscribeRequest,
   UpdateMasterClientRequest,
   UploadedMediaDto,
   UpsertCatalogItemRequest,
@@ -444,4 +466,90 @@ export function listClientMasters(
   if (cursor) params.set('cursor', cursor);
   params.set('limit', String(limit));
   return apiRequest<ClientMasterListResponse>(`/api/v1/client/masters?${params.toString()}`);
+}
+
+// --- E07 Notification Channels & Announcements ---
+
+export function listNotificationChannels(): Promise<NotificationChannelsResponse> {
+  return apiRequest<NotificationChannelsResponse>('/api/v1/notifications/channels');
+}
+
+export function startBindNotificationChannel(
+  channel: 'telegram' | 'vk' | 'max'
+): Promise<StartBindChannelResponse> {
+  return apiRequest<StartBindChannelResponse>(
+    `/api/v1/notifications/channels/${encodeURIComponent(channel)}/start-bind`,
+    { method: 'POST' }
+  );
+}
+
+export function toggleNotificationChannel(
+  channel: string,
+  payload: ToggleChannelRequest
+): Promise<NotificationChannelDto> {
+  return apiRequest<NotificationChannelDto>(
+    `/api/v1/notifications/channels/${encodeURIComponent(channel)}/toggle`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function subscribeWebPush(
+  payload: WebPushSubscribeRequest
+): Promise<NotificationChannelDto> {
+  return apiRequest<NotificationChannelDto>('/api/v1/notifications/channels/web-push', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMasterAnnouncements(
+  cursor?: string,
+  limit = 20
+): Promise<MasterAnnouncementListResponse> {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  params.set('limit', String(limit));
+  return apiRequest<MasterAnnouncementListResponse>(
+    `/api/v1/master/announcements?${params.toString()}`
+  );
+}
+
+export function createMasterAnnouncement(
+  payload: CreateAnnouncementRequest,
+  idempotencyKey?: string
+): Promise<AnnouncementDto> {
+  const headers: Record<string, string> = {};
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  return apiRequest<AnnouncementDto>('/api/v1/master/announcements', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listClientAnnouncements(
+  cursor?: string,
+  limit = 20
+): Promise<ClientAnnouncementListResponse> {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  params.set('limit', String(limit));
+  return apiRequest<ClientAnnouncementListResponse>(
+    `/api/v1/client/announcements?${params.toString()}`
+  );
+}
+
+export function unsubscribeFromMaster(masterId: string): Promise<void> {
+  return apiRequest<void>(`/api/v1/client/masters/${encodeURIComponent(masterId)}/unsubscribe`, {
+    method: 'POST',
+  });
+}
+
+export function resubscribeToMaster(masterId: string): Promise<void> {
+  return apiRequest<void>(`/api/v1/client/masters/${encodeURIComponent(masterId)}/resubscribe`, {
+    method: 'POST',
+  });
 }

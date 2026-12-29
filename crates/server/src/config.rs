@@ -14,9 +14,19 @@ pub struct AppConfig {
     pub smtp_from: String,
     pub vk_client_id: Option<String>,
     pub vk_client_secret: Option<String>,
+    pub vk_bot_token: Option<String>,
+    pub vk_group_handle: String,
+    pub vk_webhook_secret: Option<String>,
     pub yandex_client_id: Option<String>,
     pub yandex_client_secret: Option<String>,
     pub telegram_bot_token: Option<String>,
+    pub telegram_bot_username: String,
+    pub telegram_webhook_secret: Option<String>,
+    pub max_bot_token: Option<String>,
+    pub max_bot_handle: String,
+    pub max_webhook_secret: Option<String>,
+    pub vapid_public_key: Option<String>,
+    pub vapid_private_key: Option<String>,
     pub s3_endpoint: Option<String>,
     pub s3_bucket: Option<String>,
     pub s3_access_key: Option<String>,
@@ -36,6 +46,8 @@ impl fmt::Debug for AppConfig {
             .field("vk_configured", &self.vk_client_id.is_some())
             .field("yandex_configured", &self.yandex_client_id.is_some())
             .field("telegram_configured", &self.telegram_bot_token.is_some())
+            .field("max_configured", &self.max_bot_token.is_some())
+            .field("vapid_configured", &self.vapid_public_key.is_some())
             .field("s3_configured", &self.s3_endpoint.is_some())
             .field("dev_sandbox", &self.dev_sandbox)
             .finish()
@@ -106,9 +118,22 @@ impl AppConfig {
             smtp_from,
             vk_client_id: opt_env("VK_CLIENT_ID"),
             vk_client_secret: opt_env("VK_CLIENT_SECRET"),
+            vk_bot_token: opt_env("VK_BOT_TOKEN"),
+            vk_group_handle: opt_env("VK_GROUP_HANDLE")
+                .unwrap_or_else(|| "master_platform".to_string()),
+            vk_webhook_secret: opt_env("VK_WEBHOOK_SECRET"),
             yandex_client_id: opt_env("YANDEX_CLIENT_ID"),
             yandex_client_secret: opt_env("YANDEX_CLIENT_SECRET"),
             telegram_bot_token: opt_env("TELEGRAM_BOT_TOKEN"),
+            telegram_bot_username: opt_env("TELEGRAM_BOT_USERNAME")
+                .unwrap_or_else(|| "master_platform_bot".to_string()),
+            telegram_webhook_secret: opt_env("TELEGRAM_WEBHOOK_SECRET"),
+            max_bot_token: opt_env("MAX_BOT_TOKEN"),
+            max_bot_handle: opt_env("MAX_BOT_HANDLE")
+                .unwrap_or_else(|| "master_platform_bot".to_string()),
+            max_webhook_secret: opt_env("MAX_WEBHOOK_SECRET"),
+            vapid_public_key: opt_env("VAPID_PUBLIC_KEY"),
+            vapid_private_key: opt_env("VAPID_PRIVATE_KEY"),
             s3_endpoint: opt_env("S3_ENDPOINT"),
             s3_bucket: opt_env("S3_BUCKET"),
             s3_access_key: opt_env("S3_ACCESS_KEY"),

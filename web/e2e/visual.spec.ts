@@ -393,7 +393,17 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await expect(clientPage.getByText('Ярмарка 18 мая, стенд Б-4')).toBeVisible();
   await captureLightDark(clientPage, 'client-masters', 390, 844);
   await captureLightDark(clientPage, 'client-masters', 1280, 860);
-  await clientContext.close();
+
+  // E07: Клиент подтверждает согласие на анонсы мастеров, мастер публикует анонс с сегментом QR,
+  // клиент видит анонс в /app/client/announcements и может отписаться в один клик
+  await clientPage.evaluate(async () => {
+    const res = await fetch('/api/v1/auth/consents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ consent_type: 'marketing_announcements', granted: true }),
+    });
+    if (!res.ok) throw new Error(`Grant marketing consent failed: ${res.status}`);
+  });
 
   // E06: Мастер открывает CRM «Клиенты», добавляет второго клиента вручную и проверяет скриншоты + экспорт CSV/XLSX
   await page.goto('/app/master/clients', { waitUntil: 'domcontentloaded' });
@@ -407,10 +417,36 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await captureLightDark(page, 'master-clients', 390, 844);
   await captureLightDark(page, 'master-clients', 1280, 860);
 
-  // Переходим в профиль, проверяем кнопки экспорта CSV/XLSX и выходим из аккаунта
+  // E07: Мастер открывает «Анонсы», создаёт анонс для всех клиентов и снимает скриншоты
+  await page.goto('/app/master/announcements', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByText('Использовано 0 из 2 на этой неделе')).toBeVisible();
+  await page.getByTestId('create-announcement-btn').click();
+  await page.getByTestId('announcement-title-input').fill('Свежий обжиг: кружки и чайники');
+  await page
+    .getByTestId('announcement-body-input')
+    .fill('В субботу с 12:00 достаём из печи новую серию кружек в нефритовой глазури.');
+  await page.getByTestId('announcement-submit-btn').click();
+  await expect(page.getByText('Свежий обжиг: кружки и чайники')).toBeVisible();
+  await expect(page.getByText('Использовано 1 из 2 на этой неделе')).toBeVisible();
+  await captureLightDark(page, 'master-announcements', 390, 844);
+  await captureLightDark(page, 'master-announcements', 1280, 860);
+
+  // E07: Клиент открывает /app/client/announcements — видит анонс мастера и снимает скриншоты
+  await clientPage.goto('/app/client/announcements', { waitUntil: 'domcontentloaded' });
+  await expect(clientPage.getByText('Свежий обжиг: кружки и чайники')).toBeVisible({
+    timeout: 10000,
+  });
+  await captureLightDark(clientPage, 'client-announcements', 390, 844);
+  await captureLightDark(clientPage, 'client-announcements', 1280, 860);
+  await clientContext.close();
+
+  // Переходим в профиль, проверяем каналы уведомлений + кнопки экспорта CSV/XLSX и выходим из аккаунта
   await page.goto('/app/profile', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('notification-channels-card')).toBeVisible();
   await expect(page.getByTestId('export-csv-link')).toBeVisible();
   await expect(page.getByTestId('export-xlsx-link')).toBeVisible();
+  await captureLightDark(page, 'profile', 390, 844);
+  await captureLightDark(page, 'profile', 1280, 860);
   await page.getByRole('button', { name: 'Выйти из аккаунта' }).click();
   await expect(page).toHaveURL(/\/login$/);
 });

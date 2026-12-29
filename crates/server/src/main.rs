@@ -1,6 +1,7 @@
 use master_platform_application::crm::CrmService;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::messaging::{BotHandles, MessagingService};
 use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
@@ -8,8 +9,10 @@ use master_platform_domain::ports::{HealthCheckPort, MasterLookupPort};
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
 use master_platform_infrastructure::export::crm_exporter::NativeCrmExporter;
 use master_platform_infrastructure::export::qr_renderer::NativeQrRenderer;
+use master_platform_infrastructure::notify::MultiChannelDispatcher;
 use master_platform_infrastructure::postgres::crm::PgCrmRepo;
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
+use master_platform_infrastructure::postgres::messaging::PgMessagingRepo;
 use master_platform_infrastructure::postgres::orders::PgOrderRepo;
 use master_platform_infrastructure::postgres::qr::PgQrRepo;
 use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
@@ -20,8 +23,10 @@ use master_platform_infrastructure::realtime::PgRealtimeEventBus;
 use master_platform_infrastructure::s3::{HybridMediaStorage, NativeImageProcessor, S3Config};
 use master_platform_server::config::AppConfig;
 use master_platform_server::http::{build_router, AppState};
+use master_platform_server::workers::jobs_worker::run_jobs_worker;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -69,6 +74,8 @@ async fn main() {
         _ => None,
     };
 
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
     let (
         health_port,
         identity_svc,
@@ -76,6 +83,7 @@ async fn main() {
         qr_svc,
         orders_svc,
         crm_svc,
+        messaging_svc,
         realtime_bus,
         master_lookup,
     ): (
@@ -85,6 +93,7 @@ async fn main() {
         Option<Arc<QrService>>,
         Option<Arc<OrderService>>,
         Option<Arc<CrmService>>,
+        Option<Arc<MessagingService>>,
         Option<Arc<PgRealtimeEventBus>>,
         Option<Arc<dyn MasterLookupPort>>,
     ) = match &cfg.database_url {
@@ -100,7 +109,7 @@ async fn main() {
             let identity_repo = Arc::new(PgIdentityRepo::new(pool.clone()));
             let identity = Arc::new(IdentityService::new(
                 identity_repo,
-                email_sender,
+                email_sender.clone(),
                 crypto.clone(),
                 cfg.dev_sandbox,
             ));
@@ -130,13 +139,55 @@ async fn main() {
                 realtime.clone(),
             ));
 
+            let dispatcher = Arc::new(MultiChannelDispatcher::new(
+                email_sender.clone(),
+                cfg.telegram_bot_token.clone(),
+                cfg.vk_bot_token.clone(),
+                cfg.max_bot_token.clone(),
+                cfg.vapid_public_key.is_some() && cfg.vapid_private_key.is_some(),
+                cfg.dev_sandbox,
+            ));
+            let unsub_crypto = crypto.clone();
+            let messaging = Arc::new(MessagingService::new(
+                Arc::new(PgMessagingRepo::new(pool.clone())),
+                dispatcher,
+                crypto.clone(),
+                realtime.clone(),
+                BotHandles {
+                    telegram_username: cfg.telegram_bot_username.clone(),
+                    vk_group_handle: cfg.vk_group_handle.clone(),
+                    max_bot_handle: cfg.max_bot_handle.clone(),
+                    public_url: cfg.public_url.clone(),
+                    dev_sandbox: cfg.dev_sandbox,
+                },
+                Arc::new(move |master_id, user_id| {
+                    unsub_crypto.sign_unsubscribe_token(master_id.0, user_id.0)
+                }),
+            ));
+
+            // Фоновый воркер очереди jobs (FOR UPDATE SKIP LOCKED).
+            let worker_messaging = messaging.clone();
+            let worker_shutdown = shutdown_rx.clone();
+            tokio::spawn(async move {
+                run_jobs_worker(worker_messaging, worker_shutdown).await;
+            });
+
             // Периодическая очистка SSE-буфера старше 24 часов.
             let prune_bus = realtime.clone();
+            let mut prune_shutdown = shutdown_rx.clone();
             tokio::spawn(async move {
                 let mut ticker = tokio::time::interval(Duration::from_secs(3600));
                 loop {
-                    ticker.tick().await;
-                    prune_bus.prune_older_than_24h().await;
+                    tokio::select! {
+                        _ = prune_shutdown.changed() => {
+                            if *prune_shutdown.borrow() {
+                                break;
+                            }
+                        }
+                        _ = ticker.tick() => {
+                            prune_bus.prune_older_than_24h().await;
+                        }
+                    }
                 }
             });
 
@@ -147,6 +198,7 @@ async fn main() {
                 Some(qr),
                 Some(orders),
                 Some(crm),
+                Some(messaging),
                 Some(realtime),
                 Some(showcase_repo),
             )
@@ -165,6 +217,7 @@ async fn main() {
                 None,
                 None,
                 None,
+                None,
             )
         }
     };
@@ -176,12 +229,17 @@ async fn main() {
         qr: qr_svc,
         orders: orders_svc,
         crm: crm_svc,
+        messaging: messaging_svc,
         realtime: realtime_bus,
         master_lookup,
         crypto,
         oauth,
         public_url: cfg.public_url.clone(),
         telegram_bot_token: cfg.telegram_bot_token.clone(),
+        telegram_webhook_secret: cfg.telegram_webhook_secret.clone(),
+        vk_webhook_secret: cfg.vk_webhook_secret.clone(),
+        max_webhook_secret: cfg.max_webhook_secret.clone(),
+        vapid_public_key: cfg.vapid_public_key.clone(),
         dev_sandbox: cfg.dev_sandbox,
     };
 
@@ -193,7 +251,10 @@ async fn main() {
     tracing::info!(bind = %cfg.bind_addr, "master-platform-server listening");
 
     axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            let _ = shutdown_tx.send(true);
+        })
         .await
         .expect("HTTP server terminated unexpectedly");
 }

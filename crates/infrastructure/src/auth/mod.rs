@@ -69,6 +69,58 @@ impl AppCrypto {
         }
         Ok(payload)
     }
+
+    /// Подписывает бессрочно-стойкий (90 дней) токен отписки в один клик от анонсов мастера.
+    pub fn sign_unsubscribe_token(
+        &self,
+        master_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+    ) -> Result<String, DomainError> {
+        let payload = UnsubscribeTokenPayload {
+            m: master_id,
+            u: user_id,
+            iat: Utc::now().timestamp(),
+        };
+        let json = serde_json::to_vec(&payload)
+            .map_err(|_| DomainError::Internal("unsubscribe token encode failed".into()))?;
+        let encoded = URL_SAFE_NO_PAD.encode(json);
+        let sig = self.hash_secret(&format!("unsub:{encoded}"));
+        Ok(format!("{encoded}.{sig}"))
+    }
+
+    /// Проверяет подпись и срок действия (90 дней) токена отписки от анонсов.
+    pub fn verify_unsubscribe_token(
+        &self,
+        raw: &str,
+    ) -> Result<(uuid::Uuid, uuid::Uuid), DomainError> {
+        let (encoded, sig) = raw
+            .split_once('.')
+            .ok_or_else(|| DomainError::Validation("Некорректная ссылка отписки".into()))?;
+        if !self.verify_secret_hash(&format!("unsub:{encoded}"), sig) {
+            return Err(DomainError::Forbidden(
+                "Подпись ссылки отписки недействительна".into(),
+            ));
+        }
+        let bytes = URL_SAFE_NO_PAD
+            .decode(encoded)
+            .map_err(|_| DomainError::Validation("Некорректное кодирование ссылки отписки".into()))?;
+        let payload: UnsubscribeTokenPayload = serde_json::from_slice(&bytes)
+            .map_err(|_| DomainError::Validation("Некорректное содержимое ссылки отписки".into()))?;
+        let now = Utc::now().timestamp();
+        if now - payload.iat > 90 * 86_400 || payload.iat - now > 300 {
+            return Err(DomainError::Validation(
+                "Срок действия ссылки отписки истёк".into(),
+            ));
+        }
+        Ok((payload.m, payload.u))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct UnsubscribeTokenPayload {
+    m: uuid::Uuid,
+    u: uuid::Uuid,
+    iat: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -450,6 +502,65 @@ impl EmailSenderPort for ConfiguredEmailSender {
         })?;
 
         tracing::info!(purpose = purpose.as_str(), "otp email sent via smtp");
+        Ok(())
+    }
+}
+
+impl ConfiguredEmailSender {
+    /// Отправляет письмо-уведомление (анонс мастера) со ссылкой отписки в один клик (152-ФЗ: без ПДн в логах).
+    pub async fn send_announcement_email(
+        &self,
+        to_email: &str,
+        master_name: &str,
+        title: &str,
+        body: &str,
+        unsubscribe_url: &str,
+    ) -> Result<(), String> {
+        if self.dev_sandbox {
+            tracing::info!("sandbox announcement email dispatched");
+            return Ok(());
+        }
+
+        let host = self
+            .smtp_host
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "SMTP_NOT_CONFIGURED".to_string())?;
+
+        let subject = format!("{master_name}: {title}");
+        let text = format!(
+            "{title}\n\n{body}\n\n---\nВы получили этот анонс от мастера «{master_name}».\nОтписаться в один клик: {unsubscribe_url}\n"
+        );
+
+        let message = Message::builder()
+            .from(
+                self.smtp_from
+                    .parse()
+                    .map_err(|_| "SMTP_FROM_INVALID".to_string())?,
+            )
+            .to(to_email
+                .parse()
+                .map_err(|_| "RECIPIENT_INVALID".to_string())?)
+            .subject(subject)
+            .header(ContentType::TEXT_PLAIN)
+            .body(text)
+            .map_err(|_| "EMAIL_BUILD_ERROR".to_string())?;
+
+        let mut builder = AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)
+            .map_err(|_| "SMTP_RELAY_ERROR".to_string())?
+            .port(self.smtp_port);
+
+        if let (Some(user), Some(pass)) = (&self.smtp_user, &self.smtp_password) {
+            builder = builder.credentials(Credentials::new(user.clone(), pass.clone()));
+        }
+
+        builder
+            .build()
+            .send(message)
+            .await
+            .map_err(|_| "SMTP_SEND_ERROR".to_string())?;
+
         Ok(())
     }
 }

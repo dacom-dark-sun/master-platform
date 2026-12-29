@@ -4,14 +4,17 @@ use http_body_util::BodyExt;
 use master_platform_application::crm::CrmService;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::messaging::{BotHandles, MessagingService};
 use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
 use master_platform_infrastructure::export::crm_exporter::NativeCrmExporter;
 use master_platform_infrastructure::export::qr_renderer::NativeQrRenderer;
+use master_platform_infrastructure::notify::MultiChannelDispatcher;
 use master_platform_infrastructure::postgres::crm::PgCrmRepo;
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
+use master_platform_infrastructure::postgres::messaging::PgMessagingRepo;
 use master_platform_infrastructure::postgres::orders::PgOrderRepo;
 use master_platform_infrastructure::postgres::qr::PgQrRepo;
 use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
@@ -30,12 +33,17 @@ fn test_router(dev_sandbox: bool) -> axum::Router {
         qr: None,
         orders: None,
         crm: None,
+        messaging: None,
         realtime: None,
         master_lookup: None,
         crypto: Arc::new(AppCrypto::new(b"test-secret-key-for-smoke".to_vec())),
         oauth: Arc::new(OAuthClient::new(None, None, None, None)),
         public_url: "https://example.test".to_string(),
         telegram_bot_token: None,
+        telegram_webhook_secret: None,
+        vk_webhook_secret: None,
+        max_webhook_secret: None,
+        vapid_public_key: None,
         dev_sandbox,
     };
     build_router(state)
@@ -161,7 +169,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     let identity_repo = Arc::new(PgIdentityRepo::new(pool.clone()));
     let identity = Arc::new(IdentityService::new(
         identity_repo,
-        email_sender,
+        email_sender.clone(),
         crypto.clone(),
         true,
     ));
@@ -187,6 +195,31 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         Arc::new(NativeCrmExporter),
         realtime.clone(),
     ));
+    let dispatcher = Arc::new(MultiChannelDispatcher::new(
+        email_sender,
+        None,
+        None,
+        None,
+        false,
+        true,
+    ));
+    let unsub_crypto = crypto.clone();
+    let messaging = Arc::new(MessagingService::new(
+        Arc::new(PgMessagingRepo::new(pool.clone())),
+        dispatcher,
+        crypto.clone(),
+        realtime.clone(),
+        BotHandles {
+            telegram_username: "master_platform_test_bot".to_string(),
+            vk_group_handle: "master_platform_test".to_string(),
+            max_bot_handle: "master_platform_test_bot".to_string(),
+            public_url: "http://127.0.0.1:8085".to_string(),
+            dev_sandbox: true,
+        },
+        Arc::new(move |master_id, user_id| {
+            unsub_crypto.sign_unsubscribe_token(master_id.0, user_id.0)
+        }),
+    ));
 
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(
@@ -198,12 +231,17 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         qr: Some(qr),
         orders: Some(orders),
         crm: Some(crm),
+        messaging: Some(messaging.clone()),
         realtime: Some(realtime),
         master_lookup: Some(showcase_repo),
-        crypto,
+        crypto: crypto.clone(),
         oauth: Arc::new(OAuthClient::new(None, None, None, None)),
         public_url: "http://127.0.0.1:8085".to_string(),
         telegram_bot_token: None,
+        telegram_webhook_secret: Some("test-tg-webhook-secret".to_string()),
+        vk_webhook_secret: Some("test-vk-webhook-secret".to_string()),
+        max_webhook_secret: Some("test-max-webhook-secret".to_string()),
+        vapid_public_key: Some("test-vapid-public-key".to_string()),
         dev_sandbox: true,
     };
     let app = build_router(state);
@@ -1281,4 +1319,315 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         .unwrap();
     let csv2_bytes = csv2.into_body().collect().await.unwrap().to_bytes();
     assert!(!String::from_utf8_lossy(&csv2_bytes).contains("Иван Петров"));
+
+    // 13. E07: Каналы уведомлений, привязка бота через webhook, очередь jobs (FOR UPDATE SKIP LOCKED),
+    // антиспам-лимит (2/нед) и прямой маршрут отписки в 1 клик /unsubscribe/{token}
+    let ch_list = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/notifications/channels")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ch_list.status(), StatusCode::OK);
+    let ch_json: serde_json::Value =
+        serde_json::from_slice(&ch_list.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(ch_json["channels"].as_array().unwrap().len(), 5);
+
+    // Клиент c1 включает Email-канал (почта подтверждена при sandbox-login) и привязывает Telegram-бота.
+    let toggle_email = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/notifications/channels/email/toggle")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::from(serde_json::json!({ "is_enabled": true }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(toggle_email.status(), StatusCode::OK);
+
+    let start_tg = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/notifications/channels/telegram/start-bind")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(start_tg.status(), StatusCode::OK);
+    let tg_bind: serde_json::Value =
+        serde_json::from_slice(&start_tg.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let tg_token = tg_bind["sandbox_token"].as_str().unwrap().to_string();
+
+    // Вебхук Telegram с неверным секретом -> 403 FORBIDDEN
+    let bad_wh = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/webhooks/telegram")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("X-Telegram-Bot-Api-Secret-Token", "wrong-secret")
+                .body(Body::from(
+                    serde_json::json!({
+                        "message": { "chat": { "id": 99001122 }, "text": format!("/start {tg_token}") }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_wh.status(), StatusCode::FORBIDDEN);
+
+    // Вебхук Telegram с корректным секретом -> 200 OK + bound = true
+    let ok_wh = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/webhooks/telegram")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("X-Telegram-Bot-Api-Secret-Token", "test-tg-webhook-secret")
+                .body(Body::from(
+                    serde_json::json!({
+                        "message": { "chat": { "id": 99001122 }, "text": format!("/start {tg_token}") }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_wh.status(), StatusCode::OK);
+    let wh_json: serde_json::Value =
+        serde_json::from_slice(&ok_wh.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(wh_json["bound"], true);
+
+    // Клиент c1 подтверждает согласие на анонсы мастеров (152-ФЗ).
+    let grant_mkt = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/consents")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "consent_type": "marketing_announcements",
+                        "granted": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(grant_mkt.status(), StatusCode::OK);
+
+    // Мастер 2 пытается отправить анонс с чужим qr1_id -> 403 FORBIDDEN.
+    let foreign_qr_ann = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/announcements")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m2_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Чужой сегмент",
+                        "body": "Попытка таргета на чужой QR-код.",
+                        "target_qr_id": qr1_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign_qr_ann.status(), StatusCode::FORBIDDEN);
+
+    // Мастер 1 отправляет Анонс 1 по сегменту qr1_id -> 201 Created, 1 получатель (Иван).
+    let ann1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/announcements")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .header("Idempotency-Key", "ann-smoke-1")
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Свежий обжиг после ярмарки",
+                        "body": "В субботу в 12:00 достаём из печи новую серию кружек.",
+                        "target_qr_id": qr1_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ann1.status(), StatusCode::CREATED);
+    let ann1_json: serde_json::Value =
+        serde_json::from_slice(&ann1.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(ann1_json["recipients_count"], 1);
+    let m1_master_id = uuid::Uuid::parse_str(ann1_json["master_id"].as_str().unwrap()).unwrap();
+
+    // Прокручиваем один тик воркера jobs (FOR UPDATE SKIP LOCKED) -> Email + Telegram доставлены, delivered_count == 1.
+    let tick = messaging.process_pending_jobs_once(20).await.unwrap();
+    assert_eq!(tick.claimed, 2);
+    assert_eq!(tick.succeeded, 2);
+
+    let m1_anns = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/announcements")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let m1_anns_json: serde_json::Value =
+        serde_json::from_slice(&m1_anns.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(m1_anns_json["items"][0]["delivered_count"], 1);
+    assert_eq!(m1_anns_json["quota"]["used_this_week"], 1);
+
+    // Клиент c1 видит анонс в своей ленте.
+    let c1_anns = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/client/announcements")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let c1_anns_json: serde_json::Value =
+        serde_json::from_slice(&c1_anns.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(c1_anns_json["items"].as_array().unwrap().len(), 1);
+    assert_eq!(c1_anns_json["items"][0]["title"], "Свежий обжиг после ярмарки");
+
+    // Анонс 2 проходит (2/2 за неделю), Анонс 3 блокируется антиспам-лимитом -> 429 TOO_MANY_REQUESTS.
+    let ann2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/announcements")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Мастер-класс в воскресенье",
+                        "body": "Освободилось 2 места на гончарный круг в воскресенье."
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ann2.status(), StatusCode::CREATED);
+
+    let ann3 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/announcements")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Третий анонс за неделю",
+                        "body": "Должен быть отклонён недельным антиспам-лимитом."
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ann3.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // Прямая отписка в 1 клик по подписанному токену /unsubscribe/{token}
+    let c1_me = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/me")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let c1_me_json: serde_json::Value =
+        serde_json::from_slice(&c1_me.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let c1_user_id = uuid::Uuid::parse_str(c1_me_json["user"]["id"].as_str().unwrap()).unwrap();
+
+    let unsub_tok = crypto
+        .sign_unsubscribe_token(m1_master_id, c1_user_id)
+        .unwrap();
+    let bad_unsub = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/unsubscribe/{unsub_tok}tampered"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_unsub.status(), StatusCode::BAD_REQUEST);
+
+    let ok_unsub = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/unsubscribe/{unsub_tok}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_unsub.status(), StatusCode::OK);
+
+    // После отписки лента анонсов клиента от мастера 1 пуста.
+    let c1_anns_after = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/client/announcements")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let c1_anns_after_json: serde_json::Value = serde_json::from_slice(
+        &c1_anns_after.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(c1_anns_after_json["items"].as_array().unwrap().len(), 0);
 }

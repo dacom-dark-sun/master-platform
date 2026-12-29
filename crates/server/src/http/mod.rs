@@ -19,6 +19,16 @@ use crate::http::routes::crm::{
     CreateMasterClientRequest, MasterClientDto, MasterClientListResponse, UpdateMasterClientRequest,
 };
 use crate::http::routes::health::{healthz, metrics, HealthResponse};
+use crate::http::routes::messaging::{
+    create_master_announcement, list_client_announcements, list_master_announcements,
+    list_notification_channels, max_bot_webhook, public_one_click_unsubscribe,
+    resubscribe_to_master, start_bind_notification_channel, subscribe_web_push,
+    telegram_bot_webhook, toggle_notification_channel, unsubscribe_from_master, vk_bot_webhook,
+    AnnouncementDto, AnnouncementQuotaDto, ClientAnnouncementDto, ClientAnnouncementListResponse,
+    CreateAnnouncementRequest, MasterAnnouncementListResponse, NotificationChannelDto,
+    NotificationChannelsResponse, StartBindChannelResponse, ToggleChannelRequest,
+    WebPushSubscribeRequest,
+};
 use crate::http::routes::orders::{
     cancel_client_order, cancel_master_order, complete_master_order, confirm_master_order_payment,
     create_client_order, list_client_orders, list_master_orders, mark_client_order_paid,
@@ -45,6 +55,7 @@ use axum::{Json, Router};
 use master_platform_application::crm::CrmService;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::messaging::MessagingService;
 use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
@@ -68,12 +79,17 @@ pub struct AppState {
     pub qr: Option<Arc<QrService>>,
     pub orders: Option<Arc<OrderService>>,
     pub crm: Option<Arc<CrmService>>,
+    pub messaging: Option<Arc<MessagingService>>,
     pub realtime: Option<Arc<PgRealtimeEventBus>>,
     pub master_lookup: Option<Arc<dyn MasterLookupPort>>,
     pub crypto: Arc<AppCrypto>,
     pub oauth: Arc<OAuthClient>,
     pub public_url: String,
     pub telegram_bot_token: Option<String>,
+    pub telegram_webhook_secret: Option<String>,
+    pub vk_webhook_secret: Option<String>,
+    pub max_webhook_secret: Option<String>,
+    pub vapid_public_key: Option<String>,
     pub dev_sandbox: bool,
 }
 
@@ -129,6 +145,15 @@ pub struct AppState {
         routes::crm::adjust_client_bonuses,
         routes::crm::export_master_clients,
         routes::crm::list_client_masters,
+        routes::messaging::list_notification_channels,
+        routes::messaging::start_bind_notification_channel,
+        routes::messaging::toggle_notification_channel,
+        routes::messaging::subscribe_web_push,
+        routes::messaging::list_master_announcements,
+        routes::messaging::create_master_announcement,
+        routes::messaging::list_client_announcements,
+        routes::messaging::unsubscribe_from_master,
+        routes::messaging::resubscribe_to_master,
         routes::sse::events_stream
     ),
     components(schemas(
@@ -171,7 +196,18 @@ pub struct AppState {
         ClientMasterListResponse,
         CreateMasterClientRequest,
         UpdateMasterClientRequest,
-        AdjustBonusRequest
+        AdjustBonusRequest,
+        NotificationChannelDto,
+        NotificationChannelsResponse,
+        StartBindChannelResponse,
+        ToggleChannelRequest,
+        WebPushSubscribeRequest,
+        AnnouncementQuotaDto,
+        AnnouncementDto,
+        MasterAnnouncementListResponse,
+        ClientAnnouncementDto,
+        ClientAnnouncementListResponse,
+        CreateAnnouncementRequest
     ))
 )]
 pub struct ApiDoc;
@@ -293,6 +329,45 @@ pub fn build_router(state: AppState) -> Router {
             get(list_client_bonuses).post(adjust_client_bonuses),
         )
         .route("/api/v1/client/masters", get(list_client_masters))
+        .route(
+            "/api/v1/notifications/channels",
+            get(list_notification_channels),
+        )
+        .route(
+            "/api/v1/notifications/channels/{channel}/start-bind",
+            post(start_bind_notification_channel),
+        )
+        .route(
+            "/api/v1/notifications/channels/{channel}/toggle",
+            post(toggle_notification_channel),
+        )
+        .route(
+            "/api/v1/notifications/channels/web-push",
+            post(subscribe_web_push),
+        )
+        .route("/api/v1/webhooks/telegram", post(telegram_bot_webhook))
+        .route("/api/v1/webhooks/vk", post(vk_bot_webhook))
+        .route("/api/v1/webhooks/max", post(max_bot_webhook))
+        .route(
+            "/api/v1/master/announcements",
+            get(list_master_announcements).post(create_master_announcement),
+        )
+        .route(
+            "/api/v1/client/announcements",
+            get(list_client_announcements),
+        )
+        .route(
+            "/api/v1/client/masters/{master_id}/unsubscribe",
+            post(unsubscribe_from_master),
+        )
+        .route(
+            "/api/v1/client/masters/{master_id}/resubscribe",
+            post(resubscribe_to_master),
+        )
+        .route(
+            "/unsubscribe/{token}",
+            get(public_one_click_unsubscribe).post(public_one_click_unsubscribe),
+        )
         .route("/q/{code}", get(redirect_qr_scan))
         .route("/api", any(api_not_found))
         .route("/api/{*rest}", any(api_not_found))

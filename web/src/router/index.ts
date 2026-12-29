@@ -5,11 +5,12 @@ import PublicStorefrontPage from '../screens/public/PublicStorefrontPage.vue';
 import MasterOrdersPage from '../screens/master/MasterOrdersPage.vue';
 import MasterShowcasePage from '../screens/master/MasterShowcasePage.vue';
 import MasterClientsPage from '../screens/master/MasterClientsPage.vue';
+import MasterAnnouncementsPage from '../screens/master/MasterAnnouncementsPage.vue';
 import MasterQrCodesPage from '../screens/master/MasterQrCodesPage.vue';
 import ClientMastersPage from '../screens/client/ClientMastersPage.vue';
 import ClientOrdersPage from '../screens/client/ClientOrdersPage.vue';
+import ClientAnnouncementsPage from '../screens/client/ClientAnnouncementsPage.vue';
 import ProfileSettingsPage from '../screens/app/ProfileSettingsPage.vue';
-import SectionPlaceholderPage from '../screens/app/SectionPlaceholderPage.vue';
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -25,13 +26,7 @@ export const router = createRouter({
     {
       path: '/app/master/announcements',
       name: 'master-announcements',
-      component: SectionPlaceholderPage,
-      props: {
-        title: 'Анонсы',
-        description: 'Короткие рассылки по вашей клиентской базе с защитой от спама и отпиской в один клик подключаются в следующем обновлении.',
-        icon: 'bell',
-        mode: 'master',
-      },
+      component: MasterAnnouncementsPage,
     },
     { path: '/app/master/qr', name: 'master-qr', component: MasterQrCodesPage },
     { path: '/app/client/masters', name: 'client-masters', component: ClientMastersPage },
@@ -39,13 +34,7 @@ export const router = createRouter({
     {
       path: '/app/client/announcements',
       name: 'client-announcements',
-      component: SectionPlaceholderPage,
-      props: {
-        title: 'Анонсы мастеров',
-        description: 'Лента коротких анонсов от ваших мастеров с управлением подписками подключается в следующем обновлении.',
-        icon: 'bell',
-        mode: 'client',
-      },
+      component: ClientAnnouncementsPage,
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

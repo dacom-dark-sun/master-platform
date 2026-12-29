@@ -1,6 +1,7 @@
 pub mod crm;
 pub mod error;
 pub mod identity;
+pub mod messaging;
 pub mod orders;
 pub mod ports;
 pub mod qr;

@@ -166,7 +166,80 @@
         </form>
       </section>
 
-      <!-- 3. Согласия и защита данных (152-ФЗ РФ) -->
+      <!-- 3. Каналы уведомлений (Email, боты Telegram / ВКонтакте / MAX, PWA Push) -->
+      <section class="card" data-testid="notification-channels-card">
+        <div class="section-head">
+          <h2 class="section-title">Каналы уведомлений</h2>
+          <p class="section-sub">
+            Подключите удобные каналы для уведомлений о заказах и коротких анонсов. Для мессенджеров откройте бота и нажмите «Старт».
+          </p>
+        </div>
+
+        <ul class="channel-list">
+          <li
+            v-for="ch in channelItems"
+            :key="ch.channel_type"
+            class="channel-row"
+            :data-testid="`channel-row-${ch.channel_type}`"
+          >
+            <div class="ch-copy">
+              <div class="ch-head">
+                <span class="ch-name">{{ ch.label }}</span>
+                <StatusBadge
+                  :tone="ch.is_enabled ? 'jade' : ch.is_connected ? 'neutral' : 'warn'"
+                  :shape="ch.is_enabled ? 'check' : 'dot'"
+                >
+                  {{
+                    ch.is_enabled
+                      ? 'Включён'
+                      : ch.is_connected
+                        ? 'Подключён'
+                        : 'Не подключён'
+                  }}
+                </StatusBadge>
+              </div>
+              <p class="ch-desc">{{ ch.hint }}</p>
+            </div>
+
+            <div class="ch-actions">
+              <BaseButton
+                v-if="ch.kind === 'bot' && !ch.is_connected"
+                variant="secondary"
+                size="sm"
+                :data-testid="`connect-${ch.channel_type}-btn`"
+                @click="openBotBind(ch.channel_type as 'telegram' | 'vk' | 'max')"
+              >
+                Подключить бота
+              </BaseButton>
+              <BaseButton
+                v-else-if="ch.kind === 'push' && !ch.is_connected"
+                variant="secondary"
+                size="sm"
+                data-testid="connect-web-push-btn"
+                @click="handleConnectWebPush"
+              >
+                Включить Push
+              </BaseButton>
+              <button
+                v-else-if="ch.is_connected"
+                type="button"
+                role="switch"
+                :aria-checked="ch.is_enabled"
+                class="switch-btn"
+                :class="{ 'is-on': ch.is_enabled }"
+                :data-testid="`toggle-${ch.channel_type}-btn`"
+                @click="handleToggleChannel(ch.channel_type, !ch.is_enabled)"
+              >
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+                <span class="switch-text">{{ ch.is_enabled ? 'Вкл' : 'Выкл' }}</span>
+              </button>
+              <span v-else class="ch-action-note">Подтвердите почту ниже</span>
+            </div>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 4. Согласия и защита данных (152-ФЗ РФ) -->
       <section class="card">
         <h2 class="section-title">Согласия и защита данных <span class="nowrap">(152&#8209;ФЗ&nbsp;РФ)</span></h2>
         <p class="section-sub">
@@ -263,15 +336,56 @@
         <p v-if="emailMessage" class="feedback">{{ emailMessage }}</p>
       </section>
     </div>
+
+    <!-- Шторка подключения бота мессенджера -->
+    <BottomSheet
+      :open="bindModal !== null"
+      :title="bindModalTitle"
+      @close="bindModal = null"
+    >
+      <div v-if="bindModal" class="bind-sheet">
+        <p class="section-sub">
+          Перейдите по персональной ссылке в бот <strong>{{ bindModal.bot_handle }}</strong> и нажмите «Старт». Ссылка действует 15 минут.
+        </p>
+
+        <div class="bind-link-box">
+          <span class="bind-link-text num">{{ bindModal.deep_link }}</span>
+        </div>
+
+        <div class="bind-actions">
+          <a
+            :href="bindModal.deep_link"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="export-btn is-primary"
+          >
+            <AppIcon name="link" :size="15" />
+            Открыть бота
+          </a>
+          <BaseButton variant="secondary" size="md" type="button" @click="copyBindLink">
+            <AppIcon name="copy" :size="15" />
+            {{ bindCopied ? 'Скопировано' : 'Копировать ссылку' }}
+          </BaseButton>
+          <BaseButton variant="secondary" size="md" type="button" @click="refreshChannelsAfterBind">
+            Проверить статус
+          </BaseButton>
+        </div>
+      </div>
+    </BottomSheet>
   </AppShell>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
-import { ApiClientError, clientsExportUrl } from '../../api/client';
+import {
+  ApiClientError,
+  clientsExportUrl,
+  type StartBindChannelResponse,
+} from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
 import { useCrmStore } from '../../stores/crmStore';
+import { useMessagingStore } from '../../stores/messagingStore';
 import { useOrdersStore } from '../../stores/ordersStore';
 import { useQrStore } from '../../stores/qrStore';
 import { useRealtimeStore } from '../../stores/realtimeStore';
@@ -279,6 +393,7 @@ import { useShowcaseStore } from '../../stores/showcaseStore';
 import AppIcon from '../../ui/components/AppIcon.vue';
 import AppShell from '../../ui/components/AppShell.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
+import BottomSheet from '../../ui/components/BottomSheet.vue';
 import StatusBadge from '../../ui/components/StatusBadge.vue';
 
 const router = useRouter();
@@ -287,6 +402,7 @@ const showcase = useShowcaseStore();
 const qrStore = useQrStore();
 const ordersStore = useOrdersStore();
 const crmStore = useCrmStore();
+const messagingStore = useMessagingStore();
 const realtimeStore = useRealtimeStore();
 
 const newEmail = ref('');
@@ -296,6 +412,8 @@ const emailMessage = ref('');
 const pageError = ref('');
 const pageSuccess = ref('');
 const savingSettings = ref(false);
+const bindModal = ref<StartBindChannelResponse | null>(null);
+const bindCopied = ref(false);
 
 const settingsForm = reactive({
   slug: '',
@@ -326,6 +444,148 @@ const marketingGranted = computed(() => {
   const latest = auth.consents.find((c) => c.consent_type === 'marketing_announcements');
   return latest ? latest.granted : false;
 });
+
+const CHANNEL_META: Record<
+  string,
+  { label: string; hint: string; kind: 'email' | 'bot' | 'push' }
+> = {
+  email: {
+    label: 'Электронная почта (Email)',
+    hint: 'Уведомления о заказах и короткие анонсы на подтверждённую почту',
+    kind: 'email',
+  },
+  telegram: {
+    label: 'Telegram-бот',
+    hint: 'Мгновенные сообщения в Telegram после запуска бота по персональной ссылке',
+    kind: 'bot',
+  },
+  vk: {
+    label: 'ВКонтакте',
+    hint: 'Уведомления от сообщества ВКонтакте после подтверждения в диалоге',
+    kind: 'bot',
+  },
+  max: {
+    label: 'MAX',
+    hint: 'Уведомления через бота мессенджера MAX после перехода по ссылке',
+    kind: 'bot',
+  },
+  web_push: {
+    label: 'Push-уведомления (PWA)',
+    hint: 'Уведомления в браузере или установленном веб-приложении на этом устройстве',
+    kind: 'push',
+  },
+};
+
+const channelItems = computed(() => {
+  const order = ['email', 'telegram', 'vk', 'max', 'web_push'];
+  return order.map((type) => {
+    const state = messagingStore.channels.find((c) => c.channel_type === type);
+    const meta = CHANNEL_META[type];
+    return {
+      channel_type: type,
+      label: meta.label,
+      hint: meta.hint,
+      kind: meta.kind,
+      is_connected: state?.is_connected ?? false,
+      is_enabled: state?.is_enabled ?? false,
+    };
+  });
+});
+
+const bindModalTitle = computed(() => {
+  if (!bindModal.value) return 'Подключение бота';
+  return CHANNEL_META[bindModal.value.channel_type]?.label ?? 'Подключение бота';
+});
+
+async function openBotBind(channel: 'telegram' | 'vk' | 'max') {
+  pageError.value = '';
+  bindCopied.value = false;
+  try {
+    bindModal.value = await messagingStore.startBotBind(channel);
+  } catch (err) {
+    pageError.value =
+      err instanceof ApiClientError ? err.message : 'Не удалось создать ссылку подключения';
+  }
+}
+
+async function copyBindLink() {
+  if (!bindModal.value) return;
+  try {
+    await navigator.clipboard.writeText(bindModal.value.deep_link);
+    bindCopied.value = true;
+  } catch {
+    bindCopied.value = false;
+  }
+}
+
+async function refreshChannelsAfterBind() {
+  pageError.value = '';
+  try {
+    await messagingStore.loadChannels();
+    const target = bindModal.value?.channel_type;
+    const ch = messagingStore.channels.find((c) => c.channel_type === target);
+    if (ch?.is_connected) {
+      bindModal.value = null;
+      pageSuccess.value = 'Канал уведомлений успешно подключён';
+    } else {
+      pageError.value = 'Бот ещё не получил команду «Старт». Нажмите «Старт» в мессенджере и повторите проверку.';
+    }
+  } catch (err) {
+    pageError.value =
+      err instanceof ApiClientError ? err.message : 'Не удалось обновить статус канала';
+  }
+}
+
+async function handleToggleChannel(channel: string, enabled: boolean) {
+  pageError.value = '';
+  pageSuccess.value = '';
+  try {
+    await messagingStore.setChannelEnabled(channel, enabled);
+    pageSuccess.value = enabled ? 'Канал уведомлений включён' : 'Канал уведомлений выключен';
+  } catch (err) {
+    pageError.value =
+      err instanceof ApiClientError ? err.message : 'Не удалось переключить канал';
+  }
+}
+
+async function handleConnectWebPush() {
+  pageError.value = '';
+  pageSuccess.value = '';
+  if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
+    pageError.value = 'Этот браузер не поддерживает Push-уведомления';
+    return;
+  }
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      pageError.value = 'Разрешите показ уведомлений в настройках браузера';
+      return;
+    }
+    const reg = await navigator.serviceWorker.ready;
+    if (!reg.pushManager || !messagingStore.vapidPublicKey) {
+      pageError.value = 'Push-ключ сервера ещё не настроен для этого окружения';
+      return;
+    }
+    const sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: messagingStore.vapidPublicKey,
+    });
+    const json = sub.toJSON();
+    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
+      pageError.value = 'Браузер вернул неполную подписку Push';
+      return;
+    }
+    await messagingStore.saveWebPush({
+      endpoint: json.endpoint,
+      p256dh: json.keys.p256dh,
+      auth: json.keys.auth,
+    });
+    pageSuccess.value = 'Push-уведомления включены';
+  } catch (err) {
+    pageError.value =
+      err instanceof ApiClientError ? err.message : 'Не удалось подключить Push-уведомления';
+  }
+}
 
 const dateFormatter = new Intl.DateTimeFormat('ru-RU', {
   dateStyle: 'medium',
@@ -441,6 +701,7 @@ async function handleEmailStep() {
         : 'Одноразовый код отправлен на указанную почту';
     } else {
       await auth.confirmEmail(newEmail.value, confirmCode.value);
+      await messagingStore.loadChannels();
       emailStep.value = 'request';
       confirmCode.value = '';
       emailMessage.value = 'Электронная почта подтверждена';
@@ -459,6 +720,7 @@ async function handleLogout() {
     qrStore.reset();
     ordersStore.reset();
     crmStore.reset();
+    messagingStore.reset();
     await router.push('/login');
   }
 }
@@ -472,7 +734,10 @@ onMounted(async () => {
     }
   }
   if (auth.user) {
-    await showcase.loadMasterWorkspace();
+    await Promise.all([
+      showcase.loadMasterWorkspace(),
+      messagingStore.loadChannels().catch(() => undefined),
+    ]);
     hydrateSettingsFromStore();
   }
 });
@@ -829,5 +1094,93 @@ onMounted(async () => {
   background: var(--primary);
   border-color: var(--primary);
   color: var(--on-primary);
+}
+
+.channel-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.channel-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--surface-muted);
+}
+
+@media (min-width: 560px) {
+  .channel-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+}
+
+.ch-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ch-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ch-desc {
+  font-size: 12.5px;
+  color: var(--ink-3);
+  line-height: 1.4;
+}
+
+.ch-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ch-action-note {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.bind-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bind-link-box {
+  padding: 12px 14px;
+  border-radius: var(--r-s);
+  background: var(--surface-muted);
+  border: 1px solid var(--border-strong);
+  overflow-wrap: anywhere;
+}
+
+.bind-link-text {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.bind-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 </style>

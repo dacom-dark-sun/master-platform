@@ -6,10 +6,10 @@
 
 | Крейт | Слой | Допустимые зависимости | Текущий статус |
 | :--- | :--- | :--- | :--- |
-| `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E06` |
-| `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E06` |
-| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, WebP/JPEG, QR, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `image 0.25`, `qrcode 0.14`, `csv`, `rust_xlsxwriter`, `reqwest`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex`, `tokio`, `chrono`, `serde`, `serde_json`, `uuid` | `E01–E06` |
-| `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8` (`multipart`), `axum-extra`, `utoipa 5`, `rust-embed 8`, `tokio-stream`, `tower-http 0.6`, `chrono`, `uuid` | `E01–E06` |
+| `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E07` |
+| `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E07` |
+| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, WebP/JPEG, QR, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `image 0.25`, `qrcode 0.14`, `csv`, `rust_xlsxwriter`, `reqwest`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex`, `tokio`, `chrono`, `serde`, `serde_json`, `uuid` | `E01–E07` |
+| `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8` (`multipart`), `axum-extra`, `utoipa 5`, `rust-embed 8`, `tokio-stream`, `tower-http 0.6`, `chrono`, `uuid` | `E01–E07` |
 
 ## 2. Вертикальные срезы
 
@@ -20,10 +20,10 @@
 | `qr` | Размеченные QR-коды, бессрочная метка источника (`mp_qr_src`), печатные макеты SVG/PNG/PDF (`qrcode` EcLevel Q) | Реализовано (`E04`) |
 | `orders` | Заявки, циклы `item` и `service`, самовывоз и СДЭК/Почта, ручная предоплата/доплата, передача, SSE | Реализовано (`E05`) |
 | `crm` | Изолированная CRM, склейка офлайн-клиента, бонусный баланс, «Мои мастера», экспорт CSV/XLSX | Реализовано (`E06`) |
-| `messaging` | Каналы уведомлений (Email OTP, боты Telegram/ВК/MAX, PWA Push), очередь `jobs`, анонсы | Запланировано (`E07`) |
+| `messaging` | Каналы уведомлений (Email OTP, боты Telegram/ВК/MAX, PWA Push), очередь `jobs`, анонсы | Реализовано (`E07`) |
 | `operator` | Жалобы, модерация, удаление/обезличивание ПДн по 152-ФЗ, мониторинг очередей | Запланировано (`E08`) |
 
-## 3. Активные маршруты HTTP (`E01–E06`)
+## 3. Активные маршруты HTTP (`E01–E07`)
 
 | Метод и путь | Назначение |
 | :--- | :--- |
@@ -73,6 +73,16 @@
 | `POST /api/v1/master/clients/{id}/bonuses` | Транзакционное начисление/списание бонусных баллов мастера с `Idempotency-Key` (`MasterScope`, `403` на чужого клиента) |
 | `GET /api/v1/master/clients/export` | Выгрузка базы клиентов мастера в CSV (UTF-8 BOM, защита от formula injection) или `.xlsx` (`rust_xlsxwriter`) (`MasterScope`) |
 | `GET /api/v1/client/masters` | Личный список «Мои мастера» клиента с локальными бонусными балансами без общего каталога (`AuthUser`, только сессия) |
+| `GET /api/v1/notifications/channels` | Состояние 5 каналов уведомлений (Email, Telegram, ВКонтакте, MAX, PWA Push) и VAPID public key (`AuthUser`, только сессия) |
+| `POST /api/v1/notifications/channels/{channel}/start-bind` | Генерация 15-минутного одноразового токена и deep-link для подключения бота Telegram / ВКонтакте / MAX (`AuthUser`, только сессия) |
+| `POST /api/v1/notifications/channels/{channel}/toggle` | Включение/выключение подключённого канала (Email требует подтверждённой почты) (`AuthUser`, только сессия) |
+| `POST /api/v1/notifications/channels/web-push` | Сохранение подписки браузера Web Push (endpoint, p256dh, auth) (`AuthUser`, только сессия) |
+| `POST /api/v1/webhooks/telegram`, `/vk`, `/max` | Вебхуки ботов с constant-time проверкой секрета для подтверждения deep-link привязки |
+| `GET /api/v1/master/announcements` | Cursor-список анонсов мастера и остаток недельного антиспам-лимита (`MasterScope`, `WHERE master_id = $1`) |
+| `POST /api/v1/master/announcements` | Отправка анонса с сегментацией по QR, антиспам-лимитом 2/нед и outbox-задачами в `jobs` (`MasterScope`, только сессия) |
+| `GET /api/v1/client/announcements` | Cursor-лента анонсов от мастеров клиента с учётом согласия 152-ФЗ и отписок (`AuthUser`, только сессия) |
+| `POST /api/v1/client/masters/{master_id}/unsubscribe`, `/resubscribe` | Отписка и возобновление подписки на анонсы конкретного мастера (`AuthUser`, только сессия) |
+| `GET/POST /unsubscribe/{token}` | Прямой маршрут отписки в 1 клик по подписанному HMAC-токену из письма или сообщения бота |
 | `GET /api/v1/events/stream` | Живой поток SSE (`axum::response::Sse`, heartbeat 20 сек, `Last-Event-ID` за 24 ч, `X-Accel-Buffering: no`, без сжатия) |
 | `ANY /api/*` | Единый JSON `404 NOT_FOUND` (`ApiError`) для неизвестных API-маршрутов |
 | `GET /manifest.webmanifest`, `/sw.js`, `/icon.svg` | PWA-манифест, Service Worker и иконка, вшитые в бинарник |
@@ -90,12 +100,13 @@
 - `20261229230000_orders_realtime.sql` — таблицы `orders` (раздельные машины состояний `item`/`service`, `uq_orders_client_idempotency`, cursor-индексы) и `realtime_events` (буфер SSE `Last-Event-ID` на 24 ч).
 - `20261229231000_orders_attachments.sql` — поля `reference_photos` (FR21), `payment_receipt_url` (FR26) и БД-инварианты `paid_kopeks <= total_kopeks`, `prepay_kopeks <= total_kopeks`.
 - `20261229233000_crm_bonuses.sql` — таблицы `master_clients` (изоляция `master_id`, склейка офлайн-клиентов, бессрочный `source_qr_id`/`source_label`) и `bonus_ledger` (журнал с `idempotency_key UNIQUE`).
+- `20261229235000_messaging_jobs.sql` — таблицы `notification_channels`, `channel_bind_tokens`, `client_unsubscribes`, `announcements`, `announcement_deliveries` и `jobs` (очередь доставки `FOR UPDATE SKIP LOCKED` с `dedup_key UNIQUE`).
 - Ежедневное резервное копирование и проверка восстановления (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) (`03:15 UTC`, хранение 14 дней) и еженедельный restore-drill [deploy/scripts/verify-restore.sh](../deploy/scripts/verify-restore.sh) (`03:45 UTC` по воскресеньям, контроль `RTO <= 4 ч`).
 
 ## 5. События SSE и очереди `jobs`
 
-- Канал `GET /api/v1/events/stream` (`PgRealtimeEventBus`: `tokio::sync::broadcast` + буфер `realtime_events` на 24 ч с периодической очисткой раз в час). События без ПДн: `order.created`, `order.payment_marked`, `order.payment_confirmed`, `order.in_progress`, `order.handover_notified`, `order.completed`, `order.cancelled`, `bonus.updated`.
-- Таблица `jobs` (`FOR UPDATE SKIP LOCKED`) и воркеры доставки добавляются в `E07`.
+- Канал `GET /api/v1/events/stream` (`PgRealtimeEventBus`: `tokio::sync::broadcast` + буфер `realtime_events` на 24 ч с периодической очисткой раз в час). События без ПДн: `order.created`, `order.payment_marked`, `order.payment_confirmed`, `order.in_progress`, `order.handover_notified`, `order.completed`, `order.cancelled`, `bonus.updated`, `announcement.published`.
+- Фоновый воркер `crates/server/src/workers/jobs_worker.rs` забирает пакеты из `jobs` через `FOR UPDATE SKIP LOCKED`, выполняет доставку через `MultiChannelDispatcher` (Email SMTP, боты Telegram / ВКонтакте / MAX, PWA Web Push) с экспоненциальным backoff и мягким завершением по сигналу `watch`.
 
 ## 6. Переменные окружения (`.env.example`)
 
@@ -110,5 +121,7 @@
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PUBLIC_BASE_URL`, `BACKUP_S3_URI` | S3-хранилище фото в РФ (SigV4; при отсутствии — fallback в PostgreSQL `media_assets`) и off-site бэкапы | Нет (рекомендуется в prod) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Отправка Email OTP и писем уведомлений | Да (в prod с `E02`) |
 | `VK_CLIENT_ID`, `VK_CLIENT_SECRET`, `YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET` | OAuth2-приложения ВКонтакте ID и Яндекс ID | Нет (опционально) |
-| `TELEGRAM_BOT_TOKEN`, `MAX_BOT_TOKEN` | Токены ботов мессенджеров и Telegram Login | Нет (опционально) |
+| `VK_BOT_TOKEN`, `VK_GROUP_HANDLE`, `VK_WEBHOOK_SECRET` | Бот ВКонтакте, handle сообщества и секрет вебхука | Нет (опционально) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET` | Токен, имя бота Telegram и секрет вебхука | Нет (опционально) |
+| `MAX_BOT_TOKEN`, `MAX_BOT_HANDLE`, `MAX_WEBHOOK_SECRET` | Токен, handle бота MAX и секрет вебхука | Нет (опционально) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Ключи Web Push PWA | Нет (опционально) |
