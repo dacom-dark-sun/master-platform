@@ -1,5 +1,5 @@
 <template>
-  <AppShell title="Профиль и настройки" mode="master">
+  <AppShell title="Профиль и настройки" mobile-title="Профиль" mode="master">
     <div v-if="auth.user" class="settings-stack">
       <p v-if="pageError" class="feedback is-error" role="alert">{{ pageError }}</p>
       <p v-if="pageSuccess" class="feedback is-ok" role="status">{{ pageSuccess }}</p>
@@ -572,7 +572,7 @@ onMounted(async () => {
 .mode-link {
   display: inline-flex;
   align-items: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 14px;
   border-radius: var(--r-s);
   background: var(--surface-muted);
@@ -655,7 +655,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
+  min-height: 44px;
   cursor: pointer;
 }
 

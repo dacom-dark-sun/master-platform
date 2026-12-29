@@ -281,9 +281,8 @@ onUnmounted(() => {
 
 .master-footer {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
   gap: 10px;
   margin-top: auto;
   padding-top: 10px;
@@ -303,7 +302,20 @@ onUnmounted(() => {
   font-size: 13.5px;
   font-weight: 600;
   text-decoration: none;
-  margin-left: auto;
+  width: 100%;
+}
+
+@media (min-width: 480px) {
+  .master-footer {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .open-store-btn {
+    width: auto;
+    margin-left: auto;
+  }
 }
 
 .feedback.is-error {

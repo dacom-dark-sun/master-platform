@@ -117,7 +117,7 @@ impl CrmService {
         reason: &str,
         idempotency_key: &str,
     ) -> Result<BonusEntry, DomainError> {
-        if delta_points == 0 || delta_points.abs() > 100_000 {
+        if delta_points == 0 || i64::from(delta_points).abs() > 100_000 {
             return Err(DomainError::Validation(
                 "Количество баллов должно быть ненулевым и не превышать 100 000 за операцию".into(),
             ));

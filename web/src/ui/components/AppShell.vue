@@ -79,7 +79,7 @@
         <span class="brand-mark-sm" aria-hidden="true">
           <AppIcon name="store" :size="15" />
         </span>
-        <span class="mh-title">{{ title }}</span>
+        <span class="mh-title">{{ mobileTitle || title }}</span>
       </div>
       <div class="mh-actions">
         <RouterLink
@@ -141,6 +141,7 @@ import AppIcon from './AppIcon.vue';
 
 const props = defineProps<{
   title: string;
+  mobileTitle?: string;
   mode?: 'master' | 'client';
 }>();
 
@@ -167,7 +168,7 @@ const MASTER_NAV = [
 ];
 
 const CLIENT_NAV = [
-  { to: '/app/client/masters', label: 'Мои мастера', mobileLabel: 'Мастера', icon: 'store' },
+  { to: '/app/client/masters', label: 'Мои мастера', mobileLabel: 'Мои мастера', icon: 'store' },
   { to: '/app/client/orders', label: 'Заказы', mobileLabel: 'Заказы', icon: 'orders' },
   { to: '/app/client/announcements', label: 'Анонсы', mobileLabel: 'Анонсы', icon: 'bell' },
 ];

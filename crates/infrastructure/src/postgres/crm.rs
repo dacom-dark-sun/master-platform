@@ -81,40 +81,8 @@ pub async fn apply_bonus_in_tx(
         ));
     }
 
-    // 1. Проверка идемпотентности до изменения баланса (внутри транзакции).
-    let existing = sqlx::query(
-        r#"
-        SELECT id, master_id, client_id, order_id, delta_points, balance_after, reason, idempotency_key, created_at
-        FROM bonus_ledger
-        WHERE idempotency_key = $1 AND master_id = $2
-        "#,
-    )
-    .bind(idempotency_key)
-    .bind(master_id.0)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|e| db_err("find_bonus_idempotency", &e))?;
-
-    if let Some(row) = existing {
-        let entry = row_to_bonus_entry(&row);
-        if entry.client_id != client_id {
-            return Err(DomainError::Conflict(
-                "Ключ идемпотентности уже использован для другого клиента".into(),
-            ));
-        }
-        let user_id: Option<Uuid> = sqlx::query_scalar(
-            "SELECT user_id FROM master_clients WHERE id = $1 AND master_id = $2",
-        )
-        .bind(client_id)
-        .bind(master_id.0)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|e| db_err("fetch_client_user_id", &e))?
-        .flatten();
-        return Ok((entry, user_id.map(UserId)));
-    }
-
-    // 2. Блокируем строку клиента строго в пределах master_id (`FOR UPDATE`).
+    // 1. Сначала блокируем строку клиента строго в пределах master_id (`FOR UPDATE`),
+    // исключая гонку при параллельных повторах с тем же `idempotency_key`.
     let client_row = sqlx::query(
         r#"
         SELECT id, user_id, bonus_balance
@@ -137,6 +105,30 @@ pub async fn apply_bonus_in_tx(
 
     let current_balance: i32 = row.get("bonus_balance");
     let linked_user_id: Option<UserId> = row.get::<Option<Uuid>, _>("user_id").map(UserId);
+
+    // 2. Проверка идемпотентности под блокировкой строки клиента.
+    let existing = sqlx::query(
+        r#"
+        SELECT id, master_id, client_id, order_id, delta_points, balance_after, reason, idempotency_key, created_at
+        FROM bonus_ledger
+        WHERE idempotency_key = $1 AND master_id = $2
+        "#,
+    )
+    .bind(idempotency_key)
+    .bind(master_id.0)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| db_err("find_bonus_idempotency", &e))?;
+
+    if let Some(existing_row) = existing {
+        let entry = row_to_bonus_entry(&existing_row);
+        if entry.client_id != client_id {
+            return Err(DomainError::Conflict(
+                "Ключ идемпотентности уже использован для другого клиента".into(),
+            ));
+        }
+        return Ok((entry, linked_user_id));
+    }
     let next_balance_i64 = i64::from(current_balance) + i64::from(delta_points);
     if next_balance_i64 < 0 {
         return Err(DomainError::Validation(
@@ -538,7 +530,14 @@ impl CrmRepo for PgCrmRepo {
         user_id: UserId,
         email: &str,
     ) -> Result<u64, DomainError> {
-        let res = sqlx::query(
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| db_err("begin_merge_offline", &e))?;
+
+        // 1. Привязываем офлайн-карточки там, где у пользователя ещё нет онлайн-карточки у этого мастера.
+        let attached = sqlx::query(
             r#"
             UPDATE master_clients c
             SET user_id = $1,
@@ -553,9 +552,99 @@ impl CrmRepo for PgCrmRepo {
         )
         .bind(user_id.0)
         .bind(email)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
-        .map_err(|e| db_err("merge_offline_by_email", &e))?;
-        Ok(res.rows_affected())
+        .map_err(|e| db_err("merge_offline_attach", &e))?
+        .rows_affected();
+
+        // 2. Склеиваем оставшиеся пары (онлайн-карточка + офлайн-карточка одного мастера) в одной транзакции.
+        let pairs: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+            r#"
+            SELECT offline.id, online.id, offline.master_id
+            FROM master_clients offline
+            JOIN master_clients online
+              ON online.master_id = offline.master_id
+             AND online.user_id = $1
+            WHERE offline.user_id IS NULL
+              AND lower(offline.email) = lower($2)
+            FOR UPDATE OF offline, online
+            "#,
+        )
+        .bind(user_id.0)
+        .bind(email)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| db_err("find_duplicate_offline_cards", &e))?;
+
+        let mut merged_count = attached;
+        for (offline_id, online_id, master_id) in pairs {
+            sqlx::query(
+                r#"
+                UPDATE bonus_ledger
+                SET client_id = $3
+                WHERE master_id = $1 AND client_id = $2
+                "#,
+            )
+            .bind(master_id)
+            .bind(offline_id)
+            .bind(online_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db_err("reassign_merged_bonus_ledger", &e))?;
+
+            sqlx::query(
+                r#"
+                UPDATE master_clients online
+                SET phone = COALESCE(online.phone, offline.phone),
+                    source_qr_id = COALESCE(online.source_qr_id, offline.source_qr_id),
+                    source_label = CASE WHEN online.source_label = '' THEN offline.source_label ELSE online.source_label END,
+                    notes = trim(both E'\n' from concat_ws(E'\n', NULLIF(online.notes, ''), NULLIF(offline.notes, ''))),
+                    bonus_balance = online.bonus_balance + offline.bonus_balance,
+                    orders_count = online.orders_count + offline.orders_count,
+                    total_spent_kopeks = online.total_spent_kopeks + offline.total_spent_kopeks,
+                    updated_at = NOW()
+                FROM master_clients offline
+                WHERE online.id = $2
+                  AND online.master_id = $1
+                  AND offline.id = $3
+                  AND offline.master_id = $1
+                "#,
+            )
+            .bind(master_id)
+            .bind(online_id)
+            .bind(offline_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db_err("merge_offline_fields", &e))?;
+
+            sqlx::query("DELETE FROM master_clients WHERE id = $1 AND master_id = $2")
+                .bind(offline_id)
+                .bind(master_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db_err("delete_merged_offline_card", &e))?;
+
+            merged_count += 1;
+        }
+
+        // 3. Дозаполняем подтверждённый email на онлайн-карточках пользователя, где email был пуст.
+        sqlx::query(
+            r#"
+            UPDATE master_clients
+            SET email = lower($2), updated_at = NOW()
+            WHERE user_id = $1 AND (email IS NULL OR email = '')
+            "#,
+        )
+        .bind(user_id.0)
+        .bind(email)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db_err("backfill_online_client_email", &e))?;
+
+        tx.commit()
+            .await
+            .map_err(|e| db_err("commit_merge_offline", &e))?;
+
+        Ok(merged_count)
     }
 }

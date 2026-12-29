@@ -42,7 +42,7 @@
           <input
             v-model.trim="searchText"
             type="search"
-            placeholder="Поиск по имени, почте, телефону или заметке"
+            placeholder="Имя, почта, телефон или заметка"
             class="search-input"
             aria-label="Поиск клиентов"
             @keyup.enter="applySearch"
@@ -804,7 +804,7 @@ onUnmounted(() => {
 
 .client-metrics {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.7fr) minmax(0, 0.95fr);
   gap: 10px;
   padding: 12px 14px;
   border-radius: var(--r-m);
@@ -814,7 +814,8 @@ onUnmounted(() => {
 .metric-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  justify-content: space-between;
+  gap: 4px;
 }
 
 .metric-lbl {

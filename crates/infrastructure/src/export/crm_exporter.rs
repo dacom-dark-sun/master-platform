@@ -85,25 +85,44 @@ impl ExportWriterPort for NativeCrmExporter {
                 .map_err(|_| DomainError::Internal("Ошибка записи заголовка XLSX".into()))?;
         }
 
+        let map_xlsx = |_| DomainError::Internal("Ошибка записи ячейки XLSX".into());
         for (idx, c) in rows.iter().enumerate() {
             let r = (idx + 1) as u32;
-            let _ = sheet.write_string(r, 0, sanitize_spreadsheet_cell(&c.display_name));
-            let _ = sheet.write_string(
-                r,
-                1,
-                sanitize_spreadsheet_cell(c.email.as_deref().unwrap_or("")),
-            );
-            let _ = sheet.write_string(
-                r,
-                2,
-                sanitize_spreadsheet_cell(c.phone.as_deref().unwrap_or("")),
-            );
-            let _ = sheet.write_string(r, 3, sanitize_spreadsheet_cell(&c.source_label));
-            let _ = sheet.write_number(r, 4, f64::from(c.bonus_balance));
-            let _ = sheet.write_number(r, 5, f64::from(c.orders_count));
-            let _ = sheet.write_string(r, 6, format_rubles_plain(c.total_spent_kopeks.as_i64()));
-            let _ = sheet.write_string(r, 7, sanitize_spreadsheet_cell(&c.notes));
-            let _ = sheet.write_string(r, 8, c.created_at.format("%Y-%m-%d %H:%M").to_string());
+            sheet
+                .write_string(r, 0, sanitize_spreadsheet_cell(&c.display_name))
+                .map_err(map_xlsx)?;
+            sheet
+                .write_string(
+                    r,
+                    1,
+                    sanitize_spreadsheet_cell(c.email.as_deref().unwrap_or("")),
+                )
+                .map_err(map_xlsx)?;
+            sheet
+                .write_string(
+                    r,
+                    2,
+                    sanitize_spreadsheet_cell(c.phone.as_deref().unwrap_or("")),
+                )
+                .map_err(map_xlsx)?;
+            sheet
+                .write_string(r, 3, sanitize_spreadsheet_cell(&c.source_label))
+                .map_err(map_xlsx)?;
+            sheet
+                .write_number(r, 4, f64::from(c.bonus_balance))
+                .map_err(map_xlsx)?;
+            sheet
+                .write_number(r, 5, f64::from(c.orders_count))
+                .map_err(map_xlsx)?;
+            sheet
+                .write_string(r, 6, format_rubles_plain(c.total_spent_kopeks.as_i64()))
+                .map_err(map_xlsx)?;
+            sheet
+                .write_string(r, 7, sanitize_spreadsheet_cell(&c.notes))
+                .map_err(map_xlsx)?;
+            sheet
+                .write_string(r, 8, c.created_at.format("%Y-%m-%d %H:%M").to_string())
+                .map_err(map_xlsx)?;
         }
 
         workbook

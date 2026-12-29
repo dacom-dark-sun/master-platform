@@ -426,10 +426,12 @@ impl OrderRepo for PgOrderRepo {
             .map_err(|e| db_err("fetch_master_welcome_bonus", &e))?;
 
             let qr_welcome = validated_qr.as_ref().map(|q| q.3).unwrap_or(0);
-            let welcome_points = if qr_welcome > 0 {
-                qr_welcome
-            } else if master_bonus.0 && master_bonus.1 > 0 {
-                master_bonus.1
+            let welcome_points = if master_bonus.0 {
+                if qr_welcome > 0 {
+                    qr_welcome
+                } else {
+                    master_bonus.1.max(0)
+                }
             } else {
                 0
             };
