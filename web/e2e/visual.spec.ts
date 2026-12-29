@@ -235,11 +235,38 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await captureLightDark(page, 'profile', 390, 844);
   await captureLightDark(page, 'profile', 1280, 860);
 
-  // Анонимный просмотр публичной витрины /@slug без авторизации и без окна 152-ФЗ
+  // E04: Создаём 2 размеченных QR-кода, сканируем /q/<code> анонимно и проверяем метку + скриншоты
+  await page.goto('/app/master/qr', { waitUntil: 'networkidle' });
+  const qrSlug = `fair-${suffix}`;
+  await page.getByTestId('create-qr-btn').click();
+  await page.getByTestId('qr-label-input').fill('Ярмарка 18 мая, стенд Б-4');
+  await page.getByTestId('qr-code-input').fill(qrSlug);
+  await page.getByTestId('qr-bonus-input').fill('200');
+  await page.getByTestId('qr-save-btn').click();
+  await expect(page.getByText('Ярмарка 18 мая, стенд Б-4').first()).toBeVisible();
+
+  await page.evaluate(async (s) => {
+    await fetch('/api/v1/master/qr-codes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: `pack-${s}`,
+        label: 'Карточка в упаковку заказа',
+        welcome_bonus_points: 100,
+        is_pinned: false,
+      }),
+    });
+  }, suffix);
+
+  // Анонимное сканирование /q/{qrSlug} -> редирект на /@slug?qr_src={qrSlug} + бессрочная метка в localStorage
   const anonContext = await browser.newContext();
   const anonPage = await anonContext.newPage();
-  const pubResp = await anonPage.goto(`/@${slug}`, { waitUntil: 'networkidle' });
+  const pubResp = await anonPage.goto(`/q/${qrSlug}`, { waitUntil: 'networkidle' });
   expect(pubResp?.status()).toBe(200);
+  await expect(anonPage).toHaveURL(new RegExp(`/@${slug}\\?qr_src=${qrSlug}$`));
+  const storedQr = await anonPage.evaluate(() => localStorage.getItem('mp_qr_src'));
+  expect(storedQr).toBe(qrSlug);
+
   const rawHtml = await pubResp!.text();
   expect(rawHtml).toContain('Мастерская Анны Соколовой');
   expect(rawHtml).toContain('id="mp-initial-state"');
@@ -255,7 +282,14 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await captureLightDark(anonPage, 'storefront', 1280, 860);
   await anonContext.close();
 
-  // Выход из аккаунта возвращает на /login
+  // Обновляем экран QR мастера — видим счётчик переходов = 1 и снимаем скриншоты QR
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect(page.locator('.pass-stats .stat-num').first()).toHaveText('1');
+  await captureLightDark(page, 'qr', 390, 844);
+  await captureLightDark(page, 'qr', 1280, 860);
+
+  // Переходим в профиль и выходим из аккаунта
+  await page.goto('/app/profile', { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Выйти из аккаунта' }).click();
   await expect(page).toHaveURL(/\/login$/);
 });

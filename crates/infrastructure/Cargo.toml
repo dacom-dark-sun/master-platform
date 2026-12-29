@@ -12,6 +12,7 @@ hmac.workspace = true
 image.workspace = true
 lettre.workspace = true
 master-platform-domain = { path = "../domain" }
+qrcode.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true

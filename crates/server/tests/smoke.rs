@@ -3,9 +3,12 @@ use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
+use master_platform_infrastructure::export::qr_renderer::NativeQrRenderer;
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
+use master_platform_infrastructure::postgres::qr::PgQrRepo;
 use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
 use master_platform_infrastructure::postgres::NoopHealthChecker;
 use master_platform_infrastructure::s3::{HybridMediaStorage, NativeImageProcessor};
@@ -18,6 +21,7 @@ fn test_router(dev_sandbox: bool) -> axum::Router {
         check_health: Arc::new(CheckHealth::new(Arc::new(NoopHealthChecker), dev_sandbox)),
         identity: None,
         showcase: None,
+        qr: None,
         master_lookup: None,
         crypto: Arc::new(AppCrypto::new(b"test-secret-key-for-smoke".to_vec())),
         oauth: Arc::new(OAuthClient::new(None, None, None, None)),
@@ -159,6 +163,10 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         Arc::new(NativeImageProcessor),
         Arc::new(HybridMediaStorage::new(pool.clone(), None)),
     ));
+    let qr = Arc::new(QrService::new(
+        Arc::new(PgQrRepo::new(pool.clone())),
+        Arc::new(NativeQrRenderer),
+    ));
 
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(
@@ -167,6 +175,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         )),
         identity: Some(identity),
         showcase: Some(showcase),
+        qr: Some(qr),
         master_lookup: Some(showcase_repo),
         crypto,
         oauth: Arc::new(OAuthClient::new(None, None, None, None)),
@@ -607,4 +616,111 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     .unwrap();
     assert!(html2.contains("Столярная Дмитрия"));
     assert!(html2.contains("noindex, nofollow"));
+
+    // 10. E04: Размеченные QR-коды, макеты SVG/PNG/PDF, 403 на чужой QR и /q/{code} редирект с меткой
+    let qr_code_slug = format!("fair-{}", &uuid::Uuid::now_v7().simple().to_string()[..8]);
+    let qr_created = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/qr-codes")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "code": qr_code_slug,
+                        "label": "Ярмарка 18 мая, стенд Б-4",
+                        "welcome_bonus_points": 200,
+                        "is_pinned": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(qr_created.status(), StatusCode::CREATED);
+    let qr_json: serde_json::Value = serde_json::from_slice(
+        &qr_created.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    let qr_id = qr_json["id"].as_str().unwrap().to_string();
+
+    // Мастер 2 пытается скачать или удалить QR мастера 1 -> 403 Forbidden.
+    let foreign_qr = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/master/qr-codes/{qr_id}/download?format=pdf"))
+                .header(header::COOKIE, &m2_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign_qr.status(), StatusCode::FORBIDDEN);
+
+    // Мастер 1 скачивает SVG, PNG и векторный PDF.
+    for (fmt, prefix) in [
+        ("svg", b"<svg".as_slice()),
+        ("png", b"\x89PNG".as_slice()),
+        ("pdf", b"%PDF-1.4".as_slice()),
+    ] {
+        let dl = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/master/qr-codes/{qr_id}/download?format={fmt}"))
+                    .header(header::COOKIE, &m1_cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dl.status(), StatusCode::OK);
+        let bytes = dl.into_body().collect().await.unwrap().to_bytes();
+        assert!(bytes.starts_with(prefix), "unexpected {fmt} payload header");
+    }
+
+    // Сканирование /q/{code} -> 307 редирект на /@{slug1}?qr_src={code} + cookie mp_qr_src + scans_count = 1.
+    let scan_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/q/{qr_code_slug}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(scan_res.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        scan_res.headers()[header::LOCATION],
+        format!("/@{slug1}?qr_src={qr_code_slug}")
+    );
+    let has_qr_cookie = scan_res
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .any(|h| h.to_str().unwrap_or("").starts_with(&format!("mp_qr_src={qr_code_slug}")));
+    assert!(has_qr_cookie, "/q/code must set persistent mp_qr_src cookie");
+
+    let list_after = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/qr-codes")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_after.status(), StatusCode::OK);
+    let list_json: serde_json::Value = serde_json::from_slice(
+        &list_after.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(list_json[0]["scans_count"], 1);
 }

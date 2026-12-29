@@ -1,9 +1,12 @@
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
 use master_platform_domain::ports::{HealthCheckPort, MasterLookupPort};
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
+use master_platform_infrastructure::export::qr_renderer::NativeQrRenderer;
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
+use master_platform_infrastructure::postgres::qr::PgQrRepo;
 use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
 use master_platform_infrastructure::postgres::{
     connect_pool, run_migrations, NoopHealthChecker, PgHealthChecker,
@@ -59,10 +62,11 @@ async fn main() {
         _ => None,
     };
 
-    let (health_port, identity_svc, showcase_svc, master_lookup): (
+    let (health_port, identity_svc, showcase_svc, qr_svc, master_lookup): (
         Arc<dyn HealthCheckPort>,
         Option<Arc<IdentityService>>,
         Option<Arc<ShowcaseService>>,
+        Option<Arc<QrService>>,
         Option<Arc<dyn MasterLookupPort>>,
     ) = match &cfg.database_url {
         Some(url) => {
@@ -91,10 +95,14 @@ async fn main() {
                 media_storage,
             ));
 
+            let qr_repo = Arc::new(PgQrRepo::new(pool.clone()));
+            let qr = Arc::new(QrService::new(qr_repo, Arc::new(NativeQrRenderer)));
+
             (
                 Arc::new(PgHealthChecker::new(pool)),
                 Some(identity),
                 Some(showcase),
+                Some(qr),
                 Some(showcase_repo),
             )
         }
@@ -103,7 +111,7 @@ async fn main() {
                 panic!("DATABASE_URL is required when DEV_SANDBOX=0");
             }
             tracing::warn!("DATABASE_URL is not set; starting in DEV_SANDBOX smoke mode");
-            (Arc::new(NoopHealthChecker), None, None, None)
+            (Arc::new(NoopHealthChecker), None, None, None, None)
         }
     };
 
@@ -111,6 +119,7 @@ async fn main() {
         check_health: Arc::new(CheckHealth::new(health_port, cfg.dev_sandbox)),
         identity: identity_svc,
         showcase: showcase_svc,
+        qr: qr_svc,
         master_lookup,
         crypto,
         oauth,

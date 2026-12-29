@@ -82,6 +82,14 @@
         <span class="mh-title">{{ title }}</span>
       </div>
       <div class="mh-actions">
+        <RouterLink
+          v-if="mode === 'master'"
+          to="/app/master/qr"
+          class="icon-btn"
+          aria-label="Активный QR-код"
+        >
+          <AppIcon name="qr" :size="18" />
+        </RouterLink>
         <button
           type="button"
           class="icon-btn"

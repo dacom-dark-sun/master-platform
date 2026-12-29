@@ -18,3 +18,5 @@ export type UpsertCatalogItemRequest = components['schemas']['UpsertCatalogItemR
 export type UploadedMediaDto = components['schemas']['UploadedMediaDto'];
 export type PublicMasterDto = components['schemas']['PublicMasterDto'];
 export type PublicStorefrontDto = components['schemas']['PublicStorefrontDto'];
+export type QrCodeDto = components['schemas']['QrCodeDto'];
+export type CreateQrRequest = components['schemas']['CreateQrRequest'];

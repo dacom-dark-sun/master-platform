@@ -5,11 +5,13 @@ import type {
   AuthUserDto,
   CatalogItemDto,
   ConsentRecordDto,
+  CreateQrRequest,
   HealthResponse,
   MasterProfileDto,
   MasterProfileEnvelope,
   OAuthStartResponse,
   PublicStorefrontDto,
+  QrCodeDto,
   RequestOtpResponse,
   UploadedMediaDto,
   UpsertCatalogItemRequest,
@@ -22,10 +24,12 @@ export type {
   AuthUserDto,
   CatalogItemDto,
   ConsentRecordDto,
+  CreateQrRequest,
   MasterProfileDto,
   MasterProfileEnvelope,
   OAuthStartResponse,
   PublicStorefrontDto,
+  QrCodeDto,
   RequestOtpResponse,
   UploadedMediaDto,
   UpsertCatalogItemRequest,
@@ -198,4 +202,33 @@ export function uploadMasterMedia(file: File): Promise<UploadedMediaDto> {
 
 export function fetchPublicStorefront(slug: string): Promise<PublicStorefrontDto> {
   return apiRequest<PublicStorefrontDto>(`/api/v1/public/masters/${encodeURIComponent(slug)}`);
+}
+
+// --- E04 QR Codes ---
+
+export function listMasterQrCodes(): Promise<QrCodeDto[]> {
+  return apiRequest<QrCodeDto[]>('/api/v1/master/qr-codes');
+}
+
+export function createMasterQrCode(payload: CreateQrRequest): Promise<QrCodeDto> {
+  return apiRequest<QrCodeDto>('/api/v1/master/qr-codes', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function pinMasterQrCode(id: string): Promise<QrCodeDto> {
+  return apiRequest<QrCodeDto>(`/api/v1/master/qr-codes/${encodeURIComponent(id)}/pin`, {
+    method: 'POST',
+  });
+}
+
+export function deleteMasterQrCode(id: string): Promise<void> {
+  return apiRequest<void>(`/api/v1/master/qr-codes/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function qrDownloadUrl(id: string, format: 'svg' | 'png' | 'pdf'): string {
+  return `/api/v1/master/qr-codes/${encodeURIComponent(id)}/download?format=${format}`;
 }

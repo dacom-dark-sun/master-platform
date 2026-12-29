@@ -144,6 +144,7 @@
 import { onMounted, ref } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { ApiClientError, startOAuth } from '../../api/client';
+import { useQrSource } from '../../composables/useQrSource';
 import { useAuthStore } from '../../stores/authStore';
 import AppIcon from '../../ui/components/AppIcon.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
@@ -153,6 +154,7 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const { theme, toggleTheme } = useTheme();
+const { captureFromBrowser } = useQrSource();
 
 const step = ref<'email' | 'code'>('email');
 const email = ref('');
@@ -212,7 +214,7 @@ async function handleOAuth(provider: 'vk' | 'yandex') {
     return;
   }
   try {
-    const qrSrc = localStorage.getItem('mp_qr_src') ?? undefined;
+    const qrSrc = captureFromBrowser() ?? undefined;
     const res = await startOAuth(provider, {
       qrSrc,
       consentPdn: consentPdn.value,

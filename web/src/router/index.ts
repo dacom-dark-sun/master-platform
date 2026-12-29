@@ -3,6 +3,7 @@ import LandingPage from '../screens/public/LandingPage.vue';
 import LoginPage from '../screens/public/LoginPage.vue';
 import PublicStorefrontPage from '../screens/public/PublicStorefrontPage.vue';
 import MasterShowcasePage from '../screens/master/MasterShowcasePage.vue';
+import MasterQrCodesPage from '../screens/master/MasterQrCodesPage.vue';
 import ProfileSettingsPage from '../screens/app/ProfileSettingsPage.vue';
 import SectionPlaceholderPage from '../screens/app/SectionPlaceholderPage.vue';
 
@@ -51,13 +52,7 @@ export const router = createRouter({
     {
       path: '/app/master/qr',
       name: 'master-qr',
-      component: SectionPlaceholderPage,
-      props: {
-        title: 'QR-коды',
-        description: 'Размеченные QR-коды с бессрочной меткой источника и печатными макетами подключаются в следующем обновлении.',
-        icon: 'qr',
-        mode: 'master',
-      },
+      component: MasterQrCodesPage,
     },
     {
       path: '/app/client/masters',

@@ -13,6 +13,10 @@ use crate::http::routes::auth::{
     VerifyOtpRequest,
 };
 use crate::http::routes::health::{healthz, metrics, HealthResponse};
+use crate::http::routes::qr::{
+    create_master_qr_code, delete_master_qr_code, download_master_qr_code, list_master_qr_codes,
+    pin_master_qr_code, redirect_qr_scan, CreateQrRequest, QrCodeDto,
+};
 use crate::http::routes::showcase::{
     create_catalog_item, delete_catalog_item, get_media_asset, get_my_master_profile,
     get_public_storefront, list_my_catalog_items, update_catalog_item, upload_master_media,
@@ -26,6 +30,7 @@ use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
 use master_platform_domain::ports::MasterLookupPort;
 use master_platform_domain::DomainError;
@@ -42,6 +47,7 @@ pub struct AppState {
     pub check_health: Arc<CheckHealth>,
     pub identity: Option<Arc<IdentityService>>,
     pub showcase: Option<Arc<ShowcaseService>>,
+    pub qr: Option<Arc<QrService>>,
     pub master_lookup: Option<Arc<dyn MasterLookupPort>>,
     pub crypto: Arc<AppCrypto>,
     pub oauth: Arc<OAuthClient>,
@@ -78,7 +84,12 @@ pub struct AppState {
         routes::showcase::delete_catalog_item,
         routes::showcase::upload_master_media,
         routes::showcase::get_media_asset,
-        routes::showcase::get_public_storefront
+        routes::showcase::get_public_storefront,
+        routes::qr::list_master_qr_codes,
+        routes::qr::create_master_qr_code,
+        routes::qr::pin_master_qr_code,
+        routes::qr::delete_master_qr_code,
+        routes::qr::download_master_qr_code
     ),
     components(schemas(
         HealthResponse,
@@ -103,7 +114,9 @@ pub struct AppState {
         UpsertCatalogItemRequest,
         UploadedMediaDto,
         PublicMasterDto,
-        PublicStorefrontDto
+        PublicStorefrontDto,
+        QrCodeDto,
+        CreateQrRequest
     ))
 )]
 pub struct ApiDoc;
@@ -161,6 +174,20 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/master/media", post(upload_master_media))
         .route("/api/v1/media/{id}", get(get_media_asset))
         .route("/api/v1/public/masters/{slug}", get(get_public_storefront))
+        .route(
+            "/api/v1/master/qr-codes",
+            get(list_master_qr_codes).post(create_master_qr_code),
+        )
+        .route("/api/v1/master/qr-codes/{id}/pin", post(pin_master_qr_code))
+        .route(
+            "/api/v1/master/qr-codes/{id}",
+            axum::routing::delete(delete_master_qr_code),
+        )
+        .route(
+            "/api/v1/master/qr-codes/{id}/download",
+            get(download_master_qr_code),
+        )
+        .route("/q/{code}", get(redirect_qr_scan))
         .route("/api", any(api_not_found))
         .route("/api/{*rest}", any(api_not_found))
         .fallback(web_embed::static_or_spa)

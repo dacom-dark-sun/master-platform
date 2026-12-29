@@ -1,4 +1,5 @@
 pub mod identity;
+pub mod qr;
 pub mod showcase;
 
 use async_trait::async_trait;

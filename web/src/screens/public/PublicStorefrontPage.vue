@@ -224,6 +224,7 @@ import {
   type CatalogItemDto,
   type PublicStorefrontDto,
 } from '../../api/client';
+import { useQrSource } from '../../composables/useQrSource';
 import {
   CATEGORY_OPTIONS,
   categoryMeta,
@@ -239,6 +240,7 @@ import { useTheme } from '../../ui/theme';
 
 const route = useRoute();
 const { theme, toggleTheme } = useTheme();
+const { captureFromBrowser } = useQrSource();
 
 const storefront = ref<PublicStorefrontDto | null>(null);
 const loading = ref(true);
@@ -289,6 +291,7 @@ function readServerInitialState(expectedSlug: string): PublicStorefrontDto | nul
 }
 
 onMounted(async () => {
+  captureFromBrowser();
   const rawSlug = String(route.params.slug ?? '').trim();
   const hydrated = readServerInitialState(rawSlug);
   if (hydrated) {
