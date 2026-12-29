@@ -74,13 +74,14 @@ fn inject_meta(template: &str, path: &str, public_url: &str) -> String {
         )
     };
 
+    let safe_public_url = escape_html(public_url.trim_end_matches('/'));
     let og_block = format!(
         "<title>{title}</title>\n\
          <meta name=\"description\" content=\"{description}\" />\n\
          <meta property=\"og:type\" content=\"website\" />\n\
          <meta property=\"og:title\" content=\"{title}\" />\n\
          <meta property=\"og:description\" content=\"{description}\" />\n\
-         <meta property=\"og:url\" content=\"{public_url}{safe_path}\" />"
+         <meta property=\"og:url\" content=\"{safe_public_url}{safe_path}\" />"
     );
 
     if template.contains("<!--OG_META-->") {
