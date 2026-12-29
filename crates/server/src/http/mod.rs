@@ -19,6 +19,7 @@ use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_domain::ports::MasterLookupPort;
 use master_platform_domain::DomainError;
 use master_platform_infrastructure::auth::{AppCrypto, OAuthClient};
 use std::sync::Arc;
@@ -32,6 +33,7 @@ use utoipa::OpenApi;
 pub struct AppState {
     pub check_health: Arc<CheckHealth>,
     pub identity: Option<Arc<IdentityService>>,
+    pub master_lookup: Option<Arc<dyn MasterLookupPort>>,
     pub crypto: Arc<AppCrypto>,
     pub oauth: Arc<OAuthClient>,
     pub public_url: String,

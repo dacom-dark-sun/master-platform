@@ -70,6 +70,7 @@ async fn main() {
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(health_port, cfg.dev_sandbox)),
         identity: identity_svc,
+        master_lookup: None,
         crypto,
         oauth,
         public_url: cfg.public_url.clone(),

@@ -1,6 +1,7 @@
 use crate::http::error::{ApiError, ApiErrorResponse};
 use crate::http::extractors::{
-    build_session_cookie, clear_session_cookie, AuthUser, OptionalAuthUser,
+    build_oauth_nonce_cookie, build_session_cookie, clear_oauth_nonce_cookie, clear_session_cookie,
+    AuthUser, OptionalAuthUser, OAUTH_NONCE_COOKIE_NAME,
 };
 use crate::http::rate_limit::extract_client_ip_str;
 use crate::http::AppState;
@@ -173,6 +174,21 @@ pub struct SandboxLoginRequest {
     pub display_name: Option<String>,
 }
 
+fn sanitize_qr_src(raw: Option<String>) -> Option<String> {
+    let val = raw?.trim().to_string();
+    if val.is_empty() || val.len() > 64 {
+        return None;
+    }
+    if val
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        Some(val)
+    } else {
+        None
+    }
+}
+
 fn require_identity(
     state: &AppState,
 ) -> Result<&std::sync::Arc<master_platform_application::identity::IdentityService>, ApiError> {
@@ -305,14 +321,15 @@ pub async fn verify_email_otp(
 )]
 pub async fn confirm_email(
     State(state): State<AppState>,
-    AuthUser(principal): AuthUser,
+    auth: AuthUser,
     Json(req): Json<ConfirmEmailRequest>,
 ) -> Result<Json<AuthUserDto>, ApiError> {
+    auth.require_session_only()?;
     let identity = require_identity(&state)?;
     let email = Email::parse(&req.email)?;
     let code = OtpCode::parse(&req.code)?;
     let updated = identity
-        .confirm_user_email(principal.user.id, email, code)
+        .confirm_user_email(auth.0.user.id, email, code)
         .await?;
     Ok(Json(AuthUserDto::from(&updated)))
 }
@@ -388,10 +405,13 @@ pub async fn telegram_login(
     path = "/api/v1/auth/oauth/{provider}/start",
     tag = "auth",
     params(
-        ("provider" = String, Path, description = "Провайдер OAuth: vk или yandex")
+        ("provider" = String, Path, description = "Провайдер OAuth: vk или yandex"),
+        ("qr_src" = Option<String>, Query, description = "Необязательный код QR-источника (ASCII буквы, цифры, - и _)"),
+        ("consent_pdn" = Option<bool>, Query, description = "Явное согласие 152-ФЗ РФ"),
+        ("consent_marketing" = Option<bool>, Query, description = "Согласие на анонсы мастеров")
     ),
     responses(
-        (status = 200, description = "Подписанный state и ссылка авторизации", body = OAuthStartResponse),
+        (status = 200, description = "Подписанный state, HttpOnly nonce-cookie и ссылка авторизации", body = OAuthStartResponse),
         (status = 422, description = "Неподдерживаемый провайдер", body = ApiErrorResponse)
     )
 )]
@@ -399,7 +419,8 @@ pub async fn oauth_start(
     State(state): State<AppState>,
     Path(provider): Path<String>,
     Query(query): Query<OAuthStartQuery>,
-) -> Result<Json<OAuthStartResponse>, ApiError> {
+    jar: CookieJar,
+) -> Result<(CookieJar, Json<OAuthStartResponse>), ApiError> {
     let provider_norm = provider.trim().to_ascii_lowercase();
     if provider_norm != "vk" && provider_norm != "yandex" {
         return Err(ApiError(DomainError::Validation(
@@ -407,9 +428,11 @@ pub async fn oauth_start(
         )));
     }
 
+    let nonce = state.crypto.generate_oauth_nonce();
     let signed_state = state.crypto.sign_oauth_state(&OAuthStatePayload {
         provider: provider_norm.clone(),
-        qr_src: query.qr_src.filter(|s| !s.trim().is_empty()),
+        nonce: nonce.clone(),
+        qr_src: sanitize_qr_src(query.qr_src),
         consent_pdn: query.consent_pdn.unwrap_or(false),
         consent_marketing: query.consent_marketing.unwrap_or(false),
         issued_at: Utc::now().timestamp(),
@@ -442,12 +465,18 @@ pub async fn oauth_start(
         _ => (false, None),
     };
 
-    Ok(Json(OAuthStartResponse {
-        provider: provider_norm,
-        configured,
-        state: signed_state,
-        auth_url,
-    }))
+    let is_https = state.public_url.starts_with("https://");
+    let jar = jar.add(build_oauth_nonce_cookie(&nonce, is_https));
+
+    Ok((
+        jar,
+        Json(OAuthStartResponse {
+            provider: provider_norm,
+            configured,
+            state: signed_state,
+            auth_url,
+        }),
+    ))
 }
 
 #[utoipa::path(
@@ -455,11 +484,13 @@ pub async fn oauth_start(
     path = "/api/v1/auth/oauth/{provider}/callback",
     tag = "auth",
     params(
-        ("provider" = String, Path, description = "Провайдер OAuth: vk или yandex")
+        ("provider" = String, Path, description = "Провайдер OAuth: vk или yandex"),
+        ("code" = String, Query, description = "Одноразовый код авторизации OAuth2"),
+        ("state" = String, Query, description = "Подписанный state с одноразовым nonce")
     ),
     responses(
         (status = 303, description = "Перенаправление в /app после установки cookie сессии"),
-        (status = 403, description = "Недействительный OAuth state или отказ провайдера", body = ApiErrorResponse),
+        (status = 403, description = "Недействительный OAuth state/nonce или отказ провайдера", body = ApiErrorResponse),
         (status = 422, description = "Некорректные параметры callback или нет согласия 152-ФЗ", body = ApiErrorResponse)
     )
 )]
@@ -482,6 +513,24 @@ pub async fn oauth_callback(
     if state_payload.provider != provider_norm {
         return Err(ApiError(DomainError::Forbidden(
             "Провайдер в OAuth state не совпадает".into(),
+        )));
+    }
+
+    // Привязка к браузеру и одноразовость: nonce из HttpOnly cookie обязан совпадать с подписанным state.
+    let cookie_nonce = jar
+        .get(OAUTH_NONCE_COOKIE_NAME)
+        .map(|c| c.value().to_string())
+        .ok_or_else(|| {
+            ApiError(DomainError::Forbidden(
+                "Отсутствует cookie подтверждения OAuth-сессии".into(),
+            ))
+        })?;
+    if !state
+        .crypto
+        .verify_constant_time(&cookie_nonce, &state_payload.nonce)
+    {
+        return Err(ApiError(DomainError::Forbidden(
+            "Недействительный nonce OAuth-сессии".into(),
         )));
     }
 
@@ -522,8 +571,10 @@ pub async fn oauth_callback(
         .await?;
 
     let is_https = state.public_url.starts_with("https://");
-    let jar = jar.add(build_session_cookie(login.session_token, is_https));
-    let target = match state_payload.qr_src {
+    let jar = jar
+        .add(clear_oauth_nonce_cookie(is_https))
+        .add(build_session_cookie(login.session_token, is_https));
+    let target = match sanitize_qr_src(state_payload.qr_src) {
         Some(qr) => format!("/app?qr_src={qr}"),
         None => "/app".to_string(),
     };
@@ -597,17 +648,18 @@ pub async fn sandbox_login(
 )]
 pub async fn get_me(
     State(state): State<AppState>,
-    AuthUser(principal): AuthUser,
+    auth: AuthUser,
 ) -> Result<Json<AuthMeResponse>, ApiError> {
+    auth.require_scope("account:read")?;
     let identity = require_identity(&state)?;
     let consents = identity
-        .list_consents(principal.user.id)
+        .list_consents(auth.0.user.id)
         .await?
         .into_iter()
         .map(ConsentRecordDto::from)
         .collect();
     Ok(Json(AuthMeResponse {
-        user: AuthUserDto::from(&principal.user),
+        user: AuthUserDto::from(&auth.0.user),
         consents,
     }))
 }
@@ -623,11 +675,12 @@ pub async fn get_me(
 )]
 pub async fn logout(
     State(state): State<AppState>,
-    AuthUser(principal): AuthUser,
+    auth: AuthUser,
     jar: CookieJar,
 ) -> Result<(CookieJar, StatusCode), ApiError> {
+    auth.require_session_only()?;
     let identity = require_identity(&state)?;
-    if let Some(session_id) = principal.session_id {
+    if let Some(session_id) = auth.0.session_id {
         identity.logout(session_id).await?;
     }
     let is_https = state.public_url.starts_with("https://");
@@ -648,10 +701,11 @@ pub async fn logout(
 )]
 pub async fn record_consent(
     State(state): State<AppState>,
-    AuthUser(principal): AuthUser,
+    auth: AuthUser,
     headers: HeaderMap,
     Json(req): Json<RecordConsentRequest>,
 ) -> Result<Json<ConsentRecordDto>, ApiError> {
+    auth.require_session_only()?;
     let identity = require_identity(&state)?;
     let consent_type = ConsentType::parse(&req.consent_type)?;
     let ip_hash = hash_request_ip(&state, &headers);
@@ -663,7 +717,7 @@ pub async fn record_consent(
         .unwrap_or("account_settings");
     let rec = identity
         .record_consent(
-            principal.user.id,
+            auth.0.user.id,
             consent_type,
             entry_point,
             req.granted,

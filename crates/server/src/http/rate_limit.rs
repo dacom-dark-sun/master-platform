@@ -122,7 +122,11 @@ fn classify_route(path: &str, method: &Method) -> RateBucketKind {
     {
         return RateBucketKind::StaticBypass;
     }
-    if path.starts_with("/api/v1/auth/email/") || path == "/api/v1/auth/telegram" {
+    if path.starts_with("/api/v1/auth/email/")
+        || path == "/api/v1/auth/telegram"
+        || path.starts_with("/api/v1/auth/oauth/")
+        || path == "/api/v1/auth/sandbox-login"
+    {
         return RateBucketKind::AuthOtpStrict;
     }
     if path.starts_with("/api/") || *method != Method::GET {

@@ -14,6 +14,7 @@ fn test_router(dev_sandbox: bool) -> axum::Router {
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(Arc::new(NoopHealthChecker), dev_sandbox)),
         identity: None,
+        master_lookup: None,
         crypto: Arc::new(AppCrypto::new(b"test-secret-key-for-smoke".to_vec())),
         oauth: Arc::new(OAuthClient::new(None, None, None, None)),
         public_url: "https://example.test".to_string(),
@@ -154,6 +155,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
             false,
         )),
         identity: Some(identity),
+        master_lookup: None,
         crypto,
         oauth: Arc::new(OAuthClient::new(None, None, None, None)),
         public_url: "http://127.0.0.1:8085".to_string(),
@@ -347,4 +349,40 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         .await
         .unwrap();
     assert_eq!(sixth.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // 8. Проверка OAuth state + HttpOnly nonce cookie (без cookie callback возвращает 403)
+    let start_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/oauth/vk/start?qr_src=fair_18&consent_pdn=true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(start_res.status(), StatusCode::OK);
+    let has_nonce_cookie = start_res
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .any(|h| h.to_str().unwrap_or("").starts_with("mp_oauth_nonce="));
+    assert!(has_nonce_cookie, "oauth_start must set mp_oauth_nonce cookie");
+    let start_body = start_res.into_body().collect().await.unwrap().to_bytes();
+    let start_json: serde_json::Value = serde_json::from_slice(&start_body).unwrap();
+    let oauth_state = start_json["state"].as_str().unwrap();
+
+    let cb_without_cookie = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/auth/oauth/vk/callback?code=dummy&state={oauth_state}"
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cb_without_cookie.status(), StatusCode::FORBIDDEN);
 }

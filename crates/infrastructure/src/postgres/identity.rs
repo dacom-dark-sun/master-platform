@@ -39,10 +39,23 @@ impl PgIdentityRepo {
 }
 
 fn map_sqlx_err(err: sqlx::Error) -> DomainError {
-    tracing::error!(error = %err, "postgres identity repository error");
-    if let sqlx::Error::Database(db_err) = &err {
-        if db_err.code().as_deref() == Some("23505") {
-            return DomainError::Conflict("Запись с такими данными уже существует".into());
+    match &err {
+        sqlx::Error::Database(db_err) => {
+            // 152-ФЗ: в логи пишется только SQLSTATE-код, без текста/деталей ошибки БД.
+            let sql_state = db_err.code().map(|c| c.into_owned()).unwrap_or_default();
+            tracing::error!(error_kind = "database", sql_state = %sql_state, "postgres identity repository error");
+            if sql_state == "23505" {
+                return DomainError::Conflict("Запись с такими данными уже существует".into());
+            }
+        }
+        sqlx::Error::RowNotFound => {
+            tracing::warn!(error_kind = "row_not_found", "postgres identity row not found");
+        }
+        sqlx::Error::PoolTimedOut => {
+            tracing::error!(error_kind = "pool_timeout", "postgres identity pool timeout");
+        }
+        _ => {
+            tracing::error!(error_kind = "other", "postgres identity repository error");
         }
     }
     DomainError::Internal("Ошибка хранилища данных".into())

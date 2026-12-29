@@ -26,7 +26,18 @@ impl AppCrypto {
         }
     }
 
-    /// Подписывает OAuth state (включая qr_src для устойчивости к WebView).
+    /// Генерирует криптостойкий одноразовый nonce для привязки OAuth state к браузеру.
+    pub fn generate_oauth_nonce(&self) -> String {
+        let mut bytes = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        URL_SAFE_NO_PAD.encode(bytes)
+    }
+
+    pub fn verify_constant_time(&self, a: &str, b: &str) -> bool {
+        constant_time_eq(a.as_bytes(), b.as_bytes())
+    }
+
+    /// Подписывает OAuth state (включая nonce и qr_src для устойчивости к WebView и CSRF).
     pub fn sign_oauth_state(&self, payload: &OAuthStatePayload) -> Result<String, DomainError> {
         let json = serde_json::to_vec(payload)
             .map_err(|_| DomainError::Internal("oauth state encode failed".into()))?;
@@ -63,6 +74,7 @@ impl AppCrypto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct OAuthStatePayload {
     pub provider: String,
+    pub nonce: String,
     pub qr_src: Option<String>,
     pub consent_pdn: bool,
     pub consent_marketing: bool,
@@ -453,6 +465,7 @@ mod tests {
         let crypto = AppCrypto::new(b"test-secret-key-32-bytes-minimum");
         let payload = OAuthStatePayload {
             provider: "vk".into(),
+            nonce: crypto.generate_oauth_nonce(),
             qr_src: Some("fair-may-18".into()),
             consent_pdn: true,
             consent_marketing: false,

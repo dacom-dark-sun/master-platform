@@ -69,6 +69,9 @@ impl AppConfig {
                     panic!("APP_SECRET_KEY is required when DEV_SANDBOX=0");
                 }
             });
+        if !dev_sandbox && app_secret_key.len() < 32 {
+            panic!("APP_SECRET_KEY must be at least 32 characters when DEV_SANDBOX=0");
+        }
 
         let smtp_port = opt_env("SMTP_PORT")
             .and_then(|v| v.parse::<u16>().ok())

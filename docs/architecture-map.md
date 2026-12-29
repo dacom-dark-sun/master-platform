@@ -44,7 +44,7 @@
 | `GET /manifest.webmanifest`, `/sw.js`, `/icon.svg` | PWA-манифест, Service Worker и иконка, вшитые в бинарник |
 | `GET /`, `/login`, `/app`, `/@:slug` | Вшитое Vue 3 SPA с серверными OpenGraph-метаданными |
 
-Защита HTTP-слоя: 3-бакетный per-IP rate-limiter (`auth` 10/мин, `api` 180/мин, `public/healthz` 600/мин, статика без лимита), лимит тела `15 МБ`, внешние security-заголовки (`CSP`, `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), логирование пути без query-параметров.
+Защита HTTP-слоя: 3-бакетный per-IP rate-limiter (`auth` 10/мин в prod / 60/мин в `DEV_SANDBOX=1` для email OTP, Telegram, OAuth start/callback и sandbox-login; `api` 180/мин; `public/healthz` 600/мин; статика без лимита), экстракторы `AuthUser` (с проверкой scopes API-токенов), `MasterScope` (`WHERE master_id = $1`) и `OperatorScope`, одноразовая привязка OAuth `state` через `HttpOnly` cookie `mp_oauth_nonce`, лимит тела `15 МБ`, внешние security-заголовки (`CSP`, `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), логирование пути без query-параметров и без текста ошибок БД (152-ФЗ).
 
 ## 4. Таблицы PostgreSQL, миграции и резервное копирование
 
