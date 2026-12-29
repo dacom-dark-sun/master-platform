@@ -1,44 +1,22 @@
-import type { ApiErrorResponse, HealthResponse } from './types';
+import type {
+  ApiErrorResponse,
+  AuthMeResponse,
+  AuthSessionResponse,
+  AuthUserDto,
+  ConsentRecordDto,
+  HealthResponse,
+  OAuthStartResponse,
+  RequestOtpResponse,
+} from './types';
 
-export interface AuthUserDto {
-  id: string;
-  display_name: string;
-  email: string | null;
-  email_verified: boolean;
-  email_verified_at: string | null;
-  role: string;
-  created_at: string;
-}
-
-export interface ConsentRecordDto {
-  id: string;
-  consent_type: string;
-  document_version: string;
-  granted: boolean;
-  created_at: string;
-}
-
-export interface RequestOtpResponse {
-  expires_in_seconds: number;
-  sandbox_code?: string;
-}
-
-export interface AuthSessionResponse {
-  user: AuthUserDto;
-  is_new_user: boolean;
-}
-
-export interface AuthMeResponse {
-  user: AuthUserDto;
-  consents: ConsentRecordDto[];
-}
-
-export interface OAuthStartResponse {
-  provider: string;
-  configured: boolean;
-  state: string;
-  auth_url?: string;
-}
+export type {
+  AuthMeResponse,
+  AuthSessionResponse,
+  AuthUserDto,
+  ConsentRecordDto,
+  OAuthStartResponse,
+  RequestOtpResponse,
+};
 
 export class ApiClientError extends Error {
   readonly code: string;
