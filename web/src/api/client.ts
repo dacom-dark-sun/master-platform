@@ -7,6 +7,7 @@ import type {
   BonusEntryDto,
   BonusLedgerListResponse,
   CatalogItemDto,
+  ClientMasterListResponse,
   ClientMasterSummaryDto,
   ConfirmPaymentRequest,
   ConsentRecordDto,
@@ -39,6 +40,7 @@ export type {
   BonusEntryDto,
   BonusLedgerListResponse,
   CatalogItemDto,
+  ClientMasterListResponse,
   ClientMasterSummaryDto,
   ConfirmPaymentRequest,
   ConsentRecordDto,
@@ -434,6 +436,12 @@ export function clientsExportUrl(format: 'csv' | 'xlsx'): string {
   return `/api/v1/master/clients/export?format=${format}`;
 }
 
-export function listClientMasters(): Promise<ClientMasterSummaryDto[]> {
-  return apiRequest<ClientMasterSummaryDto[]>('/api/v1/client/masters');
+export function listClientMasters(
+  cursor?: string,
+  limit = 20
+): Promise<ClientMasterListResponse> {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  params.set('limit', String(limit));
+  return apiRequest<ClientMasterListResponse>(`/api/v1/client/masters?${params.toString()}`);
 }

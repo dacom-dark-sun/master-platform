@@ -136,6 +136,12 @@ impl From<ClientMasterSummary> for ClientMasterSummaryDto {
     }
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ClientMasterListResponse {
+    pub items: Vec<ClientMasterSummaryDto>,
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct ListMasterClientsQuery {
     pub q: Option<String>,
@@ -146,6 +152,12 @@ pub struct ListMasterClientsQuery {
 
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct ListBonusLedgerQuery {
+    pub cursor: Option<String>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct ListClientMastersQuery {
     pub cursor: Option<String>,
     pub limit: Option<i64>,
 }
@@ -458,25 +470,38 @@ pub async fn export_master_clients(
     get,
     path = "/api/v1/client/masters",
     tag = "crm",
+    params(ListClientMastersQuery),
     responses(
-        (status = 200, description = "Личный список «Мои мастера» с локальными бонусными балансами", body = [ClientMasterSummaryDto])
+        (status = 200, description = "Личный список «Мои мастера» с локальными бонусными балансами (cursor-пагинация)", body = ClientMasterListResponse)
     )
 )]
 pub async fn list_client_masters(
     State(state): State<AppState>,
     auth: AuthUser,
-) -> Result<Json<Vec<ClientMasterSummaryDto>>, ApiError> {
+    Query(query): Query<ListClientMastersQuery>,
+) -> Result<Json<ClientMasterListResponse>, ApiError> {
     auth.require_session_only()?;
     let svc = require_crm(&state)?;
+    let cursor = decode_cursor(query.cursor.as_deref())?;
     let verified_email = if auth.0.user.email_verified_at.is_some() {
         auth.0.user.email.as_ref().map(|e| e.as_str())
     } else {
         None
     };
-    let list = svc
-        .list_my_masters(auth.0.user.id, verified_email)
+    let page = svc
+        .list_my_masters(
+            auth.0.user.id,
+            verified_email,
+            cursor,
+            query.limit.unwrap_or(20),
+        )
         .await?;
-    Ok(Json(
-        list.into_iter().map(ClientMasterSummaryDto::from).collect(),
-    ))
+    Ok(Json(ClientMasterListResponse {
+        items: page
+            .items
+            .into_iter()
+            .map(ClientMasterSummaryDto::from)
+            .collect(),
+        next_cursor: page.next_cursor.map(encode_cursor),
+    }))
 }

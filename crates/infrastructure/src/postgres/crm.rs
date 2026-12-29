@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use master_platform_domain::crm::{
-    AdjustBonusInput, BonusEntry, BonusLedgerPage, ClientMasterSummary, CreateManualClientInput,
-    CrmCursor, CrmRepo, MasterClient, MasterClientPage, UpdateClientInput,
+    AdjustBonusInput, BonusEntry, BonusLedgerPage, ClientMasterListPage, ClientMasterSummary,
+    CreateManualClientInput, CrmCursor, CrmRepo, MasterClient, MasterClientPage, UpdateClientInput,
 };
 use master_platform_domain::{DomainError, MasterId, MoneyKopeks, OrderId, UserId};
 use sqlx::{PgPool, Row};
@@ -472,7 +472,13 @@ impl CrmRepo for PgCrmRepo {
     async fn list_masters_for_client(
         &self,
         client_user_id: UserId,
-    ) -> Result<Vec<ClientMasterSummary>, DomainError> {
+        cursor: Option<CrmCursor>,
+        limit: i64,
+    ) -> Result<ClientMasterListPage, DomainError> {
+        let fetch_limit = limit + 1;
+        let cursor_ts: Option<DateTime<Utc>> = cursor.map(|c| c.created_at);
+        let cursor_id: Option<Uuid> = cursor.map(|c| c.id);
+
         let rows = sqlx::query(
             r#"
             SELECT
@@ -489,23 +495,30 @@ impl CrmRepo for PgCrmRepo {
                 c.orders_count,
                 c.total_spent_kopeks,
                 c.source_label,
-                c.last_order_at
+                c.last_order_at,
+                c.created_at
             FROM master_clients c
             JOIN masters m ON m.id = c.master_id
             WHERE c.user_id = $1
               AND m.is_blocked = FALSE
-            ORDER BY c.last_order_at DESC NULLS LAST, c.created_at DESC
-            LIMIT 100
+              AND ($2::timestamptz IS NULL OR (c.created_at, c.id) < ($2, $3))
+            ORDER BY c.created_at DESC, c.id DESC
+            LIMIT $4
             "#,
         )
         .bind(client_user_id.0)
+        .bind(cursor_ts)
+        .bind(cursor_id)
+        .bind(fetch_limit)
         .fetch_all(&self.pool)
         .await
         .map_err(|e| db_err("list_masters_for_client", &e))?;
 
-        let mut list = Vec::with_capacity(rows.len());
-        for row in rows {
-            list.push(ClientMasterSummary {
+        let has_more = rows.len() > limit as usize;
+        let take_n = rows.len().min(limit as usize);
+        let mut items = Vec::with_capacity(take_n);
+        for row in rows.iter().take(take_n) {
+            items.push(ClientMasterSummary {
                 client_id: row.get("client_id"),
                 master_id: MasterId(row.get("master_id")),
                 master_slug: row.get("master_slug"),
@@ -520,9 +533,18 @@ impl CrmRepo for PgCrmRepo {
                 total_spent_kopeks: MoneyKopeks::new(row.get("total_spent_kopeks"))?,
                 source_label: row.get("source_label"),
                 last_order_at: row.get("last_order_at"),
+                created_at: row.get("created_at"),
             });
         }
-        Ok(list)
+        let next_cursor = if has_more {
+            items.last().map(|last| CrmCursor {
+                created_at: last.created_at,
+                id: last.client_id,
+            })
+        } else {
+            None
+        };
+        Ok(ClientMasterListPage { items, next_cursor })
     }
 
     async fn merge_offline_by_email(

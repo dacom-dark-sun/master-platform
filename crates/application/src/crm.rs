@@ -1,6 +1,6 @@
 use master_platform_domain::crm::{
     validate_display_name, validate_notes, validate_optional_email, validate_optional_phone,
-    AdjustBonusInput, BonusEntry, BonusLedgerPage, ClientMasterSummary, CreateManualClientInput,
+    AdjustBonusInput, BonusEntry, BonusLedgerPage, ClientMasterListPage, CreateManualClientInput,
     CrmCursor, CrmRepo, ExportFormat, ExportWriterPort, MasterClient, MasterClientPage,
     UpdateClientInput,
 };
@@ -248,10 +248,16 @@ impl CrmService {
         &self,
         client_user_id: UserId,
         verified_email: Option<&str>,
-    ) -> Result<Vec<ClientMasterSummary>, DomainError> {
-        if let Some(email) = verified_email.map(str::trim).filter(|e| !e.is_empty()) {
-            let _ = self.repo.merge_offline_by_email(client_user_id, email).await;
+        cursor: Option<CrmCursor>,
+        limit: i64,
+    ) -> Result<ClientMasterListPage, DomainError> {
+        if cursor.is_none() {
+            if let Some(email) = verified_email.map(str::trim).filter(|e| !e.is_empty()) {
+                let _ = self.repo.merge_offline_by_email(client_user_id, email).await;
+            }
         }
-        self.repo.list_masters_for_client(client_user_id).await
+        self.repo
+            .list_masters_for_client(client_user_id, cursor, limit.clamp(1, 50))
+            .await
     }
 }

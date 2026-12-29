@@ -25,6 +25,7 @@ export const useCrmStore = defineStore('crm', () => {
   const ledgerLoading = ref(false);
 
   const myMasters = ref<ClientMasterSummaryDto[]>([]);
+  const myMastersNextCursor = ref<string | null>(null);
   const myMastersLoading = ref(false);
   const myMastersLoaded = ref(false);
 
@@ -84,10 +85,15 @@ export const useCrmStore = defineStore('crm', () => {
     return entry;
   }
 
-  async function loadMyMasters() {
+  async function loadMyMasters(append = false) {
     myMastersLoading.value = true;
     try {
-      myMasters.value = await listClientMasters();
+      const page = await listClientMasters(
+        append ? (myMastersNextCursor.value ?? undefined) : undefined,
+        20
+      );
+      myMasters.value = append ? [...myMasters.value, ...page.items] : page.items;
+      myMastersNextCursor.value = page.next_cursor ?? null;
       myMastersLoaded.value = true;
     } finally {
       myMastersLoading.value = false;
@@ -100,6 +106,7 @@ export const useCrmStore = defineStore('crm', () => {
     loaded.value = false;
     ledgerEntries.value = [];
     myMasters.value = [];
+    myMastersNextCursor.value = null;
     myMastersLoaded.value = false;
   }
 
@@ -111,6 +118,7 @@ export const useCrmStore = defineStore('crm', () => {
     ledgerEntries,
     ledgerLoading,
     myMasters,
+    myMastersNextCursor,
     myMastersLoading,
     myMastersLoaded,
     loadMasterClients,

@@ -72,6 +72,17 @@
         </div>
       </article>
     </section>
+
+    <div v-if="crm.myMastersNextCursor" class="load-more-wrap">
+      <BaseButton
+        variant="secondary"
+        size="md"
+        :disabled="crm.myMastersLoading"
+        @click="crm.loadMyMasters(true)"
+      >
+        Показать ещё мастеров
+      </BaseButton>
+    </div>
   </AppShell>
 </template>
 
@@ -84,6 +95,7 @@ import { useCrmStore } from '../../stores/crmStore';
 import { useRealtimeStore } from '../../stores/realtimeStore';
 import AppIcon from '../../ui/components/AppIcon.vue';
 import AppShell from '../../ui/components/AppShell.vue';
+import BaseButton from '../../ui/components/BaseButton.vue';
 import StatusBadge from '../../ui/components/StatusBadge.vue';
 
 const auth = useAuthStore();
@@ -316,6 +328,11 @@ onUnmounted(() => {
     width: auto;
     margin-left: auto;
   }
+}
+
+.load-more-wrap {
+  display: flex;
+  justify-content: center;
 }
 
 .feedback.is-error {

@@ -32,6 +32,7 @@ export type MasterClientListResponse = components['schemas']['MasterClientListRe
 export type BonusEntryDto = components['schemas']['BonusEntryDto'];
 export type BonusLedgerListResponse = components['schemas']['BonusLedgerListResponse'];
 export type ClientMasterSummaryDto = components['schemas']['ClientMasterSummaryDto'];
+export type ClientMasterListResponse = components['schemas']['ClientMasterListResponse'];
 export type CreateMasterClientRequest = components['schemas']['CreateMasterClientRequest'];
 export type UpdateMasterClientRequest = components['schemas']['UpdateMasterClientRequest'];
 export type AdjustBonusRequest = components['schemas']['AdjustBonusRequest'];

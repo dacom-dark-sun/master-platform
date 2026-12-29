@@ -603,7 +603,11 @@ impl OrderRepo for PgOrderRepo {
                 .map_err(|e| db_err("update_crm_total_spent", &e))?;
             }
 
-            if prev_status != "completed" && order.status == OrderStatus::Completed {
+            // Начисление бонусов за завершённый заказ — работает и при оплате до завершения,
+            // и при доплате после завершения (FR27), строго доначисляя разницу по оплаченной сумме.
+            if order.status == OrderStatus::Completed
+                && (prev_status != "completed" || delta_paid > 0)
+            {
                 let master_bonus: (bool, i32) = sqlx::query_as(
                     "SELECT bonus_enabled, bonus_percent FROM masters WHERE id = $1",
                 )
@@ -613,23 +617,46 @@ impl OrderRepo for PgOrderRepo {
                 .map_err(|e| db_err("fetch_master_bonus_percent", &e))?;
 
                 if master_bonus.0 && master_bonus.1 > 0 && order.paid_kopeks.as_i64() > 0 {
-                    let points_i128 =
-                        ((i128::from(order.paid_kopeks.as_i64()) / 100) * i128::from(master_bonus.1))
-                            / 100;
-                    if let Ok(points) = i32::try_from(points_i128) {
-                        if points > 0 {
-                            let key = format!("order_complete:{}", order.id.0);
-                            let reason = format!("Начисление за заказ {}", order.order_number);
-                            let _ = apply_bonus_in_tx(
-                                &mut tx,
-                                master_id,
-                                cid,
-                                Some(order.id),
-                                points,
-                                &reason,
-                                &key,
-                            )
-                            .await?;
+                    let target_points_i128 =
+                        (i128::from(order.paid_kopeks.as_i64()) * i128::from(master_bonus.1))
+                            / 10_000;
+                    if let Ok(target_points) = i32::try_from(target_points_i128) {
+                        let already_awarded: i64 = sqlx::query_scalar(
+                            r#"
+                            SELECT COALESCE(SUM(delta_points), 0)
+                            FROM bonus_ledger
+                            WHERE master_id = $1
+                              AND order_id = $2
+                              AND delta_points > 0
+                              AND idempotency_key LIKE 'order_complete:%'
+                            "#,
+                        )
+                        .bind(master_id.0)
+                        .bind(order.id.0)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(|e| db_err("sum_awarded_order_bonus", &e))?;
+
+                        let delta_award = i64::from(target_points) - already_awarded;
+                        if let Ok(award_i32) = i32::try_from(delta_award) {
+                            if award_i32 > 0 {
+                                let key = format!(
+                                    "order_complete:{}:{}",
+                                    order.id.0,
+                                    order.paid_kopeks.as_i64()
+                                );
+                                let reason = format!("Начисление за заказ {}", order.order_number);
+                                let _ = apply_bonus_in_tx(
+                                    &mut tx,
+                                    master_id,
+                                    cid,
+                                    Some(order.id),
+                                    award_i32,
+                                    &reason,
+                                    &key,
+                                )
+                                .await?;
+                            }
                         }
                     }
                 }

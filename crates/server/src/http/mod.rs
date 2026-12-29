@@ -15,8 +15,8 @@ use crate::http::routes::auth::{
 use crate::http::routes::crm::{
     adjust_client_bonuses, create_master_client, export_master_clients, list_client_bonuses,
     list_client_masters, list_master_clients, update_master_client, AdjustBonusRequest,
-    BonusEntryDto, BonusLedgerListResponse, ClientMasterSummaryDto, CreateMasterClientRequest,
-    MasterClientDto, MasterClientListResponse, UpdateMasterClientRequest,
+    BonusEntryDto, BonusLedgerListResponse, ClientMasterListResponse, ClientMasterSummaryDto,
+    CreateMasterClientRequest, MasterClientDto, MasterClientListResponse, UpdateMasterClientRequest,
 };
 use crate::http::routes::health::{healthz, metrics, HealthResponse};
 use crate::http::routes::orders::{
@@ -168,6 +168,7 @@ pub struct AppState {
         BonusEntryDto,
         BonusLedgerListResponse,
         ClientMasterSummaryDto,
+        ClientMasterListResponse,
         CreateMasterClientRequest,
         UpdateMasterClientRequest,
         AdjustBonusRequest

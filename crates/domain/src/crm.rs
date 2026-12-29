@@ -52,6 +52,7 @@ pub struct ClientMasterSummary {
     pub total_spent_kopeks: MoneyKopeks,
     pub source_label: String,
     pub last_order_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -69,6 +70,12 @@ pub struct MasterClientPage {
 #[derive(Debug, Clone)]
 pub struct BonusLedgerPage {
     pub items: Vec<BonusEntry>,
+    pub next_cursor: Option<CrmCursor>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClientMasterListPage {
+    pub items: Vec<ClientMasterSummary>,
     pub next_cursor: Option<CrmCursor>,
 }
 
@@ -213,11 +220,13 @@ pub trait CrmRepo: Send + Sync {
         limit: i64,
     ) -> Result<MasterClientPage, DomainError>;
 
-    /// Список «Мои мастера» для клиента (строго те мастера, с которыми у клиента есть карточка в CRM).
+    /// Список «Мои мастера» для клиента с cursor-пагинацией (строго те мастера, с которыми у клиента есть карточка в CRM).
     async fn list_masters_for_client(
         &self,
         client_user_id: UserId,
-    ) -> Result<Vec<ClientMasterSummary>, DomainError>;
+        cursor: Option<CrmCursor>,
+        limit: i64,
+    ) -> Result<ClientMasterListPage, DomainError>;
 
     /// Привязывает существующие офлайн-карточки по подтверждённому email к user_id (склейка).
     async fn merge_offline_by_email(

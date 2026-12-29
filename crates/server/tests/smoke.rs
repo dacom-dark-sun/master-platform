@@ -1232,9 +1232,9 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         &my_masters.into_body().collect().await.unwrap().to_bytes(),
     )
     .unwrap();
-    assert_eq!(mm_json.as_array().unwrap().len(), 1);
-    assert_eq!(mm_json[0]["master_slug"], slug1);
-    assert_eq!(mm_json[0]["bonus_balance"], 500);
+    assert_eq!(mm_json["items"].as_array().unwrap().len(), 1);
+    assert_eq!(mm_json["items"][0]["master_slug"], slug1);
+    assert_eq!(mm_json["items"][0]["bonus_balance"], 500);
 
     // Экспорт CSV (UTF-8 BOM) и XLSX у мастера 1 содержит Ивана, а у мастера 2 — не содержит.
     let csv1 = app
