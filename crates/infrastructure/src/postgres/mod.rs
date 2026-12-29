@@ -1,3 +1,5 @@
+pub mod identity;
+
 use async_trait::async_trait;
 use master_platform_domain::ports::{DatabaseHealth, HealthCheckPort};
 use master_platform_domain::DomainError;

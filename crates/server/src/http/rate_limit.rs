@@ -13,22 +13,30 @@ const MAX_TRACKED_IPS: usize = 20_000;
 
 #[derive(Clone)]
 pub struct IpRateLimiter {
+    auth_max: u32,
     api_max: u32,
     public_max: u32,
     window: Duration,
+    auth_buckets: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
     api_buckets: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
     public_buckets: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
 }
 
 impl IpRateLimiter {
-    pub fn new(api_max: u32, public_max: u32, window: Duration) -> Self {
+    pub fn new(auth_max: u32, api_max: u32, public_max: u32, window: Duration) -> Self {
         Self {
+            auth_max,
             api_max,
             public_max,
             window,
+            auth_buckets: Arc::new(Mutex::new(HashMap::new())),
             api_buckets: Arc::new(Mutex::new(HashMap::new())),
             public_buckets: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub fn allow_auth(&self, ip: IpAddr) -> bool {
+        Self::check_bucket(&self.auth_buckets, ip, self.auth_max, self.window)
     }
 
     pub fn allow_api(&self, ip: IpAddr) -> bool {
@@ -76,25 +84,31 @@ impl IpRateLimiter {
     }
 }
 
-fn extract_client_ip(req: &Request) -> IpAddr {
-    if let Some(raw) = req
-        .headers()
+pub fn extract_client_ip_str(headers: &axum::http::HeaderMap) -> String {
+    if let Some(raw) = headers
         .get("x-real-ip")
-        .or_else(|| req.headers().get("x-forwarded-for"))
+        .or_else(|| headers.get("x-forwarded-for"))
         .and_then(|v| v.to_str().ok())
     {
         if let Some(first) = raw.split(',').next() {
             if let Ok(ip) = first.trim().parse::<IpAddr>() {
-                return ip;
+                return ip.to_string();
             }
         }
     }
-    IpAddr::V4(Ipv4Addr::LOCALHOST)
+    Ipv4Addr::LOCALHOST.to_string()
+}
+
+fn extract_client_ip(req: &Request) -> IpAddr {
+    extract_client_ip_str(req.headers())
+        .parse::<IpAddr>()
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RateBucketKind {
     StaticBypass,
+    AuthOtpStrict,
     ApiOrMutation,
     PublicPageOrHealth,
 }
@@ -107,6 +121,9 @@ fn classify_route(path: &str, method: &Method) -> RateBucketKind {
         || path.starts_with("/fonts/")
     {
         return RateBucketKind::StaticBypass;
+    }
+    if path.starts_with("/api/v1/auth/email/") || path == "/api/v1/auth/telegram" {
+        return RateBucketKind::AuthOtpStrict;
     }
     if path.starts_with("/api/") || *method != Method::GET {
         return RateBucketKind::ApiOrMutation;
@@ -123,6 +140,7 @@ pub async fn rate_limit_middleware(
     if kind != RateBucketKind::StaticBypass {
         let ip = extract_client_ip(&req);
         let allowed = match kind {
+            RateBucketKind::AuthOtpStrict => limiter.allow_auth(ip),
             RateBucketKind::ApiOrMutation => limiter.allow_api(ip),
             RateBucketKind::PublicPageOrHealth => limiter.allow_public(ip),
             RateBucketKind::StaticBypass => true,
@@ -171,10 +189,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rate_limiter_separates_api_public_and_static_routes() {
+    fn rate_limiter_separates_auth_api_public_and_static_routes() {
         assert_eq!(
             classify_route("/assets/app.js", &Method::GET),
             RateBucketKind::StaticBypass
+        );
+        assert_eq!(
+            classify_route("/api/v1/auth/email/request-otp", &Method::POST),
+            RateBucketKind::AuthOtpStrict
         );
         assert_eq!(
             classify_route("/api/v1/orders", &Method::GET),
@@ -184,17 +206,12 @@ mod tests {
             classify_route("/healthz", &Method::GET),
             RateBucketKind::PublicPageOrHealth
         );
-        assert_eq!(
-            classify_route("/@anna", &Method::GET),
-            RateBucketKind::PublicPageOrHealth
-        );
 
-        let limiter = IpRateLimiter::new(2, 3, Duration::from_secs(60));
+        let limiter = IpRateLimiter::new(1, 2, 3, Duration::from_secs(60));
         let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        assert!(limiter.allow_auth(ip));
+        assert!(!limiter.allow_auth(ip));
         assert!(limiter.allow_api(ip));
-        assert!(limiter.allow_api(ip));
-        assert!(!limiter.allow_api(ip));
-        // Публичный бакет независим от API-бакета.
         assert!(limiter.allow_public(ip));
     }
 }

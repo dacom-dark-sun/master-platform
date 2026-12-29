@@ -48,3 +48,69 @@ test('landing page health, OG meta and light/dark screenshots (390px + 1280px)',
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   }
 });
+
+test('E02 Email OTP login, 152-FZ consent log, account screen and logout (390px + 1280px)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/login', { waitUntil: 'networkidle' });
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Вход');
+  await page.screenshot({
+    path: path.join(SHOTS_DIR, 'login-mobile-390-light.png'),
+    fullPage: true,
+  });
+
+  await page.locator('.theme-btn').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.screenshot({
+    path: path.join(SHOTS_DIR, 'login-mobile-390-dark.png'),
+    fullPage: true,
+  });
+  await page.locator('.theme-btn').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+  const testEmail = `e2e-${Date.now()}@master.ru`;
+  await page.locator('input[name="email"]').fill(testEmail);
+  await page.getByRole('button', { name: 'Получить одноразовый код' }).click();
+
+  const hint = page.getByTestId('sandbox-otp-hint');
+  await expect(hint).toBeVisible();
+  const code = (await hint.locator('strong').innerText()).trim();
+  expect(code).toMatch(/^\d{6}$/);
+
+  await page.locator('input.code-input').fill(code);
+  await page.locator('input[autocomplete="name"]').fill('Анна Керамика');
+  await page.getByRole('button', { name: 'Подтвердить и войти' }).click();
+
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Анна Керамика');
+  await expect(page.getByText('Почта подтверждена')).toBeVisible();
+
+  await page.screenshot({
+    path: path.join(SHOTS_DIR, 'account-mobile-390-light.png'),
+    fullPage: true,
+  });
+  await page.locator('.theme-btn').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.screenshot({
+    path: path.join(SHOTS_DIR, 'account-mobile-390-dark.png'),
+    fullPage: true,
+  });
+  await page.locator('.theme-btn').click();
+
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.screenshot({
+    path: path.join(SHOTS_DIR, 'account-desktop-1280-light.png'),
+    fullPage: true,
+  });
+  await page.locator('.theme-btn').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.screenshot({
+    path: path.join(SHOTS_DIR, 'account-desktop-1280-dark.png'),
+    fullPage: true,
+  });
+
+  await page.getByRole('button', { name: 'Выйти' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+});

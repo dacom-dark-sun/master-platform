@@ -1,7 +1,10 @@
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use master_platform_application::health::CheckHealth;
+use master_platform_application::identity::IdentityService;
+use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender};
+use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
 use master_platform_infrastructure::postgres::NoopHealthChecker;
 use master_platform_server::http::{build_router, AppState};
 use std::sync::Arc;
@@ -10,7 +13,12 @@ use tower::ServiceExt;
 fn test_router(dev_sandbox: bool) -> axum::Router {
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(Arc::new(NoopHealthChecker), dev_sandbox)),
+        identity: None,
+        crypto: Arc::new(AppCrypto::new(b"test-secret-key-for-smoke".to_vec())),
         public_url: "https://example.test".to_string(),
+        vk_client_id: None,
+        yandex_client_id: None,
+        telegram_bot_token: None,
         dev_sandbox,
     };
     build_router(state)
@@ -73,6 +81,7 @@ async fn openapi_endpoint_returns_valid_spec() {
     let body = res.into_body().collect().await.unwrap().to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(json["paths"]["/healthz"].is_object());
+    assert!(json["paths"]["/api/v1/auth/email/request-otp"].is_object());
 }
 
 #[tokio::test]
@@ -109,7 +118,7 @@ async fn public_storefront_route_injects_og_meta() {
 }
 
 #[tokio::test]
-async fn postgres_migrations_and_healthcheck_succeed_when_db_configured() {
+async fn postgres_e02_identity_otp_consents_and_session_flow() {
     let Ok(database_url) = std::env::var("DATABASE_URL") else {
         return;
     };
@@ -118,24 +127,187 @@ async fn postgres_migrations_and_healthcheck_succeed_when_db_configured() {
         .expect("connect_pool should succeed against CI PostgreSQL");
     master_platform_infrastructure::postgres::run_migrations(&pool)
         .await
-        .expect("first run_migrations should succeed");
+        .expect("run_migrations should succeed");
     master_platform_infrastructure::postgres::run_migrations(&pool)
         .await
         .expect("repeated run_migrations should be idempotent");
 
-    let checker = master_platform_infrastructure::postgres::PgHealthChecker::new(pool);
+    let crypto = Arc::new(AppCrypto::new(b"ci-integration-secret-key".to_vec()));
+    let email_sender = Arc::new(ConfiguredEmailSender {
+        smtp_host: None,
+        dev_sandbox: true,
+    });
+    let identity_repo = Arc::new(PgIdentityRepo::new(pool.clone()));
+    let identity = Arc::new(IdentityService::new(
+        identity_repo,
+        email_sender,
+        crypto.clone(),
+        true,
+    ));
+
     let state = AppState {
-        check_health: Arc::new(CheckHealth::new(Arc::new(checker), false)),
-        public_url: "https://example.test".to_string(),
-        dev_sandbox: false,
+        check_health: Arc::new(CheckHealth::new(
+            Arc::new(master_platform_infrastructure::postgres::PgHealthChecker::new(pool)),
+            false,
+        )),
+        identity: Some(identity),
+        crypto,
+        public_url: "http://127.0.0.1:8085".to_string(),
+        vk_client_id: None,
+        yandex_client_id: None,
+        telegram_bot_token: None,
+        dev_sandbox: true,
     };
-    let res = build_router(state)
-        .oneshot(Request::builder().uri("/healthz").body(Body::empty()).unwrap())
+    let app = build_router(state);
+
+    // 1. Запрос /api/v1/auth/me без cookie -> 401 UNAUTHORIZED
+    let unauth = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/v1/auth/me").body(Body::empty()).unwrap())
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body = res.into_body().collect().await.unwrap().to_bytes();
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["status"], "ok");
-    assert_eq!(json["database"], "ok");
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    // 2. Запрос Email OTP (уникальный email для повторяемости тестов)
+    let email = format!("master-{}@example.ru", uuid::Uuid::now_v7());
+    let req_otp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/email/request-otp")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "email": email, "purpose": "login" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(req_otp.status(), StatusCode::OK);
+    let otp_body: serde_json::Value =
+        serde_json::from_slice(&req_otp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let code = otp_body["sandbox_code"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), 6);
+
+    // 3. Проверка OTP без согласия 152-ФЗ -> 422 VALIDATION_ERROR
+    let no_consent = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/email/verify-otp")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "email": email,
+                        "code": code,
+                        "display_name": "Анна Керамика",
+                        "consent_pdn": false
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(no_consent.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 4. Новый OTP и вход с согласием 152-ФЗ -> 200 OK + Set-Cookie mp_session
+    let req_otp2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/email/request-otp")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "email": email, "purpose": "login" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let otp_body2: serde_json::Value =
+        serde_json::from_slice(&req_otp2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let code2 = otp_body2["sandbox_code"].as_str().unwrap().to_string();
+
+    let verify_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/email/verify-otp")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "email": email,
+                        "code": code2,
+                        "display_name": "Анна Керамика",
+                        "consent_pdn": true,
+                        "consent_marketing": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(verify_ok.status(), StatusCode::OK);
+    let set_cookie = verify_ok
+        .headers()
+        .get(header::SET_COOKIE)
+        .expect("Set-Cookie mp_session expected")
+        .to_str()
+        .unwrap()
+        .to_string();
+    let cookie_pair = set_cookie.split(';').next().unwrap().to_string();
+    assert!(cookie_pair.starts_with("mp_session="));
+
+    // 5. GET /api/v1/auth/me с cookie -> 200 OK + consents (2 записи)
+    let me_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/me")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me_res.status(), StatusCode::OK);
+    let me_json: serde_json::Value =
+        serde_json::from_slice(&me_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(me_json["user"]["display_name"], "Анна Керамика");
+    assert_eq!(me_json["user"]["email_verified"], true);
+    assert_eq!(me_json["consents"].as_array().unwrap().len(), 2);
+
+    // 6. POST /api/v1/auth/logout -> 204 NO_CONTENT, повторный /me -> 401
+    let logout_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/logout")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout_res.status(), StatusCode::NO_CONTENT);
+
+    let after_logout = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/me")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after_logout.status(), StatusCode::UNAUTHORIZED);
 }

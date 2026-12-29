@@ -2,6 +2,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum DomainError {
+    #[error("Требуется авторизация: {0}")]
+    Unauthorized(String),
+
     #[error("Ресурс не найден: {0}")]
     NotFound(String),
 
@@ -27,6 +30,7 @@ pub enum DomainError {
 impl DomainError {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Unauthorized(_) => "UNAUTHORIZED",
             Self::NotFound(_) => "NOT_FOUND",
             Self::Forbidden(_) => "FORBIDDEN",
             Self::Validation(_) => "VALIDATION_ERROR",

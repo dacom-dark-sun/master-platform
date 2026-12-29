@@ -5,8 +5,10 @@ edition.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+chrono.workspace = true
 master-platform-domain = { path = "../domain" }
 thiserror.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

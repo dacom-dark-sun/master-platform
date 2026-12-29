@@ -4,8 +4,8 @@
 
 | Эпик | Название | Статус | Тех. аудит (`deepseek-v4.1-flash`) | Виз. аудит (`reviewer`) | Файл |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **E01** | Каркас, чистая архитектура, гейты и CI/CD + деплой на `app-1` | `in_progress` | `pending` | `pending` | [E01-foundation.md](E01-foundation.md) |
-| **E02** | Единый аккаунт, вход (OAuth + Email OTP) и 152-ФЗ | `todo` | `pending` | `pending` | [E02-identity.md](E02-identity.md) |
+| **E01** | Каркас, чистая архитектура, гейты и CI/CD + деплой на `app-1` | `done` | `PASS` | `PASS` | [E01-foundation.md](E01-foundation.md) |
+| **E02** | Единый аккаунт, вход (OAuth + Email OTP) и 152-ФЗ | `in_progress` | `pending` | `pending` | [E02-identity.md](E02-identity.md) |
 | **E03** | Личная витрина мастера (`/@slug`), медиа и SEO | `todo` | `pending` | `pending` | [E03-showcase.md](E03-showcase.md) |
 | **E04** | Размеченные QR-коды и бессрочная метка источника | `todo` | `pending` | `pending` | [E04-qr.md](E04-qr.md) |
 | **E05** | Заявки, жизненный цикл заказов, передача и SSE | `todo` | `pending` | `pending` | [E05-orders-sse.md](E05-orders-sse.md) |

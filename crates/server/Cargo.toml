@@ -9,6 +9,8 @@ path = "src/main.rs"
 
 [dependencies]
 axum.workspace = true
+axum-extra.workspace = true
+chrono.workspace = true
 master-platform-application = { path = "../application" }
 master-platform-domain = { path = "../domain" }
 master-platform-infrastructure = { path = "../infrastructure" }
@@ -21,6 +23,7 @@ tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 utoipa.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

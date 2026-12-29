@@ -1,0 +1,544 @@
+use crate::http::error::{ApiError, ApiErrorResponse};
+use crate::http::extractors::{
+    build_session_cookie, clear_session_cookie, AuthUser, OptionalAuthUser,
+};
+use crate::http::rate_limit::extract_client_ip_str;
+use crate::http::AppState;
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::Json;
+use axum_extra::extract::cookie::CookieJar;
+use chrono::{DateTime, Utc};
+use master_platform_domain::identity::{
+    AuthProvider, ConsentRecord, ConsentType, CryptoPort, Email, OtpCode, OtpPurpose, User,
+};
+use master_platform_domain::DomainError;
+use master_platform_infrastructure::auth::{
+    verify_telegram_login, OAuthStatePayload, TelegramLoginPayload,
+};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AuthUserDto {
+    pub id: Uuid,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub email_verified: bool,
+    pub email_verified_at: Option<DateTime<Utc>>,
+    pub role: String,
+    pub created_at: DateTime<Utc>,
+}
+
+impl From<&User> for AuthUserDto {
+    fn from(u: &User) -> Self {
+        Self {
+            id: u.id.0,
+            display_name: u.display_name.clone(),
+            email: u.email.as_ref().map(|e| e.as_str().to_string()),
+            email_verified: u.email_verified_at.is_some(),
+            email_verified_at: u.email_verified_at,
+            role: u.role.as_str().to_string(),
+            created_at: u.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ConsentRecordDto {
+    pub id: Uuid,
+    pub consent_type: String,
+    pub document_version: String,
+    pub granted: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+impl From<ConsentRecord> for ConsentRecordDto {
+    fn from(c: ConsentRecord) -> Self {
+        Self {
+            id: c.id,
+            consent_type: c.consent_type.as_str().to_string(),
+            document_version: c.document_version,
+            granted: c.granted,
+            created_at: c.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RequestOtpRequest {
+    pub email: String,
+    #[serde(default)]
+    pub purpose: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RequestOtpResponse {
+    pub expires_in_seconds: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox_code: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct VerifyOtpRequest {
+    pub email: String,
+    pub code: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub consent_pdn: bool,
+    #[serde(default)]
+    pub consent_marketing: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ConfirmEmailRequest {
+    pub email: String,
+    pub code: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AuthSessionResponse {
+    pub user: AuthUserDto,
+    pub is_new_user: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AuthMeResponse {
+    pub user: AuthUserDto,
+    pub consents: Vec<ConsentRecordDto>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RecordConsentRequest {
+    pub consent_type: String,
+    pub granted: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct TelegramLoginRequest {
+    pub id: i64,
+    pub first_name: String,
+    #[serde(default)]
+    pub last_name: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    pub auth_date: i64,
+    pub hash: String,
+    #[serde(default)]
+    pub consent_pdn: bool,
+    #[serde(default)]
+    pub consent_marketing: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct OAuthStartQuery {
+    #[serde(default)]
+    pub qr_src: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthStartResponse {
+    pub provider: String,
+    pub configured: bool,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SandboxLoginRequest {
+    pub email: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+fn require_identity(
+    state: &AppState,
+) -> Result<&std::sync::Arc<master_platform_application::identity::IdentityService>, ApiError> {
+    state.identity.as_ref().ok_or_else(|| {
+        ApiError(DomainError::ServiceUnavailable(
+            "Модуль авторизации недоступен без базы данных".into(),
+        ))
+    })
+}
+
+fn hash_request_ip(state: &AppState, headers: &HeaderMap) -> String {
+    let ip = extract_client_ip_str(headers);
+    state.crypto.hash_secret(&ip)
+}
+
+fn hash_user_agent(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(|ua| state.crypto.hash_secret(ua))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/email/request-otp",
+    tag = "auth",
+    request_body = RequestOtpRequest,
+    responses(
+        (status = 200, description = "Одноразовый код отправлен на почту", body = RequestOtpResponse),
+        (status = 422, description = "Некорректный адрес электронной почты", body = ApiErrorResponse),
+        (status = 429, description = "Превышен лимит запросов кода", body = ApiErrorResponse)
+    )
+)]
+pub async fn request_email_otp(
+    State(state): State<AppState>,
+    OptionalAuthUser(principal): OptionalAuthUser,
+    Json(req): Json<RequestOtpRequest>,
+) -> Result<Json<RequestOtpResponse>, ApiError> {
+    let identity = require_identity(&state)?;
+    let email = Email::parse(&req.email)?;
+    let purpose = match req.purpose.as_deref() {
+        Some("verify_email") => OtpPurpose::VerifyEmail,
+        None | Some("login") => OtpPurpose::Login,
+        _ => {
+            return Err(ApiError(DomainError::Validation(
+                "Некорректное назначение одноразового кода".into(),
+            )))
+        }
+    };
+
+    let result = identity
+        .request_email_otp(email, purpose, principal.map(|p| p.user.id))
+        .await?;
+
+    Ok(Json(RequestOtpResponse {
+        expires_in_seconds: result.expires_in_seconds,
+        sandbox_code: result.sandbox_code,
+    }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/email/verify-otp",
+    tag = "auth",
+    request_body = VerifyOtpRequest,
+    responses(
+        (status = 200, description = "Успешный вход и установка cookie сессии", body = AuthSessionResponse),
+        (status = 422, description = "Неверный код или отсутствует согласие 152-ФЗ", body = ApiErrorResponse),
+        (status = 429, description = "Превышено число попыток ввода кода", body = ApiErrorResponse)
+    )
+)]
+pub async fn verify_email_otp(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Json(req): Json<VerifyOtpRequest>,
+) -> Result<(CookieJar, Json<AuthSessionResponse>), ApiError> {
+    let identity = require_identity(&state)?;
+    let email = Email::parse(&req.email)?;
+    let code = OtpCode::parse(&req.code)?;
+    let ip_hash = hash_request_ip(&state, &headers);
+    let ua_hash = hash_user_agent(&state, &headers);
+
+    let login = identity
+        .verify_email_otp_login(
+            email,
+            code,
+            req.display_name,
+            req.consent_pdn,
+            req.consent_marketing,
+            Some(&ip_hash),
+            ua_hash.as_deref(),
+        )
+        .await?;
+
+    let is_https = state.public_url.starts_with("https://");
+    let jar = jar.add(build_session_cookie(login.session_token, is_https));
+
+    Ok((
+        jar,
+        Json(AuthSessionResponse {
+            user: AuthUserDto::from(&login.user),
+            is_new_user: login.is_new_user,
+        }),
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/email/confirm",
+    tag = "auth",
+    request_body = ConfirmEmailRequest,
+    responses(
+        (status = 200, description = "Электронная почта подтверждена", body = AuthUserDto),
+        (status = 401, description = "Требуется авторизация", body = ApiErrorResponse),
+        (status = 409, description = "Почта уже занята другим аккаунтом", body = ApiErrorResponse),
+        (status = 422, description = "Неверный код подтверждения", body = ApiErrorResponse)
+    )
+)]
+pub async fn confirm_email(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Json(req): Json<ConfirmEmailRequest>,
+) -> Result<Json<AuthUserDto>, ApiError> {
+    let identity = require_identity(&state)?;
+    let email = Email::parse(&req.email)?;
+    let code = OtpCode::parse(&req.code)?;
+    let updated = identity
+        .confirm_user_email(principal.user.id, email, code)
+        .await?;
+    Ok(Json(AuthUserDto::from(&updated)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/telegram",
+    tag = "auth",
+    request_body = TelegramLoginRequest,
+    responses(
+        (status = 200, description = "Успешный вход через Telegram", body = AuthSessionResponse),
+        (status = 403, description = "Подпись Telegram не прошла проверку", body = ApiErrorResponse),
+        (status = 422, description = "Некорректные данные или отсутствует согласие 152-ФЗ", body = ApiErrorResponse)
+    )
+)]
+pub async fn telegram_login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Json(req): Json<TelegramLoginRequest>,
+) -> Result<(CookieJar, Json<AuthSessionResponse>), ApiError> {
+    let identity = require_identity(&state)?;
+    let bot_token = state.telegram_bot_token.as_deref().unwrap_or("");
+    let payload = TelegramLoginPayload {
+        id: req.id,
+        first_name: req.first_name.clone(),
+        last_name: req.last_name.clone(),
+        username: req.username.clone(),
+        auth_date: req.auth_date,
+        hash: req.hash,
+    };
+    verify_telegram_login(&payload, bot_token, Utc::now().timestamp())?;
+
+    let display_name = match &req.last_name {
+        Some(last) if !last.trim().is_empty() => format!("{} {}", req.first_name.trim(), last.trim()),
+        _ => req.first_name.trim().to_string(),
+    };
+    let ip_hash = hash_request_ip(&state, &headers);
+    let ua_hash = hash_user_agent(&state, &headers);
+
+    let login = identity
+        .login_with_provider(
+            AuthProvider::Telegram,
+            &req.id.to_string(),
+            req.username.as_deref(),
+            &display_name,
+            None,
+            req.consent_pdn,
+            req.consent_marketing,
+            Some(&ip_hash),
+            ua_hash.as_deref(),
+        )
+        .await?;
+
+    let is_https = state.public_url.starts_with("https://");
+    let jar = jar.add(build_session_cookie(login.session_token, is_https));
+
+    Ok((
+        jar,
+        Json(AuthSessionResponse {
+            user: AuthUserDto::from(&login.user),
+            is_new_user: login.is_new_user,
+        }),
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/oauth/{provider}/start",
+    tag = "auth",
+    params(
+        ("provider" = String, Path, description = "Провайдер OAuth: vk или yandex")
+    ),
+    responses(
+        (status = 200, description = "Подписанный state и ссылка авторизации", body = OAuthStartResponse),
+        (status = 422, description = "Неподдерживаемый провайдер", body = ApiErrorResponse)
+    )
+)]
+pub async fn oauth_start(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+    Query(query): Query<OAuthStartQuery>,
+) -> Result<Json<OAuthStartResponse>, ApiError> {
+    let provider_norm = provider.trim().to_ascii_lowercase();
+    if provider_norm != "vk" && provider_norm != "yandex" {
+        return Err(ApiError(DomainError::Validation(
+            "Поддерживаются только провайдеры vk и yandex".into(),
+        )));
+    }
+
+    let signed_state = state.crypto.sign_oauth_state(&OAuthStatePayload {
+        provider: provider_norm.clone(),
+        qr_src: query.qr_src.filter(|s| !s.trim().is_empty()),
+        issued_at: Utc::now().timestamp(),
+    })?;
+
+    let callback = format!(
+        "{}/api/v1/auth/oauth/{provider_norm}/callback",
+        state.public_url.trim_end_matches('/')
+    );
+
+    let (configured, auth_url) = match provider_norm.as_str() {
+        "vk" => match &state.vk_client_id {
+            Some(cid) => (
+                true,
+                Some(format!(
+                    "https://id.vk.com/authorize?response_type=code&client_id={cid}&redirect_uri={callback}&state={signed_state}"
+                )),
+            ),
+            None => (false, None),
+        },
+        "yandex" => match &state.yandex_client_id {
+            Some(cid) => (
+                true,
+                Some(format!(
+                    "https://oauth.yandex.ru/authorize?response_type=code&client_id={cid}&redirect_uri={callback}&state={signed_state}"
+                )),
+            ),
+            None => (false, None),
+        },
+        _ => (false, None),
+    };
+
+    Ok(Json(OAuthStartResponse {
+        provider: provider_norm,
+        configured,
+        state: signed_state,
+        auth_url,
+    }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/sandbox-login",
+    tag = "auth",
+    request_body = SandboxLoginRequest,
+    responses(
+        (status = 200, description = "Тестовый вход в режиме DEV_SANDBOX=1", body = AuthSessionResponse),
+        (status = 404, description = "Недоступно вне DEV_SANDBOX", body = ApiErrorResponse)
+    )
+)]
+pub async fn sandbox_login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Json(req): Json<SandboxLoginRequest>,
+) -> Result<(CookieJar, Json<AuthSessionResponse>), ApiError> {
+    if !state.dev_sandbox {
+        return Err(ApiError(DomainError::NotFound("Маршрут API не найден".into())));
+    }
+    let identity = require_identity(&state)?;
+    let email = Email::parse(&req.email)?;
+    let name = req
+        .display_name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Тестовый мастер".to_string());
+    let ip_hash = hash_request_ip(&state, &headers);
+    let ua_hash = hash_user_agent(&state, &headers);
+
+    let login = identity
+        .login_with_provider(
+            AuthProvider::Sandbox,
+            email.as_str(),
+            None,
+            &name,
+            Some(&email),
+            true,
+            true,
+            Some(&ip_hash),
+            ua_hash.as_deref(),
+        )
+        .await?;
+
+    let is_https = state.public_url.starts_with("https://");
+    let jar = jar.add(build_session_cookie(login.session_token, is_https));
+
+    Ok((
+        jar,
+        Json(AuthSessionResponse {
+            user: AuthUserDto::from(&login.user),
+            is_new_user: login.is_new_user,
+        }),
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/me",
+    tag = "auth",
+    responses(
+        (status = 200, description = "Текущий авторизованный пользователь и журнал согласий 152-ФЗ", body = AuthMeResponse),
+        (status = 401, description = "Требуется авторизация", body = ApiErrorResponse)
+    )
+)]
+pub async fn get_me(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+) -> Result<Json<AuthMeResponse>, ApiError> {
+    let identity = require_identity(&state)?;
+    let consents = identity
+        .list_consents(principal.user.id)
+        .await?
+        .into_iter()
+        .map(ConsentRecordDto::from)
+        .collect();
+    Ok(Json(AuthMeResponse {
+        user: AuthUserDto::from(&principal.user),
+        consents,
+    }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/logout",
+    tag = "auth",
+    responses(
+        (status = 204, description = "Сессия завершена"),
+        (status = 401, description = "Требуется авторизация", body = ApiErrorResponse)
+    )
+)]
+pub async fn logout(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    jar: CookieJar,
+) -> Result<(CookieJar, StatusCode), ApiError> {
+    let identity = require_identity(&state)?;
+    if let Some(session_id) = principal.session_id {
+        identity.logout(session_id).await?;
+    }
+    let is_https = state.public_url.starts_with("https://");
+    let jar = jar.add(clear_session_cookie(is_https));
+    Ok((jar, StatusCode::NO_CONTENT))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/consents",
+    tag = "auth",
+    request_body = RecordConsentRequest,
+    responses(
+        (status = 200, description = "Согласие зафиксировано в журнале 152-ФЗ", body = ConsentRecordDto),
+        (status = 401, description = "Требуется авторизация", body = ApiErrorResponse),
+        (status = 422, description = "Неизвестный тип согласия", body = ApiErrorResponse)
+    )
+)]
+pub async fn record_consent(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    headers: HeaderMap,
+    Json(req): Json<RecordConsentRequest>,
+) -> Result<Json<ConsentRecordDto>, ApiError> {
+    let identity = require_identity(&state)?;
+    let consent_type = ConsentType::parse(&req.consent_type)?;
+    let ip_hash = hash_request_ip(&state, &headers);
+    let rec = identity
+        .record_consent(principal.user.id, consent_type, req.granted, Some(&ip_hash))
+        .await?;
+    Ok(Json(ConsentRecordDto::from(rec)))
+}

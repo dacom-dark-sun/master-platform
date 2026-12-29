@@ -8,6 +8,7 @@
         <span class="brand-name">Платформа мастеров</span>
       </div>
       <div class="top-actions">
+        <RouterLink to="/login" class="login-link">Войти</RouterLink>
         <button
           type="button"
           class="theme-btn"
@@ -28,11 +29,13 @@
             Бесплатный веб-инструмент для частных мастеров: изделия в&nbsp;наличии и&nbsp;на&nbsp;заказ, услуги и&nbsp;мастер-классы на&nbsp;одной странице, размеченные QR-коды для ярмарок и&nbsp;прямая оплата на&nbsp;ваши реквизиты.
           </p>
           <div class="hero-actions">
-            <BaseButton variant="primary" size="md" @click="scrollToFeatures">
-              Как устроена платформа
+            <RouterLink to="/login" class="hero-cta">
+              Создать витрину или войти
               <AppIcon name="arrow-right" :size="16" />
+            </RouterLink>
+            <BaseButton variant="secondary" size="md" @click="scrollToFeatures">
+              Как устроена платформа
             </BaseButton>
-            <a href="/api/v1/openapi.json" class="api-link">Схема API</a>
           </div>
         </div>
 
@@ -118,6 +121,7 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
+import { RouterLink } from 'vue-router';
 import { fetchHealth } from '../../api/client';
 import AppIcon from '../../ui/components/AppIcon.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
@@ -212,6 +216,26 @@ onMounted(async () => {
   letter-spacing: -0.02em;
 }
 
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--r-pill);
+  background: var(--primary);
+  color: var(--on-primary);
+  text-decoration: none;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
 .theme-btn {
   display: inline-flex;
   align-items: center;
@@ -287,6 +311,21 @@ onMounted(async () => {
     flex-wrap: wrap;
     gap: 14px;
   }
+}
+
+.hero-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: var(--r-s);
+  background: var(--primary);
+  color: var(--on-primary);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .api-link {

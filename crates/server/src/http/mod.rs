@@ -1,16 +1,26 @@
 pub mod error;
+pub mod extractors;
 pub mod rate_limit;
 pub mod routes;
 
 use crate::http::error::{ApiError, ApiErrorBody, ApiErrorResponse};
 use crate::http::rate_limit::{rate_limit_middleware, security_headers_middleware, IpRateLimiter};
+use crate::http::routes::auth::{
+    confirm_email, get_me, logout, oauth_start, record_consent, request_email_otp, sandbox_login,
+    telegram_login, verify_email_otp, AuthMeResponse, AuthSessionResponse, AuthUserDto,
+    ConfirmEmailRequest, ConsentRecordDto, OAuthStartResponse, RecordConsentRequest,
+    RequestOtpRequest, RequestOtpResponse, SandboxLoginRequest, TelegramLoginRequest,
+    VerifyOtpRequest,
+};
 use crate::http::routes::health::{healthz, metrics, HealthResponse};
 use crate::web_embed;
 use axum::middleware;
-use axum::routing::{any, get};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use master_platform_application::health::CheckHealth;
+use master_platform_application::identity::IdentityService;
 use master_platform_domain::DomainError;
+use master_platform_infrastructure::auth::AppCrypto;
 use std::sync::Arc;
 use std::time::Duration;
 use tower_http::compression::CompressionLayer;
@@ -21,7 +31,12 @@ use utoipa::OpenApi;
 #[derive(Clone)]
 pub struct AppState {
     pub check_health: Arc<CheckHealth>,
+    pub identity: Option<Arc<IdentityService>>,
+    pub crypto: Arc<AppCrypto>,
     pub public_url: String,
+    pub vk_client_id: Option<String>,
+    pub yandex_client_id: Option<String>,
+    pub telegram_bot_token: Option<String>,
     pub dev_sandbox: bool,
 }
 
@@ -34,9 +49,34 @@ pub struct AppState {
     ),
     paths(
         routes::health::healthz,
-        openapi_json
+        openapi_json,
+        routes::auth::request_email_otp,
+        routes::auth::verify_email_otp,
+        routes::auth::confirm_email,
+        routes::auth::telegram_login,
+        routes::auth::oauth_start,
+        routes::auth::sandbox_login,
+        routes::auth::get_me,
+        routes::auth::logout,
+        routes::auth::record_consent
     ),
-    components(schemas(HealthResponse, ApiErrorResponse, ApiErrorBody))
+    components(schemas(
+        HealthResponse,
+        ApiErrorResponse,
+        ApiErrorBody,
+        AuthUserDto,
+        ConsentRecordDto,
+        RequestOtpRequest,
+        RequestOtpResponse,
+        VerifyOtpRequest,
+        ConfirmEmailRequest,
+        AuthSessionResponse,
+        AuthMeResponse,
+        RecordConsentRequest,
+        TelegramLoginRequest,
+        OAuthStartResponse,
+        SandboxLoginRequest
+    ))
 )]
 pub struct ApiDoc;
 
@@ -57,17 +97,26 @@ async fn api_not_found() -> ApiError {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let (api_limit, public_limit) = if state.dev_sandbox {
-        (600, 1800)
+    let (auth_limit, api_limit, public_limit) = if state.dev_sandbox {
+        (60, 600, 1800)
     } else {
-        (180, 600)
+        (10, 180, 600)
     };
-    let limiter = IpRateLimiter::new(api_limit, public_limit, Duration::from_secs(60));
+    let limiter = IpRateLimiter::new(auth_limit, api_limit, public_limit, Duration::from_secs(60));
 
     Router::new()
         .route("/healthz", get(healthz))
         .route("/metrics", get(metrics))
         .route("/api/v1/openapi.json", get(openapi_json))
+        .route("/api/v1/auth/email/request-otp", post(request_email_otp))
+        .route("/api/v1/auth/email/verify-otp", post(verify_email_otp))
+        .route("/api/v1/auth/email/confirm", post(confirm_email))
+        .route("/api/v1/auth/telegram", post(telegram_login))
+        .route("/api/v1/auth/oauth/{provider}/start", get(oauth_start))
+        .route("/api/v1/auth/sandbox-login", post(sandbox_login))
+        .route("/api/v1/auth/me", get(get_me))
+        .route("/api/v1/auth/logout", post(logout))
+        .route("/api/v1/auth/consents", post(record_consent))
         .route("/api", any(api_not_found))
         .route("/api/{*rest}", any(api_not_found))
         .fallback(web_embed::static_or_spa)

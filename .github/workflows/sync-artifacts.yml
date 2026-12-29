@@ -1,0 +1,51 @@
+name: Sync Lockfile & OpenAPI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm and Node 22
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build frontend dist for rust-embed
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo builds
+        uses: Swatinem/rust-cache@v2
+
+      - name: Regenerate Cargo.lock, OpenAPI 3.1 and TypeScript schema
+        run: |
+          mkdir -p /tmp/synced
+          cargo generate-lockfile
+          cp Cargo.lock /tmp/synced/Cargo.lock
+          cargo run --bin export_openapi > /tmp/synced/openapi.json
+          (cd web && pnpm exec openapi-typescript /tmp/synced/openapi.json -o /tmp/synced/schema.d.ts)
+
+      - name: Upload synced artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: synced-artifacts
+          path: /tmp/synced/
+          if-no-files-found: error

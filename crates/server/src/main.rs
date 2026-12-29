@@ -1,5 +1,8 @@
 use master_platform_application::health::CheckHealth;
+use master_platform_application::identity::IdentityService;
 use master_platform_domain::ports::HealthCheckPort;
+use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender};
+use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
 use master_platform_infrastructure::postgres::{
     connect_pool, run_migrations, NoopHealthChecker, PgHealthChecker,
 };
@@ -14,35 +17,54 @@ async fn main() {
         .json()
         .with_env_filter(
             EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,master_platform_server=debug")),
+                .unwrap_or_else(|_| EnvFilter::new("info,master_platform_server=info")),
         )
         .init();
 
     let cfg = AppConfig::from_env();
+    let crypto = Arc::new(AppCrypto::new(cfg.app_secret_key.as_bytes().to_vec()));
+    let email_sender = Arc::new(ConfiguredEmailSender {
+        smtp_host: cfg.smtp_host.clone(),
+        dev_sandbox: cfg.dev_sandbox,
+    });
 
-    let health_port: Arc<dyn HealthCheckPort> = match &cfg.database_url {
-        Some(url) => {
-            let pool = connect_pool(url)
-                .await
-                .expect("failed to connect to PostgreSQL");
-            run_migrations(&pool)
-                .await
-                .expect("failed to execute embedded sqlx migrations");
-            tracing::info!("PostgreSQL connected and migrations applied");
-            Arc::new(PgHealthChecker::new(pool))
-        }
-        None => {
-            if !cfg.dev_sandbox {
-                panic!("DATABASE_URL is required when DEV_SANDBOX=0");
+    let (health_port, identity_svc): (Arc<dyn HealthCheckPort>, Option<Arc<IdentityService>>) =
+        match &cfg.database_url {
+            Some(url) => {
+                let pool = connect_pool(url)
+                    .await
+                    .expect("failed to connect to PostgreSQL");
+                run_migrations(&pool)
+                    .await
+                    .expect("failed to execute embedded sqlx migrations");
+                tracing::info!("PostgreSQL connected and migrations applied");
+
+                let identity_repo = Arc::new(PgIdentityRepo::new(pool.clone()));
+                let identity = Arc::new(IdentityService::new(
+                    identity_repo,
+                    email_sender,
+                    crypto.clone(),
+                    cfg.dev_sandbox,
+                ));
+                (Arc::new(PgHealthChecker::new(pool)), Some(identity))
             }
-            tracing::warn!("DATABASE_URL is not set; starting in DEV_SANDBOX smoke mode");
-            Arc::new(NoopHealthChecker)
-        }
-    };
+            None => {
+                if !cfg.dev_sandbox {
+                    panic!("DATABASE_URL is required when DEV_SANDBOX=0");
+                }
+                tracing::warn!("DATABASE_URL is not set; starting in DEV_SANDBOX smoke mode");
+                (Arc::new(NoopHealthChecker), None)
+            }
+        };
 
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(health_port, cfg.dev_sandbox)),
+        identity: identity_svc,
+        crypto,
         public_url: cfg.public_url.clone(),
+        vk_client_id: cfg.vk_client_id.clone(),
+        yandex_client_id: cfg.yandex_client_id.clone(),
+        telegram_bot_token: cfg.telegram_bot_token.clone(),
         dev_sandbox: cfg.dev_sandbox,
     };
 
