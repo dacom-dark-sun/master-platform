@@ -345,31 +345,38 @@ impl IdentityRepo for PgIdentityRepo {
         Ok(Some((user, scopes)))
     }
 
-    async fn count_recent_otps(
-        &self,
-        email: &Email,
-        since: DateTime<Utc>,
-    ) -> Result<i64, DomainError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM email_otps WHERE email = $1 AND created_at >= $2",
-        )
-        .bind(email.as_str())
-        .bind(since)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_sqlx_err)?;
-        Ok(count)
-    }
-
-    async fn create_email_otp(
+    async fn create_email_otp_rate_limited(
         &self,
         email: &Email,
         purpose: OtpPurpose,
         user_id: Option<UserId>,
         code_hash: &str,
         expires_at: DateTime<Utc>,
+        rate_window_since: DateTime<Utc>,
+        max_per_window: i64,
     ) -> Result<Uuid, DomainError> {
         let mut tx = self.pool.begin().await.map_err(map_sqlx_err)?;
+
+        // Сериализуем конкурентные запросы OTP для одного email внутри транзакции PostgreSQL (защита от TOCTOU).
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(email.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_err)?;
+
+        let recent: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM email_otps WHERE email = $1 AND created_at >= $2",
+        )
+        .bind(email.as_str())
+        .bind(rate_window_since)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(map_sqlx_err)?;
+
+        if recent >= max_per_window {
+            return Err(DomainError::RateLimited);
+        }
+
         // Инвалидируем все прежние неиспользованные OTP для этой пары (email, purpose).
         sqlx::query(
             "UPDATE email_otps

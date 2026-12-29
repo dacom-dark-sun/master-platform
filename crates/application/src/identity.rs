@@ -63,19 +63,22 @@ impl IdentityService {
             ));
         }
 
-        // NFR10: не более 5 запросов OTP на один email за 10 минут.
+        // NFR10: атомарная проверка лимита 5 OTP / 10 мин + инвалидация прежних + вставка нового.
         let since = Utc::now() - Duration::minutes(10);
-        let recent = self.repo.count_recent_otps(&email, since).await?;
-        if recent >= OTP_RATE_LIMIT_PER_EMAIL_10M {
-            return Err(DomainError::RateLimited);
-        }
-
         let code = self.crypto.generate_otp_code();
         let code_hash = self.crypto.hash_secret(code.as_str());
         let expires_at = Utc::now() + Duration::minutes(OTP_TTL_MINUTES);
 
         self.repo
-            .create_email_otp(&email, purpose, current_user_id, &code_hash, expires_at)
+            .create_email_otp_rate_limited(
+                &email,
+                purpose,
+                current_user_id,
+                &code_hash,
+                expires_at,
+                since,
+                OTP_RATE_LIMIT_PER_EMAIL_10M,
+            )
             .await?;
 
         self.email_sender.send_otp(&email, &code, purpose).await?;
@@ -113,11 +116,11 @@ impl IdentityService {
                         "Аккаунт заблокирован модератором платформы".into(),
                     ));
                 }
-                let user = if user.email_verified_at.is_none() {
-                    self.repo.update_user_verified_email(user.id, &email).await?
-                } else {
-                    user
-                };
+                if user.email_verified_at.is_none() {
+                    return Err(DomainError::Conflict(
+                        "Электронная почта не подтверждена в этом аккаунте".into(),
+                    ));
+                }
                 let session_token = self.issue_session(user.id, user_agent_hash).await?;
                 Ok(LoginResult {
                     user,
@@ -279,11 +282,17 @@ impl IdentityService {
             clean_name
         };
 
+        // Защита от предзахвата аккаунта: неподтверждённый email провайдера никогда не пишется в users.email.
+        let verified_email = if provider_email_verified {
+            email.cloned()
+        } else {
+            None
+        };
         let raw_session = self.crypto.generate_session_token();
         let session_hash = self.crypto.hash_secret(&raw_session);
         let input = AtomicRegisterInput {
             display_name: final_name.to_string(),
-            email: email.cloned(),
+            email: verified_email,
             email_verified: email.is_some() && provider_email_verified,
             role: UserRole::User,
             provider,
@@ -590,28 +599,24 @@ mod tests {
         ) -> Result<Option<(User, Vec<String>)>, DomainError> {
             Ok(None)
         }
-        async fn count_recent_otps(
-            &self,
-            email: &Email,
-            since: chrono::DateTime<Utc>,
-        ) -> Result<i64, DomainError> {
-            Ok(self
-                .otps
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|(o, created)| &o.email == email && *created >= since)
-                .count() as i64)
-        }
-        async fn create_email_otp(
+        async fn create_email_otp_rate_limited(
             &self,
             email: &Email,
             purpose: OtpPurpose,
             user_id: Option<UserId>,
             code_hash: &str,
             expires_at: chrono::DateTime<Utc>,
+            rate_window_since: chrono::DateTime<Utc>,
+            max_per_window: i64,
         ) -> Result<Uuid, DomainError> {
             let mut guard = self.otps.lock().unwrap();
+            let recent = guard
+                .iter()
+                .filter(|(o, created)| &o.email == email && *created >= rate_window_since)
+                .count() as i64;
+            if recent >= max_per_window {
+                return Err(DomainError::RateLimited);
+            }
             for (o, _) in guard.iter_mut() {
                 if &o.email == email && o.purpose == purpose && o.consumed_at.is_none() {
                     o.consumed_at = Some(Utc::now());
@@ -785,5 +790,51 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(rate_limited, DomainError::RateLimited));
+    }
+
+    #[tokio::test]
+    async fn unverified_oauth_email_is_never_stored_on_user_preventing_pre_hijack() {
+        let repo = Arc::new(MemIdentityRepo::default());
+        let svc = IdentityService::new(repo.clone(), Arc::new(StubEmail), Arc::new(StubCrypto), true);
+        let victim_email = Email::parse("victim@example.ru").unwrap();
+
+        let oauth_res = svc
+            .login_with_provider(
+                AuthProvider::Vk,
+                "attacker-vk-id",
+                None,
+                "Attacker",
+                Some(&victim_email),
+                false,
+                true,
+                false,
+                "oauth_vk",
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(oauth_res.user.email.is_none());
+        assert!(oauth_res.user.email_verified_at.is_none());
+
+        // Настоящий владелец почты входит по OTP и получает отдельный чистый аккаунт.
+        svc.request_email_otp(victim_email.clone(), OtpPurpose::Login, None)
+            .await
+            .unwrap();
+        let victim_res = svc
+            .verify_email_otp_login(
+                victim_email.clone(),
+                OtpCode::parse("123456").unwrap(),
+                Some("Жертва".into()),
+                true,
+                false,
+                "email_otp_login",
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(victim_res.is_new_user);
+        assert_ne!(victim_res.user.id, oauth_res.user.id);
     }
 }

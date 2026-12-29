@@ -285,20 +285,17 @@ pub trait IdentityRepo: Send + Sync {
         token_hash: &str,
     ) -> Result<Option<(User, Vec<String>)>, DomainError>;
 
-    async fn count_recent_otps(
-        &self,
-        email: &Email,
-        since: DateTime<Utc>,
-    ) -> Result<i64, DomainError>;
-
-    /// Инвалидирует предыдущие активные OTP для пары (email, purpose) и создаёт новый в одной транзакции.
-    async fn create_email_otp(
+    /// Атомарно (под блокировкой email) проверяет лимит OTP за окно, инвалидирует прежние активные OTP и создаёт новый.
+    #[allow(clippy::too_many_arguments)]
+    async fn create_email_otp_rate_limited(
         &self,
         email: &Email,
         purpose: OtpPurpose,
         user_id: Option<UserId>,
         code_hash: &str,
         expires_at: DateTime<Utc>,
+        rate_window_since: DateTime<Utc>,
+        max_per_window: i64,
     ) -> Result<Uuid, DomainError>;
 
     /// Атомарно (под блокировкой строки FOR UPDATE) проверяет и потребляет OTP либо инкрементирует attempts.

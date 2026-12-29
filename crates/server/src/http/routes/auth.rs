@@ -177,6 +177,7 @@ pub struct SandboxLoginRequest {
 fn sanitize_entry_point(raw: Option<&str>, default: &'static str) -> &'static str {
     match raw.map(str::trim) {
         Some("email_otp_login") => "email_otp_login",
+        Some("email_otp_registration") => "email_otp_registration",
         Some("account_settings") => "account_settings",
         Some("oauth_vk") => "oauth_vk",
         Some("oauth_yandex") => "oauth_yandex",
