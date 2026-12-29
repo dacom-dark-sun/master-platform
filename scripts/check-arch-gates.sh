@@ -62,8 +62,8 @@ fi
 
 echo "==> [Gate 3/5] Проверка контракта API <-> Frontend и чистоты от локальных путей"
 
-if [[ ! -f "web/src/api/client.ts" || ! -f "web/src/api/types.ts" || ! -f "crates/server/src/bin/export_openapi.rs" ]]; then
-  echo "FAIL: отсутствует типизированный API-клиент web/src/api/{client.ts,types.ts} или экспортёр export_openapi.rs" >&2
+if [[ ! -f "web/src/api/client.ts" || ! -f "web/src/api/types.ts" || ! -f "web/src/api/schema.d.ts" || ! -f "docs/openapi.json" || ! -f "crates/server/src/bin/export_openapi.rs" ]]; then
+  echo "FAIL: отсутствует сгенерированный OpenAPI-контракт (docs/openapi.json, web/src/api/schema.d.ts) или API-клиент" >&2
   exit 1
 fi
 

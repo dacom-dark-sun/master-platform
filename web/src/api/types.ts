@@ -1,14 +1,5 @@
-export interface ApiErrorBody {
-  code: string;
-  message: string;
-}
+import type { components } from './schema';
 
-export interface ApiErrorResponse {
-  error: ApiErrorBody;
-}
-
-export interface HealthResponse {
-  status: string;
-  version: string;
-  database: string;
-}
+export type ApiErrorBody = components['schemas']['ApiErrorBody'];
+export type ApiErrorResponse = components['schemas']['ApiErrorResponse'];
+export type HealthResponse = components['schemas']['HealthResponse'];

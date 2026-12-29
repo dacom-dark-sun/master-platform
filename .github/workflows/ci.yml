@@ -74,12 +74,8 @@ jobs:
           grep -q '"/api/v1/openapi.json"' /tmp/openapi-out/openapi.json
           (cd web && pnpm exec openapi-typescript /tmp/openapi-out/openapi.json -o /tmp/openapi-out/schema.d.ts)
           grep -q 'HealthResponse' /tmp/openapi-out/schema.d.ts
-          if [[ -f docs/openapi.json ]]; then
-            diff -u docs/openapi.json /tmp/openapi-out/openapi.json
-          fi
-          if [[ -f web/src/api/schema.d.ts ]]; then
-            diff -u web/src/api/schema.d.ts /tmp/openapi-out/schema.d.ts
-          fi
+          diff -u docs/openapi.json /tmp/openapi-out/openapi.json
+          diff -u web/src/api/schema.d.ts /tmp/openapi-out/schema.d.ts
 
       - name: Build server binary and run Playwright E2E + visual screenshots
         env:
