@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Ежедневное резервное копирование PostgreSQL (NFR15):
+# сжатый дамп + проверка целостности gzip + хранение 14 дней + опциональная выгрузка в S3 РФ.
+set -euo pipefail
+
+BACKUP_DIR="${BACKUP_DIR:-/opt/master-platform/backups}"
+RETENTION_DAYS="${RETENTION_DAYS:-14}"
+PG_CONTAINER="${PG_CONTAINER:-master-platform-pg}"
+PG_USER="${PG_USER:-master_platform}"
+PG_DB="${PG_DB:-master_platform}"
+
+mkdir -p "$BACKUP_DIR"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+OUT_FILE="${BACKUP_DIR}/master-platform-${STAMP}.sql.gz"
+
+if command -v docker >/dev/null 2>&1 && docker ps -q --filter "name=^/${PG_CONTAINER}$" | grep -q .; then
+  docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" | gzip -9 > "$OUT_FILE"
+else
+  pg_dump "${DATABASE_URL:?DATABASE_URL is required}" | gzip -9 > "$OUT_FILE"
+fi
+
+# Проверка целостности архива сразу после снятия дампа.
+gzip -t "$OUT_FILE"
+
+if [[ -n "${BACKUP_S3_URI:-}" ]] && command -v aws >/dev/null 2>&1; then
+  aws s3 cp "$OUT_FILE" "${BACKUP_S3_URI%/}/$(basename "$OUT_FILE")" \
+    ${S3_ENDPOINT:+--endpoint-url "$S3_ENDPOINT"}
+fi
+
+find "$BACKUP_DIR" -maxdepth 1 -name 'master-platform-*.sql.gz' -mtime +"$RETENTION_DAYS" -delete
+echo "OK: backup created and verified: ${OUT_FILE}"

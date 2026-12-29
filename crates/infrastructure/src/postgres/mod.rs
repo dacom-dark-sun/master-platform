@@ -25,14 +25,21 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::Error> {
 
     let result = sqlx::migrate!("./migrations").run(&mut *conn).await;
 
-    let unlock_res = sqlx::query("SELECT pg_advisory_unlock($1)")
+    let unlock_res = sqlx::query_scalar::<_, bool>("SELECT pg_advisory_unlock($1)")
         .bind(MIGRATION_ADVISORY_LOCK_KEY)
-        .execute(&mut *conn)
+        .fetch_one(&mut *conn)
         .await;
 
-    if let Err(unlock_err) = unlock_res {
-        tracing::error!(error = %unlock_err, "failed to release migration advisory lock; closing connection");
-        let _ = conn.detach().close().await;
+    match unlock_res {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::warn!("migration advisory lock was not held on unlock; closing connection");
+            let _ = conn.detach().close().await;
+        }
+        Err(unlock_err) => {
+            tracing::error!(error = %unlock_err, "failed to release migration advisory lock; closing connection");
+            let _ = conn.detach().close().await;
+        }
     }
 
     result.map_err(sqlx::Error::from)

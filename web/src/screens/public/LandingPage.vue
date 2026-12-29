@@ -23,9 +23,9 @@
     <main class="container">
       <section class="hero">
         <div class="hero-copy">
-          <h1 class="hero-title">Личная витрина за 3 минуты и своя клиентская база без комиссии</h1>
+          <h1 class="hero-title">Личная витрина за 3&nbsp;минуты и&nbsp;своя клиентская база без комиссии</h1>
           <p class="hero-lead">
-            Бесплатный веб-инструмент для частных мастеров: изделия в наличии и на заказ, услуги и мастер-классы на одной странице, размеченные QR-коды для ярмарок и прямая оплата на ваши реквизиты.
+            Бесплатный веб-инструмент для частных мастеров: изделия в&nbsp;наличии и&nbsp;на&nbsp;заказ, услуги и&nbsp;мастер-классы на&nbsp;одной странице, размеченные QR-коды для ярмарок и&nbsp;прямая оплата на&nbsp;ваши реквизиты.
           </p>
           <div class="hero-actions">
             <BaseButton variant="primary" size="md" @click="scrollToFeatures">
@@ -40,10 +40,10 @@
           <div class="status-head">
             <span class="status-title">Сервис работает</span>
             <StatusBadge
-              :tone="health.status === 'ok' ? 'jade' : 'warn'"
+              :tone="health.status === 'ok' ? 'jade' : health.status === 'offline' ? 'danger' : 'warn'"
               :shape="health.status === 'ok' ? 'check' : 'dot'"
             >
-              {{ health.status === 'ok' ? 'Готов' : 'Проверка...' }}
+              {{ health.status === 'ok' ? 'Готов' : health.status === 'offline' ? 'Недоступно' : 'Проверка...' }}
             </StatusBadge>
           </div>
           <dl class="status-grid">
@@ -65,13 +65,13 @@
 
       <section id="features" class="pillars" aria-label="Возможности платформы">
         <article class="pillar">
-          <div class="p-icon"><AppIcon name="grid" :size="20" /></div>
+          <div class="p-icon is-neutral"><AppIcon name="store" :size="20" /></div>
           <h2 class="p-title">
             <span>Единая витрина</span>
             <code class="slug-chip">/@slug</code>
           </h2>
           <p class="p-desc">
-            Готовые изделия, индивидуальные заказы, услуги и мастер-классы на одной мобильной странице с гибкими предоплатами на каждую позицию.
+            Изделия, заказы, услуги и&nbsp;мастер-классы на&nbsp;одной странице с&nbsp;гибкими предоплатами.
           </p>
         </article>
 
@@ -110,10 +110,12 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
+import { fetchHealth } from '../../api/client';
 import AppIcon from '../../ui/components/AppIcon.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
 import StatusBadge from '../../ui/components/StatusBadge.vue';
 
+const THEME_STORAGE_KEY = 'mp_theme';
 const theme = ref<'light' | 'dark'>('light');
 const health = reactive({
   status: 'loading',
@@ -121,9 +123,18 @@ const health = reactive({
   database: 'not_configured',
 });
 
+function applyTheme(next: 'light' | 'dark') {
+  theme.value = next;
+  document.documentElement.setAttribute('data-theme', next);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
 function toggleTheme() {
-  theme.value = theme.value === 'light' ? 'dark' : 'light';
-  document.documentElement.setAttribute('data-theme', theme.value);
+  applyTheme(theme.value === 'light' ? 'dark' : 'light');
 }
 
 function scrollToFeatures() {
@@ -133,17 +144,19 @@ function scrollToFeatures() {
 
 onMounted(async () => {
   try {
-    const res = await fetch('/healthz');
-    if (res.ok) {
-      const data = (await res.json()) as {
-        status?: string;
-        version?: string;
-        database?: string;
-      };
-      health.status = data.status ?? 'ok';
-      health.version = data.version ?? '0.1.0';
-      health.database = data.database ?? 'not_configured';
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') {
+      applyTheme(saved);
     }
+  } catch {
+    // ignore storage restrictions
+  }
+
+  try {
+    const data = await fetchHealth();
+    health.status = data.status ?? 'ok';
+    health.version = data.version ?? '0.1.0';
+    health.database = data.database ?? 'not_configured';
   } catch {
     health.status = 'offline';
   }
@@ -370,6 +383,11 @@ onMounted(async () => {
   place-items: center;
 }
 
+.p-icon.is-neutral {
+  background: var(--surface-muted);
+  color: var(--ink-2);
+}
+
 .p-title {
   display: flex;
   align-items: center;
@@ -389,7 +407,6 @@ onMounted(async () => {
   border-radius: 8px;
   background: var(--surface-muted);
   color: var(--ink-2);
-  border: 1px solid var(--border);
 }
 
 .p-desc {

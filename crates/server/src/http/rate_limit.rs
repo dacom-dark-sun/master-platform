@@ -9,6 +9,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+const MAX_TRACKED_IPS: usize = 20_000;
+
 #[derive(Clone)]
 pub struct IpRateLimiter {
     max_requests: u32,
@@ -31,9 +33,12 @@ impl IpRateLimiter {
             return true;
         };
 
-        // Защита от роста карты в памяти при сканировании с разных IP.
-        if map.len() > 10_000 {
+        // Жёсткий верхний предел карты IP исключает рост памяти при распределённом сканировании.
+        if map.len() >= MAX_TRACKED_IPS {
             map.retain(|_, (_, started)| now.duration_since(*started) < self.window);
+            if map.len() >= MAX_TRACKED_IPS {
+                map.clear();
+            }
         }
 
         let entry = map.entry(ip).or_insert((0, now));
@@ -95,6 +100,16 @@ pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
     headers.insert(
         header::HeaderName::from_static("permissions-policy"),
         HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+    );
+    headers.insert(
+        header::STRICT_TRANSPORT_SECURITY,
+        HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+        ),
     );
     resp
 }

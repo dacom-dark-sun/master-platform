@@ -42,6 +42,9 @@ jobs:
       - name: Cache Cargo builds
         uses: Swatinem/rust-cache@v2
 
+      - name: Run Rust unit tests before release build
+        run: cargo test --workspace --lib
+
       - name: Compile single release binary (with embedded web/dist)
         run: cargo build --release --bin master-platform-server
 

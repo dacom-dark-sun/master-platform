@@ -58,12 +58,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api", any(api_not_found))
         .route("/api/{*rest}", any(api_not_found))
         .fallback(web_embed::static_or_spa)
-        .layer(middleware::from_fn(security_headers_middleware))
+        .layer(RequestBodyLimitLayer::new(15 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(
             limiter,
             rate_limit_middleware,
         ))
-        .layer(RequestBodyLimitLayer::new(15 * 1024 * 1024))
+        .layer(middleware::from_fn(security_headers_middleware))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         .with_state(state)

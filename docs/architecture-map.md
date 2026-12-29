@@ -33,14 +33,15 @@
 | `ANY /api/*` | Единый JSON `404 NOT_FOUND` (`ApiError`) для неизвестных API-маршрутов |
 | `GET /manifest.webmanifest`, `/sw.js`, `/icon.svg` | PWA-манифест, Service Worker и иконка, вшитые в бинарник |
 | `GET /` | Главная страница-лендинг с серверными OpenGraph-метаданными и самохостингом шрифтов `Geologica` / `Onest` |
-| `GET /@:slug` | Публичная витрина мастера с серверной инъекцией OpenGraph (поддержка `noindex` в `inject_meta`, чтение флага мастера `is_indexed` подключается в `E03`) |
-| `GET /app/*` | SPA-кабинеты мастера и клиента (из `rust-embed`) |
+| `GET /@:slug` | Публичная витрина мастера с серверной инъекцией OpenGraph (поддержка `noindex` в `inject_meta`, чтение флага `is_indexed` из БД подключается в `E03`) |
+| `GET /*` (SPA fallback) | Отдача вшитого Vue 3 SPA из `rust-embed` (маршруты кабинетов `/app/*` добавляются в `E02`–`E08`) |
 
-Защита HTTP-слоя: per-IP rate-limiter (`crates/server/src/http/rate_limit.rs`), лимит тела запроса `15 МБ`, security-заголовки (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
+Защита HTTP-слоя: per-IP rate-limiter с жёстким лимитом памяти (`crates/server/src/http/rate_limit.rs`), лимит тела запроса `15 МБ`, внешние security-заголовки (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security`, `Content-Security-Policy`).
 
-## 4. Таблицы PostgreSQL и миграции
+## 4. Таблицы PostgreSQL, миграции и резервное копирование
 
 - `20261229200000_init_meta.sql` — служебная стартовая миграция `E01` для проверки пайплайна `sqlx::migrate!()` под `pg_advisory_lock`.
+- Ежедневное резервное копирование (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) и cron `03:15 UTC` в [deploy/ansible/deploy.yml](../deploy/ansible/deploy.yml) — сжатый `pg_dump`, проверка целостности `gzip -t`, хранение `14` дней и опциональная выгрузка в S3 РФ.
 
 ## 5. События SSE и очереди `jobs`
 
@@ -51,13 +52,14 @@
 
 | Переменная | Назначение | Обязательна |
 | :--- | :--- | :--- |
-| `APP_BIND_ADDR` | Адрес прослушивания HTTP (`127.0.0.1:8085`) | Нет (по умолчанию `127.0.0.1:8085`) |
+| `APP_BIND_ADDR` | Адрес прослушивания HTTP (`127.0.0.1:8085`) | Нет (`127.0.0.1:8085`) |
 | `APP_PUBLIC_URL` | Публичный адрес (`https://мастера.цифровой-кооператив.рф`) | Да |
-| `DATABASE_URL` | Строка подключения PostgreSQL 17/18 (в prod обязательна, без неё процесс завершается при старте) | Да (в prod/test) |
-| `DEV_SANDBOX` | Тестовый режим (sandbox без БД в smoke-тестах, тестовый вход, перехват писем/ботов; `0` в prod) | Нет (`0`) |
-| `SESSION_SECRET` | Секрет подписи сессионных токенов и cookie (используется с `E02`) | Да (с `E02`) |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PUBLIC_BASE_URL` | Конфигурация S3-хранилища фото (используется с `E03`) | Да (с `E03`) |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Отправка Email OTP и писем уведомлений (используется с `E02`/`E07`) | Да (в prod с `E02`) |
-| `TELEGRAM_BOT_TOKEN`, `VK_BOT_TOKEN`, `MAX_BOT_TOKEN` | Токены ботов уведомлений (используются с `E07`) | Нет (опционально) |
-| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Ключи Web Push PWA (используются с `E07`) | Нет (опционально) |
 | `RUST_LOG` | Уровень структурных JSON-логов (`info,master_platform_server=debug`) | Нет |
+| `DEV_SANDBOX` | Тестовый режим (`0` в prod, `1` в CI/dev) | Нет (`0`) |
+| `DATABASE_URL` | Строка подключения PostgreSQL 17/18 (в prod обязательна, без неё процесс завершается при старте) | Да (в prod/test) |
+| `APP_SECRET_KEY` | Секрет подписи сессий и токенов (с `E02`) | Да (с `E02`) |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PUBLIC_BASE_URL` | Конфигурация S3-хранилища фото в РФ (с `E03`) | Да (с `E03`) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Отправка Email OTP и писем уведомлений (с `E02`/`E07`) | Да (в prod с `E02`) |
+| `VK_CLIENT_ID`, `VK_CLIENT_SECRET`, `YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET` | OAuth2-приложения ВКонтакте ID и Яндекс ID (с `E02`) | Нет (опционально) |
+| `TELEGRAM_BOT_TOKEN`, `MAX_BOT_TOKEN` | Токены ботов мессенджеров (с `E07`) | Нет (опционально) |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Ключи Web Push PWA (с `E07`) | Нет (опционально) |

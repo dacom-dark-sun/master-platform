@@ -39,11 +39,12 @@ test('landing page health, OG meta and light/dark screenshots (390px + 1280px)',
     });
 
     await page.locator('.theme-btn').click();
-    await page.waitForTimeout(150);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await page.screenshot({
       path: path.join(SHOTS_DIR, `landing-${vp.name}-dark.png`),
       fullPage: true,
     });
     await page.locator('.theme-btn').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   }
 });

@@ -4,7 +4,7 @@
 
 - **Боевой / тестовый домен:** `https://мастера.цифровой-кооператив.рф` (`xn--80aao0aweh.xn----8sbecnpeek0bbdaogk9aw0b.xn--p1ai`, узел `app-1`)
 - **Репозиторий:** `https://github.com/dacom-dark-sun/master-platform`
-- **Стек:** Единый компилируемый бинарник на **Rust** (`axum 0.8.9`, `sqlx 0.9.1`, `utoipa 6.0.0`, `rust-embed 8.14.0`) + встроенный фронтенд **Vue 3 + TypeScript + Vite PWA** + **PostgreSQL 17/18** + **Nginx** + **GitHub Actions → Semaphore**.
+- **Стек:** Единый компилируемый бинарник на **Rust** (`axum 0.8`, `sqlx 0.8`, `utoipa 5`, `rust-embed 8`) + встроенный фронтенд **Vue 3 + TypeScript + Vite PWA** + **PostgreSQL 17/18** + **Nginx** + **GitHub Actions → Semaphore**.
 
 ## Ключевые документы
 

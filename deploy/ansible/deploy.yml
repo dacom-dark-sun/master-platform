@@ -37,7 +37,19 @@
       loop:
         - "{{ mp_dir }}"
         - "{{ mp_releases }}"
-        - "{{ mp_dir }}/pgdata"
+        - "{{ mp_dir }}/backups"
+
+    - name: Каталог данных PostgreSQL (сохраняет UID 70 контейнера postgres:17-alpine)
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          mkdir -p "{{ mp_dir }}/pgdata"
+          if [ "$(stat -c '%u' "{{ mp_dir }}/pgdata")" != "70" ]; then
+            chown -R 70:70 "{{ mp_dir }}/pgdata"
+            chmod 0700 "{{ mp_dir }}/pgdata"
+          fi
+        executable: /bin/bash
+      changed_when: false
 
     - name: Генерация секретов БД и приложения один раз
       ansible.builtin.shell:
@@ -154,6 +166,20 @@
           exit 1
         executable: /bin/bash
       register: deploy_health
+
+    - name: Установить скрипт ежедневного резервного копирования PostgreSQL (NFR15, 14 дней)
+      ansible.builtin.copy:
+        src: ../scripts/backup-postgres.sh
+        dest: /usr/local/bin/master-platform-backup.sh
+        mode: '0750'
+
+    - name: Настроить ежедневный cron резервного копирования PostgreSQL
+      ansible.builtin.cron:
+        name: "Master Platform PostgreSQL daily backup"
+        minute: "15"
+        hour: "3"
+        job: "/usr/local/bin/master-platform-backup.sh"
+        state: present
 
     - name: Итог локальной проверки /healthz
       ansible.builtin.debug:
