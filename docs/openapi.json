@@ -542,6 +542,355 @@
         }
       }
     },
+    "/api/v1/master/catalog-items": {
+      "get": {
+        "tags": [
+          "showcase"
+        ],
+        "operationId": "list_my_catalog_items",
+        "responses": {
+          "200": {
+            "description": "Список всех позиций витрины текущего мастера",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CatalogItemDto"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Профиль мастера не создан",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "showcase"
+        ],
+        "operationId": "create_catalog_item",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertCatalogItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Позиция витрины создана",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogItemDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Профиль мастера не создан",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка валидации позиции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/catalog-items/{id}": {
+      "put": {
+        "tags": [
+          "showcase"
+        ],
+        "operationId": "update_catalog_item",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор позиции витрины",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertCatalogItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Позиция витрины обновлена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogItemDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Попытка изменить чужую позицию",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Позиция не найдена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "showcase"
+        ],
+        "operationId": "delete_catalog_item",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор позиции витрины",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Позиция витрины удалена"
+          },
+          "403": {
+            "description": "Попытка удалить чужую позицию",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Позиция не найдена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/media": {
+      "post": {
+        "tags": [
+          "showcase"
+        ],
+        "operationId": "upload_master_media",
+        "responses": {
+          "201": {
+            "description": "Изображение сжато (<= 300 КБ) и сохранено",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadedMediaDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Профиль мастера не создан",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Неподдерживаемый формат файла",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/profile": {
+      "get": {
+        "tags": [
+          "showcase"
+        ],
+        "operationId": "get_my_master_profile",
+        "responses": {
+          "200": {
+            "description": "Профиль витрины мастера (или null до первичной настройки)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterProfileEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "showcase"
+        ],
+        "operationId": "upsert_my_master_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertMasterProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Профиль и настройки витрины сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterProfileDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Адрес витрины уже занят",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка валидации настроек",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media/{id}": {
+      "get": {
+        "tags": [
+          "showcase"
+        ],
+        "operationId": "get_media_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор загруженного медиафайла",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Сжатое изображение WebP/JPEG"
+          },
+          "404": {
+            "description": "Файл не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "tags": [
@@ -551,6 +900,47 @@
         "responses": {
           "200": {
             "description": "Спецификация OpenAPI 3.1"
+          }
+        }
+      }
+    },
+    "/api/v1/public/masters/{slug}": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "operationId": "get_public_storefront",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Короткий адрес витрины мастера (без @)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Публичная витрина мастера и активные позиции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicStorefrontDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Витрина не найдена или скрыта",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -689,6 +1079,79 @@
           }
         }
       },
+      "CatalogItemDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "master_id",
+          "category",
+          "title",
+          "description",
+          "price_kopeks",
+          "prepay_mode",
+          "prepay_value",
+          "duration_label",
+          "photos",
+          "is_active",
+          "sort_order",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": "string"
+          },
+          "duration_label": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "master_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "prepay_mode": {
+            "type": "string"
+          },
+          "prepay_value": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "price_kopeks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "ConfirmEmailRequest": {
         "type": "object",
         "required": [
@@ -756,6 +1219,156 @@
           }
         }
       },
+      "MasterProfileDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "display_name",
+          "specialty",
+          "bio",
+          "city",
+          "is_indexed",
+          "is_published",
+          "payment_note",
+          "kopek_hint_enabled",
+          "pickup_enabled",
+          "pickup_address",
+          "pickup_schedule",
+          "pickup_contact",
+          "delivery_cdek_enabled",
+          "delivery_post_enabled",
+          "bonus_enabled",
+          "bonus_welcome_points",
+          "bonus_percent",
+          "bonus_max_redeem_percent",
+          "require_client_email",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bio": {
+            "type": "string"
+          },
+          "bonus_enabled": {
+            "type": "boolean"
+          },
+          "bonus_max_redeem_percent": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "bonus_percent": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "bonus_welcome_points": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "city": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "delivery_cdek_enabled": {
+            "type": "boolean"
+          },
+          "delivery_post_enabled": {
+            "type": "boolean"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_indexed": {
+            "type": "boolean"
+          },
+          "is_published": {
+            "type": "boolean"
+          },
+          "kopek_hint_enabled": {
+            "type": "boolean"
+          },
+          "payment_card_hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_note": {
+            "type": "string"
+          },
+          "payment_qr_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_sbp_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pickup_address": {
+            "type": "string"
+          },
+          "pickup_contact": {
+            "type": "string"
+          },
+          "pickup_enabled": {
+            "type": "boolean"
+          },
+          "pickup_schedule": {
+            "type": "string"
+          },
+          "require_client_email": {
+            "type": "boolean"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "specialty": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MasterProfileEnvelope": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MasterProfileDto"
+              }
+            ]
+          }
+        }
+      },
       "OAuthStartResponse": {
         "type": "object",
         "required": [
@@ -778,6 +1391,145 @@
           },
           "state": {
             "type": "string"
+          }
+        }
+      },
+      "PublicMasterDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "display_name",
+          "specialty",
+          "bio",
+          "city",
+          "is_indexed",
+          "payment_note",
+          "kopek_hint_enabled",
+          "pickup_enabled",
+          "pickup_address",
+          "pickup_schedule",
+          "pickup_contact",
+          "delivery_cdek_enabled",
+          "delivery_post_enabled",
+          "bonus_enabled",
+          "bonus_welcome_points",
+          "bonus_percent",
+          "bonus_max_redeem_percent",
+          "require_client_email"
+        ],
+        "properties": {
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bio": {
+            "type": "string"
+          },
+          "bonus_enabled": {
+            "type": "boolean"
+          },
+          "bonus_max_redeem_percent": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "bonus_percent": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "bonus_welcome_points": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "city": {
+            "type": "string"
+          },
+          "delivery_cdek_enabled": {
+            "type": "boolean"
+          },
+          "delivery_post_enabled": {
+            "type": "boolean"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_indexed": {
+            "type": "boolean"
+          },
+          "kopek_hint_enabled": {
+            "type": "boolean"
+          },
+          "payment_card_hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_note": {
+            "type": "string"
+          },
+          "payment_qr_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_sbp_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pickup_address": {
+            "type": "string"
+          },
+          "pickup_contact": {
+            "type": "string"
+          },
+          "pickup_enabled": {
+            "type": "boolean"
+          },
+          "pickup_schedule": {
+            "type": "string"
+          },
+          "require_client_email": {
+            "type": "boolean"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "specialty": {
+            "type": "string"
+          }
+        }
+      },
+      "PublicStorefrontDto": {
+        "type": "object",
+        "required": [
+          "master",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogItemDto"
+            }
+          },
+          "master": {
+            "$ref": "#/components/schemas/PublicMasterDto"
           }
         }
       },
@@ -900,6 +1652,179 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "UploadedMediaDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "UpsertCatalogItemRequest": {
+        "type": "object",
+        "required": [
+          "category",
+          "title",
+          "price_kopeks"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "duration_label": {
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "prepay_mode": {
+            "type": "string"
+          },
+          "prepay_value": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "price_kopeks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "UpsertMasterProfileRequest": {
+        "type": "object",
+        "required": [
+          "slug",
+          "display_name"
+        ],
+        "properties": {
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bio": {
+            "type": "string"
+          },
+          "bonus_enabled": {
+            "type": "boolean"
+          },
+          "bonus_max_redeem_percent": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "bonus_percent": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "bonus_welcome_points": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "city": {
+            "type": "string"
+          },
+          "delivery_cdek_enabled": {
+            "type": "boolean"
+          },
+          "delivery_post_enabled": {
+            "type": "boolean"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "is_indexed": {
+            "type": "boolean"
+          },
+          "is_published": {
+            "type": "boolean"
+          },
+          "kopek_hint_enabled": {
+            "type": "boolean"
+          },
+          "payment_card_hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_note": {
+            "type": "string"
+          },
+          "payment_qr_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_sbp_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pickup_address": {
+            "type": "string"
+          },
+          "pickup_contact": {
+            "type": "string"
+          },
+          "pickup_enabled": {
+            "type": "boolean"
+          },
+          "pickup_schedule": {
+            "type": "string"
+          },
+          "require_client_email": {
+            "type": "boolean"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "specialty": {
+            "type": "string"
           }
         }
       },

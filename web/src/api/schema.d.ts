@@ -164,6 +164,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/master/catalog-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_my_catalog_items"];
+        put?: never;
+        post: operations["create_catalog_item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/catalog-items/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["update_catalog_item"];
+        post?: never;
+        delete: operations["delete_catalog_item"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["upload_master_media"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_my_master_profile"];
+        put: operations["upsert_my_master_profile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/media/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_media_asset"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/openapi.json": {
         parameters: {
             query?: never;
@@ -172,6 +252,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["openapi_json"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/masters/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_public_storefront"];
         put?: never;
         post?: never;
         delete?: never;
@@ -227,6 +323,29 @@ export interface components {
             id: string;
             role: string;
         };
+        CatalogItemDto: {
+            category: string;
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            duration_label: string;
+            /** Format: uuid */
+            id: string;
+            is_active: boolean;
+            /** Format: uuid */
+            master_id: string;
+            photos: string[];
+            prepay_mode: string;
+            /** Format: int64 */
+            prepay_value: number;
+            /** Format: int64 */
+            price_kopeks: number;
+            /** Format: int32 */
+            sort_order: number;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         ConfirmEmailRequest: {
             code: string;
             email: string;
@@ -246,11 +365,85 @@ export interface components {
             status: string;
             version: string;
         };
+        MasterProfileDto: {
+            avatar_url?: string | null;
+            bio: string;
+            bonus_enabled: boolean;
+            /** Format: int32 */
+            bonus_max_redeem_percent: number;
+            /** Format: int32 */
+            bonus_percent: number;
+            /** Format: int32 */
+            bonus_welcome_points: number;
+            city: string;
+            /** Format: date-time */
+            created_at: string;
+            delivery_cdek_enabled: boolean;
+            delivery_post_enabled: boolean;
+            display_name: string;
+            /** Format: uuid */
+            id: string;
+            is_indexed: boolean;
+            is_published: boolean;
+            kopek_hint_enabled: boolean;
+            payment_card_hint?: string | null;
+            payment_link?: string | null;
+            payment_note: string;
+            payment_qr_url?: string | null;
+            payment_sbp_phone?: string | null;
+            pickup_address: string;
+            pickup_contact: string;
+            pickup_enabled: boolean;
+            pickup_schedule: string;
+            require_client_email: boolean;
+            slug: string;
+            specialty: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        MasterProfileEnvelope: {
+            profile?: null | components["schemas"]["MasterProfileDto"];
+        };
         OAuthStartResponse: {
             auth_url?: string | null;
             configured: boolean;
             provider: string;
             state: string;
+        };
+        PublicMasterDto: {
+            avatar_url?: string | null;
+            bio: string;
+            bonus_enabled: boolean;
+            /** Format: int32 */
+            bonus_max_redeem_percent: number;
+            /** Format: int32 */
+            bonus_percent: number;
+            /** Format: int32 */
+            bonus_welcome_points: number;
+            city: string;
+            delivery_cdek_enabled: boolean;
+            delivery_post_enabled: boolean;
+            display_name: string;
+            /** Format: uuid */
+            id: string;
+            is_indexed: boolean;
+            kopek_hint_enabled: boolean;
+            payment_card_hint?: string | null;
+            payment_link?: string | null;
+            payment_note: string;
+            payment_qr_url?: string | null;
+            payment_sbp_phone?: string | null;
+            pickup_address: string;
+            pickup_contact: string;
+            pickup_enabled: boolean;
+            pickup_schedule: string;
+            require_client_email: boolean;
+            slug: string;
+            specialty: string;
+        };
+        PublicStorefrontDto: {
+            items: components["schemas"]["CatalogItemDto"][];
+            master: components["schemas"]["PublicMasterDto"];
         };
         RecordConsentRequest: {
             consent_type: string;
@@ -282,6 +475,59 @@ export interface components {
             last_name?: string | null;
             photo_url?: string | null;
             username?: string | null;
+        };
+        UploadedMediaDto: {
+            content_type: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            size_bytes: number;
+            url: string;
+        };
+        UpsertCatalogItemRequest: {
+            category: string;
+            description?: string;
+            duration_label?: string;
+            is_active?: boolean;
+            photos?: string[];
+            prepay_mode?: string;
+            /** Format: int64 */
+            prepay_value?: number;
+            /** Format: int64 */
+            price_kopeks: number;
+            /** Format: int32 */
+            sort_order?: number;
+            title: string;
+        };
+        UpsertMasterProfileRequest: {
+            avatar_url?: string | null;
+            bio?: string;
+            bonus_enabled?: boolean;
+            /** Format: int32 */
+            bonus_max_redeem_percent?: number;
+            /** Format: int32 */
+            bonus_percent?: number;
+            /** Format: int32 */
+            bonus_welcome_points?: number;
+            city?: string;
+            delivery_cdek_enabled?: boolean;
+            delivery_post_enabled?: boolean;
+            display_name: string;
+            is_indexed?: boolean;
+            is_published?: boolean;
+            kopek_hint_enabled?: boolean;
+            payment_card_hint?: string | null;
+            payment_link?: string | null;
+            payment_note?: string;
+            payment_qr_url?: string | null;
+            payment_sbp_phone?: string | null;
+            pickup_address?: string;
+            pickup_contact?: string;
+            pickup_enabled?: boolean;
+            pickup_schedule?: string;
+            require_client_email?: boolean;
+            slug: string;
+            specialty?: string;
         };
         VerifyOtpRequest: {
             code: string;
@@ -736,6 +982,309 @@ export interface operations {
             };
         };
     };
+    list_my_catalog_items: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Список всех позиций витрины текущего мастера */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemDto"][];
+                };
+            };
+            /** @description Профиль мастера не создан */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    create_catalog_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertCatalogItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Позиция витрины создана */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemDto"];
+                };
+            };
+            /** @description Профиль мастера не создан */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Ошибка валидации позиции */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    update_catalog_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор позиции витрины */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertCatalogItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Позиция витрины обновлена */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemDto"];
+                };
+            };
+            /** @description Попытка изменить чужую позицию */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Позиция не найдена */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_catalog_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор позиции витрины */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Позиция витрины удалена */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Попытка удалить чужую позицию */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Позиция не найдена */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    upload_master_media: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Изображение сжато (<= 300 КБ) и сохранено */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadedMediaDto"];
+                };
+            };
+            /** @description Профиль мастера не создан */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Неподдерживаемый формат файла */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_my_master_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Профиль витрины мастера (или null до первичной настройки) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterProfileEnvelope"];
+                };
+            };
+            /** @description Требуется авторизация */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    upsert_my_master_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertMasterProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Профиль и настройки витрины сохранены */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterProfileDto"];
+                };
+            };
+            /** @description Требуется авторизация */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Адрес витрины уже занят */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Ошибка валидации настроек */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_media_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор загруженного медиафайла */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Сжатое изображение WebP/JPEG */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Файл не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
     openapi_json: {
         parameters: {
             query?: never;
@@ -751,6 +1300,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_public_storefront: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Короткий адрес витрины мастера (без @) */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Публичная витрина мастера и активные позиции */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicStorefrontDto"];
+                };
+            };
+            /** @description Витрина не найдена или скрыта */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
             };
         };
     };
