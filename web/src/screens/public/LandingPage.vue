@@ -53,7 +53,15 @@
             </div>
             <div class="st-row">
               <dt>Хранилище данных</dt>
-              <dd>{{ health.database === 'ok' ? 'Подключено' : 'Тестовый режим' }}</dd>
+              <dd>
+                {{
+                  health.status === 'loading'
+                    ? 'Проверка...'
+                    : health.database === 'ok'
+                      ? 'Подключено'
+                      : 'Тестовый режим'
+                }}
+              </dd>
             </div>
             <div class="st-row">
               <dt>Комиссия платформы</dt>

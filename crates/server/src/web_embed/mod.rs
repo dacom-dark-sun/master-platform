@@ -36,6 +36,10 @@ pub async fn static_or_spa(State(state): State<AppState>, uri: Uri) -> impl Into
                 .body(Body::from(asset.data))
                 .unwrap();
         }
+        // Несуществующие статические ассеты возвращают 404, а не HTML SPA.
+        if trimmed.starts_with("assets/") || trimmed.starts_with("fonts/") {
+            return (StatusCode::NOT_FOUND, "Asset not found").into_response();
+        }
     }
 
     // 2. SPA-страницы (/, /@slug, /app/*) с динамической OpenGraph-подстановкой
@@ -48,8 +52,9 @@ pub async fn static_or_spa(State(state): State<AppState>, uri: Uri) -> impl Into
     };
 
     let html = String::from_utf8_lossy(&index_file.data);
-    // В E03 флаг robots_noindex берётся из профиля мастера (is_indexed = false).
-    let rendered = inject_meta(&html, raw_path, &state.public_url, false);
+    // До подключения таблицы masters в E03 любые /@slug-заглушки помечаются noindex.
+    let robots_noindex = raw_path.starts_with("/@");
+    let rendered = inject_meta(&html, raw_path, &state.public_url, robots_noindex);
 
     Response::builder()
         .status(StatusCode::OK)

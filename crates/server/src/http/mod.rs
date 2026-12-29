@@ -33,13 +33,22 @@ pub struct AppState {
         description = "Версионированное REST API платформы инструментов для частных мастеров"
     ),
     paths(
-        routes::health::healthz
+        routes::health::healthz,
+        openapi_json
     ),
     components(schemas(HealthResponse, ApiErrorResponse, ApiErrorBody))
 )]
 pub struct ApiDoc;
 
-async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
+#[utoipa::path(
+    get,
+    path = "/api/v1/openapi.json",
+    tag = "system",
+    responses(
+        (status = 200, description = "Спецификация OpenAPI 3.1")
+    )
+)]
+pub async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
     Json(ApiDoc::openapi())
 }
 

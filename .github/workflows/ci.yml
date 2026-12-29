@@ -61,23 +61,25 @@ jobs:
       - name: Cache Cargo builds
         uses: Swatinem/rust-cache@v2
 
-      - name: Run Rust workspace unit & integration tests
+      - name: Run Rust workspace unit & integration tests (locked)
         env:
           DATABASE_URL: postgres://master_platform:test_password@127.0.0.1:5432/master_platform
-        run: |
-          if [[ -f Cargo.lock ]]; then
-            cargo test --workspace --locked
-          else
-            cargo test --workspace
-          fi
+        run: cargo test --workspace --locked
 
-      - name: Verify OpenAPI 3.1 export and TypeScript client generation
+      - name: Verify OpenAPI 3.1 export and TypeScript schema drift
         run: |
-          cargo run --bin export_openapi > /tmp/openapi.json
-          grep -q '"/healthz"' /tmp/openapi.json
-          cd web
-          pnpm exec openapi-typescript /tmp/openapi.json -o /tmp/schema.d.ts
-          grep -q 'HealthResponse' /tmp/schema.d.ts
+          mkdir -p /tmp/openapi-out
+          cargo run --locked --bin export_openapi > /tmp/openapi-out/openapi.json
+          grep -q '"/healthz"' /tmp/openapi-out/openapi.json
+          grep -q '"/api/v1/openapi.json"' /tmp/openapi-out/openapi.json
+          (cd web && pnpm exec openapi-typescript /tmp/openapi-out/openapi.json -o /tmp/openapi-out/schema.d.ts)
+          grep -q 'HealthResponse' /tmp/openapi-out/schema.d.ts
+          if [[ -f docs/openapi.json ]]; then
+            diff -u docs/openapi.json /tmp/openapi-out/openapi.json
+          fi
+          if [[ -f web/src/api/schema.d.ts ]]; then
+            diff -u web/src/api/schema.d.ts /tmp/openapi-out/schema.d.ts
+          fi
 
       - name: Build server binary and run Playwright E2E + visual screenshots
         env:
@@ -86,7 +88,7 @@ jobs:
           APP_PUBLIC_URL: http://127.0.0.1:8085
           DEV_SANDBOX: "1"
         run: |
-          cargo build --bin master-platform-server
+          cargo build --locked --bin master-platform-server
           ./target/debug/master-platform-server > /tmp/server.log 2>&1 &
           SERVER_PID=$!
           trap "kill $SERVER_PID 2>/dev/null || true" EXIT
@@ -114,10 +116,10 @@ jobs:
           path: web/e2e-screenshots/
           if-no-files-found: warn
 
-      - name: Upload Cargo.lock artifact for lockfile pinning
+      - name: Upload generated OpenAPI + TS schema artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: cargo-lock
-          path: Cargo.lock
-          if-no-files-found: ignore
+          name: openapi-artifacts
+          path: /tmp/openapi-out/
+          if-no-files-found: warn

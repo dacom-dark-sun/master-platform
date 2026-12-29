@@ -11,7 +11,7 @@ DIFF_FILE="/tmp/mp-audit-${EPIC_ID}-${STAMP}.diff"
 REPORT_FILE="${OUT_DIR}/${EPIC_ID}-${STAMP}-tech-audit.md"
 
 EMPTY_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-PATHS=(Cargo.toml .env.example README.md crates/ web/package.json web/index.html web/vite.config.ts web/public/ web/src/ web/e2e/ deploy/ scripts/ .github/ docs/)
+PATHS=(Cargo.toml .env.example README.md crates/ web/package.json web/index.html web/vite.config.ts web/public/ web/src/ web/e2e/ deploy/ scripts/ .github/ docs/architecture-map.md docs/decisions/ ':!*lock*')
 
 if git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
   git diff "${BASE_REF}..HEAD" -- "${PATHS[@]}" > "$DIFF_FILE"

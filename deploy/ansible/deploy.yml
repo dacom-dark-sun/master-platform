@@ -131,6 +131,10 @@
           MemoryMax=512M
           NoNewPrivileges=true
           PrivateTmp=true
+          ProtectSystem=strict
+          ProtectHome=true
+          ReadWritePaths={{ mp_dir }}/data
+          LimitNOFILE=65535
 
           [Install]
           WantedBy=multi-user.target

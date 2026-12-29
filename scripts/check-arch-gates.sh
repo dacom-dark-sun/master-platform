@@ -67,8 +67,8 @@ if [[ ! -f "web/src/api/client.ts" || ! -f "web/src/api/types.ts" || ! -f "crate
   exit 1
 fi
 
-if [[ ! -f "web/pnpm-lock.yaml" ]]; then
-  echo "FAIL: отсутствует web/pnpm-lock.yaml для воспроизводимой сборки фронтенда" >&2
+if [[ ! -f "web/pnpm-lock.yaml" || ! -f "Cargo.lock" ]]; then
+  echo "FAIL: отсутствуют lockfile-файлы (web/pnpm-lock.yaml и Cargo.lock) для воспроизводимой сборки" >&2
   exit 1
 fi
 
