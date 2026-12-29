@@ -1,9 +1,10 @@
 use crate::http::error::ApiError;
 use crate::http::extractors::{AuthUser, MasterScope};
 use crate::http::AppState;
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use master_platform_application::crm::CrmService;
@@ -13,6 +14,8 @@ use master_platform_domain::crm::{
 use master_platform_domain::DomainError;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -379,27 +382,76 @@ pub async fn export_master_clients(
     State(state): State<AppState>,
     scope: MasterScope,
     Query(query): Query<ExportClientsQuery>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Response, ApiError> {
     scope.require_scope("crm:read")?;
     let svc = require_crm(&state)?;
     let fmt = ExportFormat::parse(query.format.as_deref().unwrap_or("csv"))?;
-    let (bytes, content_type, filename) = svc.export_master_clients(scope.master_id, fmt).await?;
 
-    let mut resp = (StatusCode::OK, bytes).into_response();
-    resp.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(content_type),
-    );
-    resp.headers_mut().insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
-            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
-    );
-    resp.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
-    Ok(resp)
+    match fmt {
+        ExportFormat::Csv => {
+            let header_bytes = svc.csv_header_bytes()?;
+            let master_id = scope.master_id;
+            let (tx, rx) = mpsc::channel::<Result<Vec<u8>, std::io::Error>>(8);
+
+            tokio::spawn(async move {
+                if tx.send(Ok(header_bytes)).await.is_err() {
+                    return;
+                }
+                let mut cursor: Option<CrmCursor> = None;
+                loop {
+                    match svc.fetch_export_csv_chunk(master_id, cursor, 500).await {
+                        Ok((chunk, next)) => {
+                            if !chunk.is_empty() && tx.send(Ok(chunk)).await.is_err() {
+                                break;
+                            }
+                            if next.is_none() {
+                                break;
+                            }
+                            cursor = next;
+                        }
+                        Err(_) => {
+                            let _ = tx
+                                .send(Err(std::io::Error::other("export stream error")))
+                                .await;
+                            break;
+                        }
+                    }
+                }
+            });
+
+            let body = Body::from_stream(ReceiverStream::new(rx));
+            let mut resp = Response::new(body);
+            *resp.status_mut() = StatusCode::OK;
+            resp.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/csv; charset=utf-8"),
+            );
+            resp.headers_mut().insert(
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment; filename=\"clients-export.csv\""),
+            );
+            resp.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            Ok(resp)
+        }
+        ExportFormat::Xlsx => {
+            let bytes = svc.export_master_clients_xlsx(scope.master_id).await?;
+            let mut resp = (StatusCode::OK, bytes).into_response();
+            resp.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ),
+            );
+            resp.headers_mut().insert(
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment; filename=\"clients-export.xlsx\""),
+            );
+            resp.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            Ok(resp)
+        }
+    }
 }
 
 #[utoipa::path(

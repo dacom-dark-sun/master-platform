@@ -228,6 +228,8 @@ pub trait CrmRepo: Send + Sync {
 }
 
 pub trait ExportWriterPort: Send + Sync {
+    fn encode_csv_header(&self) -> Result<Vec<u8>, DomainError>;
+    fn encode_csv_batch(&self, rows: &[MasterClient]) -> Result<Vec<u8>, DomainError>;
     fn encode_csv(&self, rows: &[MasterClient]) -> Result<Vec<u8>, DomainError>;
     fn encode_xlsx(&self, rows: &[MasterClient]) -> Result<Vec<u8>, DomainError>;
 }

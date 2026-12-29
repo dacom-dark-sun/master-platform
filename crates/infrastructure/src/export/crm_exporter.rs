@@ -4,9 +4,10 @@ use rust_xlsxwriter::{Format, Workbook};
 
 pub struct NativeCrmExporter;
 
-/// Защита от CSV/Excel formula injection (OWASP): префиксуем ячейки, начинающиеся с =, +, -, @, \t, \r.
+/// Защита от CSV/Excel formula injection (OWASP): префиксуем ячейки с =, +, -, @ (в т.ч. после пробелов/переносов) или управляющими символами.
 fn sanitize_spreadsheet_cell(raw: &str) -> String {
-    if raw.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+    let trimmed = raw.trim_start();
+    if trimmed.starts_with(['=', '+', '-', '@']) || raw.starts_with(['\t', '\r', '\n']) {
         format!("'{raw}")
     } else {
         raw.to_string()
@@ -20,8 +21,7 @@ fn format_rubles_plain(kopeks: i64) -> String {
 }
 
 impl ExportWriterPort for NativeCrmExporter {
-    fn encode_csv(&self, rows: &[MasterClient]) -> Result<Vec<u8>, DomainError> {
-        // UTF-8 BOM для корректного открытия кириллицы в Excel.
+    fn encode_csv_header(&self) -> Result<Vec<u8>, DomainError> {
         let mut buf: Vec<u8> = vec![0xEF, 0xBB, 0xBF];
         {
             let mut wtr = csv::WriterBuilder::new()
@@ -39,7 +39,18 @@ impl ExportWriterPort for NativeCrmExporter {
                 "Добавлен (UTC)",
             ])
             .map_err(|_| DomainError::Internal("Ошибка формирования заголовка CSV".into()))?;
+            wtr.flush()
+                .map_err(|_| DomainError::Internal("Ошибка финализации заголовка CSV".into()))?;
+        }
+        Ok(buf)
+    }
 
+    fn encode_csv_batch(&self, rows: &[MasterClient]) -> Result<Vec<u8>, DomainError> {
+        let mut buf: Vec<u8> = Vec::new();
+        {
+            let mut wtr = csv::WriterBuilder::new()
+                .delimiter(b';')
+                .from_writer(&mut buf);
             for c in rows {
                 wtr.write_record([
                     sanitize_spreadsheet_cell(&c.display_name),
@@ -55,8 +66,14 @@ impl ExportWriterPort for NativeCrmExporter {
                 .map_err(|_| DomainError::Internal("Ошибка записи строки CSV".into()))?;
             }
             wtr.flush()
-                .map_err(|_| DomainError::Internal("Ошибка финализации CSV".into()))?;
+                .map_err(|_| DomainError::Internal("Ошибка финализации пакета CSV".into()))?;
         }
+        Ok(buf)
+    }
+
+    fn encode_csv(&self, rows: &[MasterClient]) -> Result<Vec<u8>, DomainError> {
+        let mut buf = self.encode_csv_header()?;
+        buf.extend_from_slice(&self.encode_csv_batch(rows)?);
         Ok(buf)
     }
 

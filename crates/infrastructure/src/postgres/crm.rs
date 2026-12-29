@@ -602,6 +602,7 @@ impl CrmRepo for PgCrmRepo {
                     bonus_balance = online.bonus_balance + offline.bonus_balance,
                     orders_count = online.orders_count + offline.orders_count,
                     total_spent_kopeks = online.total_spent_kopeks + offline.total_spent_kopeks,
+                    last_order_at = GREATEST(online.last_order_at, offline.last_order_at),
                     updated_at = NOW()
                 FROM master_clients offline
                 WHERE online.id = $2
@@ -627,12 +628,19 @@ impl CrmRepo for PgCrmRepo {
             merged_count += 1;
         }
 
-        // 3. Дозаполняем подтверждённый email на онлайн-карточках пользователя, где email был пуст.
+        // 3. Дозаполняем подтверждённый email на онлайн-карточках пользователя, где email был пуст (без конфликта уникальности).
         sqlx::query(
             r#"
-            UPDATE master_clients
+            UPDATE master_clients c
             SET email = lower($2), updated_at = NOW()
-            WHERE user_id = $1 AND (email IS NULL OR email = '')
+            WHERE c.user_id = $1
+              AND (c.email IS NULL OR c.email = '')
+              AND NOT EXISTS (
+                SELECT 1 FROM master_clients dup
+                WHERE dup.master_id = c.master_id
+                  AND lower(dup.email) = lower($2)
+                  AND dup.id <> c.id
+              )
             "#,
         )
         .bind(user_id.0)

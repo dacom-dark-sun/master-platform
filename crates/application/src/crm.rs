@@ -168,16 +168,33 @@ impl CrmService {
         Ok(entry)
     }
 
-    /// Экспорт клиентской базы мастера батчами по курсору (без OFFSET и без чужих тенантов).
-    pub async fn export_master_clients(
+    pub fn csv_header_bytes(&self) -> Result<Vec<u8>, DomainError> {
+        self.exporter.encode_csv_header()
+    }
+
+    pub async fn fetch_export_csv_chunk(
         &self,
         master_id: MasterId,
-        format: ExportFormat,
-    ) -> Result<(Vec<u8>, &'static str, &'static str), DomainError> {
+        cursor: Option<CrmCursor>,
+        batch_size: i64,
+    ) -> Result<(Vec<u8>, Option<CrmCursor>), DomainError> {
+        let page = self
+            .repo
+            .list_clients_batch_for_export(master_id, cursor, batch_size.clamp(1, 1000))
+            .await?;
+        let bytes = self.exporter.encode_csv_batch(&page.items)?;
+        Ok((bytes, page.next_cursor))
+    }
+
+    /// Экспорт клиентской базы мастера в XLSX батчами по курсору (без тихого усечения).
+    pub async fn export_master_clients_xlsx(
+        &self,
+        master_id: MasterId,
+    ) -> Result<Vec<u8>, DomainError> {
         let mut all_rows = Vec::new();
         let mut cursor: Option<CrmCursor> = None;
         const BATCH_SIZE: i64 = 500;
-        const MAX_EXPORT_ROWS: usize = 50_000;
+        const MAX_XLSX_ROWS: usize = 100_000;
 
         loop {
             let page = self
@@ -185,20 +202,42 @@ impl CrmService {
                 .list_clients_batch_for_export(master_id, cursor, BATCH_SIZE)
                 .await?;
             all_rows.extend(page.items);
-            if page.next_cursor.is_none() || all_rows.len() >= MAX_EXPORT_ROWS {
+            if all_rows.len() > MAX_XLSX_ROWS {
+                return Err(DomainError::Validation(
+                    "В базе более 100 000 записей: для полной потоковой выгрузки выберите формат CSV"
+                        .into(),
+                ));
+            }
+            if page.next_cursor.is_none() {
                 break;
             }
             cursor = page.next_cursor;
         }
 
+        self.exporter.encode_xlsx(&all_rows)
+    }
+
+    pub async fn export_master_clients(
+        &self,
+        master_id: MasterId,
+        format: ExportFormat,
+    ) -> Result<(Vec<u8>, &'static str, &'static str), DomainError> {
         match format {
-            ExportFormat::Csv => Ok((
-                self.exporter.encode_csv(&all_rows)?,
-                "text/csv; charset=utf-8",
-                "clients-export.csv",
-            )),
+            ExportFormat::Csv => {
+                let mut out = self.csv_header_bytes()?;
+                let mut cursor: Option<CrmCursor> = None;
+                loop {
+                    let (chunk, next) = self.fetch_export_csv_chunk(master_id, cursor, 500).await?;
+                    out.extend_from_slice(&chunk);
+                    if next.is_none() {
+                        break;
+                    }
+                    cursor = next;
+                }
+                Ok((out, "text/csv; charset=utf-8", "clients-export.csv"))
+            }
             ExportFormat::Xlsx => Ok((
-                self.exporter.encode_xlsx(&all_rows)?,
+                self.export_master_clients_xlsx(master_id).await?,
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 "clients-export.xlsx",
             )),
