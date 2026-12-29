@@ -836,8 +836,15 @@ onUnmounted(() => {
 
 .actions-primary {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
+}
+
+@media (min-width: 600px) {
+  .actions-primary {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
 }
 
 .text-btn {

@@ -85,7 +85,10 @@ async function toggleThemeForViewport(page: Page, width: number) {
 
 async function captureLightDark(page: Page, prefix: string, width: number, height: number) {
   await page.setViewportSize({ width, height });
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    return document.fonts.ready;
+  });
   // Для fullPage-съёмки мобильных экранов переводим фиксированный док в поток внизу страницы,
   // чтобы он не перекрывал карточки на середине длинного полотна.
   if (width < 960) {

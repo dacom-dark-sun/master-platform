@@ -41,11 +41,12 @@
             <div class="order-meta-top">
               <span class="order-num num">{{ order.order_number }}</span>
               <span class="order-date num">{{ formatDate(order.created_at) }}</span>
-              <RouterLink :to="`/@${order.master_slug}`" class="master-link">
-                {{ order.master_display_name }}
-              </RouterLink>
             </div>
             <h2 class="order-title">{{ order.item_title }}</h2>
+            <RouterLink :to="`/@${order.master_slug}`" class="master-link">
+              <AppIcon name="store" :size="14" />
+              <span>{{ order.master_display_name }}</span>
+            </RouterLink>
           </div>
 
           <StatusBadge
@@ -123,9 +124,16 @@
           <p v-if="order.delivery_method !== 'pickup' && order.delivery_address" class="req-line">
             <strong>Адрес доставки:</strong> {{ order.delivery_address }}
           </p>
-          <p v-if="order.delivery_tracking_number" class="tracking-pill num">
-            <strong>Трек-номер:</strong> {{ order.delivery_tracking_number }}
-          </p>
+          <button
+            v-if="order.delivery_tracking_number"
+            type="button"
+            class="tracking-btn num"
+            @click="copyTracking(order.id, order.delivery_tracking_number)"
+          >
+            <AppIcon name="copy" :size="15" />
+            <span>Трек-номер: {{ order.delivery_tracking_number }}</span>
+            <span v-if="copiedTrackingId === order.id" class="copied-hint">Скопировано</span>
+          </button>
           <p v-if="order.handover_note" class="req-line">
             <strong>Сообщение мастера:</strong> {{ order.handover_note }}
           </p>
@@ -200,7 +208,20 @@ const realtime = useRealtimeStore();
 
 const pageError = ref('');
 const busyId = ref<string | null>(null);
+const copiedTrackingId = ref<string | null>(null);
 let unsubscribeSse: (() => void) | null = null;
+
+async function copyTracking(orderId: string, tracking: string) {
+  try {
+    await navigator.clipboard.writeText(tracking);
+    copiedTrackingId.value = orderId;
+    window.setTimeout(() => {
+      if (copiedTrackingId.value === orderId) copiedTrackingId.value = null;
+    }, 2000);
+  } catch {
+    // ignore clipboard restrictions
+  }
+}
 
 function formatDate(iso: string): string {
   const dt = new Date(iso);
@@ -391,8 +412,14 @@ onUnmounted(() => {
 }
 
 .master-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  width: fit-content;
   color: var(--jade-ink);
   text-decoration: none;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -460,6 +487,7 @@ onUnmounted(() => {
 .pay-sub {
   font-size: 12px;
   color: var(--ink-3);
+  text-wrap: balance;
 }
 
 .requisites {
@@ -480,14 +508,23 @@ onUnmounted(() => {
   text-decoration: underline;
 }
 
-.tracking-pill {
-  padding: 8px 12px;
+.tracking-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
   border-radius: var(--r-s);
   background: var(--jade-tint);
   color: var(--jade-ink);
   font-size: 13.5px;
   font-weight: 600;
   width: fit-content;
+}
+
+.copied-hint {
+  font-size: 12px;
+  opacity: 0.85;
 }
 
 .order-actions {
