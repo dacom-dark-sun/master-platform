@@ -621,6 +621,40 @@
         }
       }
     },
+    "/api/v1/client/orders/media/{master_slug}": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "upload_client_order_media",
+        "parameters": [
+          {
+            "name": "master_slug",
+            "in": "path",
+            "description": "Адрес витрины мастера (slug)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Фото-референс или чек оплаты загружены и сжаты до <= 300 КБ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadedMediaDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется вход"
+          }
+        }
+      }
+    },
     "/api/v1/client/orders/{id}/cancel": {
       "post": {
         "tags": [
@@ -674,9 +708,25 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MarkPaidRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Отметка клиента «Я оплатил» принята",
+            "description": "Отметка клиента «Я оплатил» принята (с опциональным чеком)",
             "content": {
               "application/json": {
                 "schema": {
@@ -974,6 +1024,54 @@
                 "string",
                 "null"
               ]
+            }
+          },
+          {
+            "name": "min_kopeks",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "max_kopeks",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
             }
           },
           {
@@ -1920,6 +2018,12 @@
           "master_slug": {
             "type": "string"
           },
+          "reference_photos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "source_qr_code": {
             "type": [
               "string",
@@ -1968,6 +2072,17 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "MarkPaidRequest": {
+        "type": "object",
+        "properties": {
+          "receipt_url": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -2184,6 +2299,7 @@
           "pickup_note",
           "client_comment",
           "handover_note",
+          "reference_photos",
           "payment_note",
           "pickup_address",
           "pickup_schedule",
@@ -2294,6 +2410,12 @@
               "null"
             ]
           },
+          "payment_receipt_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "payment_sbp_phone": {
             "type": [
               "string",
@@ -2315,6 +2437,12 @@
           "prepay_kopeks": {
             "type": "integer",
             "format": "int64"
+          },
+          "reference_photos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "remaining_kopeks": {
             "type": "integer",

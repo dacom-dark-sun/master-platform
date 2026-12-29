@@ -180,6 +180,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/client/orders/media/{master_slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["upload_client_order_media"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/client/orders/{id}/cancel": {
         parameters: {
             query?: never;
@@ -605,6 +621,7 @@ export interface components {
             delivery_address?: string;
             delivery_method: string;
             master_slug: string;
+            reference_photos?: string[];
             source_qr_code?: string | null;
         };
         CreateQrRequest: {
@@ -618,6 +635,9 @@ export interface components {
             database: string;
             status: string;
             version: string;
+        };
+        MarkPaidRequest: {
+            receipt_url?: string | null;
         };
         MasterProfileDto: {
             avatar_url?: string | null;
@@ -704,6 +724,7 @@ export interface components {
             payment_link?: string | null;
             payment_note: string;
             payment_qr_url?: string | null;
+            payment_receipt_url?: string | null;
             payment_sbp_phone?: string | null;
             pickup_address: string;
             pickup_contact: string;
@@ -711,6 +732,7 @@ export interface components {
             pickup_schedule: string;
             /** Format: int64 */
             prepay_kopeks: number;
+            reference_photos: string[];
             /** Format: int64 */
             remaining_kopeks: number;
             source_qr_code?: string | null;
@@ -1379,6 +1401,36 @@ export interface operations {
             };
         };
     };
+    upload_client_order_media: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Адрес витрины мастера (slug) */
+                master_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Фото-референс или чек оплаты загружены и сжаты до <= 300 КБ */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadedMediaDto"];
+                };
+            };
+            /** @description Требуется вход */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     cancel_client_order: {
         parameters: {
             query?: never;
@@ -1419,9 +1471,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["MarkPaidRequest"];
+            };
+        };
         responses: {
-            /** @description Отметка клиента «Я оплатил» принята */
+            /** @description Отметка клиента «Я оплатил» принята (с опциональным чеком) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1665,6 +1721,10 @@ export interface operations {
                 status?: string | null;
                 payment_state?: string | null;
                 q?: string | null;
+                min_kopeks?: number | null;
+                max_kopeks?: number | null;
+                date_from?: string | null;
+                date_to?: string | null;
                 cursor?: string | null;
                 limit?: number | null;
             };
