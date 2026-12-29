@@ -542,6 +542,174 @@
         }
       }
     },
+    "/api/v1/client/orders": {
+      "get": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "list_client_orders",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Заказы клиента (cursor-пагинация)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "create_client_order",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Заявка создана",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется вход"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          }
+        }
+      }
+    },
+    "/api/v1/client/orders/{id}/cancel": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "cancel_client_order",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор заказа",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Заказ отменён клиентом",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой заказ"
+          }
+        }
+      }
+    },
+    "/api/v1/client/orders/{id}/mark-paid": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "mark_client_order_paid",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор заказа",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Отметка клиента «Я оплатил» принята",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой заказ"
+          }
+        }
+      }
+    },
+    "/api/v1/events/stream": {
+      "get": {
+        "tags": [
+          "realtime"
+        ],
+        "operationId": "events_stream",
+        "responses": {
+          "200": {
+            "description": "Поток живых SSE-событий пользователя (Last-Event-ID, heartbeat 20 сек)",
+            "content": {
+              "text/event-stream": {}
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
     "/api/v1/master/catalog-items": {
       "get": {
         "tags": [
@@ -764,6 +932,257 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/master/orders": {
+      "get": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "list_master_orders",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Заказы мастера (cursor-пагинация)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/orders/{id}/cancel": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "cancel_master_order",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор заказа",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Заказ отменён мастером",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой заказ"
+          }
+        }
+      }
+    },
+    "/api/v1/master/orders/{id}/complete": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "complete_master_order",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор заказа",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Заказ завершён (выдан / проведён)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой заказ"
+          }
+        }
+      }
+    },
+    "/api/v1/master/orders/{id}/confirm-payment": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "confirm_master_order_payment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор заказа",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Оплата или доплата подтверждена мастером",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой заказ"
+          }
+        }
+      }
+    },
+    "/api/v1/master/orders/{id}/handover": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "notify_master_order_handover",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор заказа",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifyHandoverRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Клиент оповещён о готовности / передан трек-номер",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой заказ"
+          }
+        }
+      }
+    },
+    "/api/v1/master/orders/{id}/start-work": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "operationId": "start_master_order_work",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор заказа",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Заказ взят в работу / запись подтверждена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой заказ"
           }
         }
       }
@@ -1399,6 +1818,18 @@
           }
         }
       },
+      "ConfirmPaymentRequest": {
+        "type": "object",
+        "properties": {
+          "amount_kopeks": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "ConsentRecordDto": {
         "type": "object",
         "required": [
@@ -1429,6 +1860,42 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "CreateOrderRequest": {
+        "type": "object",
+        "required": [
+          "master_slug",
+          "catalog_item_id",
+          "delivery_method"
+        ],
+        "properties": {
+          "bonus_used_points": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "catalog_item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_comment": {
+            "type": "string"
+          },
+          "delivery_address": {
+            "type": "string"
+          },
+          "delivery_method": {
+            "type": "string"
+          },
+          "master_slug": {
+            "type": "string"
+          },
+          "source_qr_code": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -1625,6 +2092,17 @@
           }
         }
       },
+      "NotifyHandoverRequest": {
+        "type": "object",
+        "properties": {
+          "handover_note": {
+            "type": "string"
+          },
+          "tracking_number": {
+            "type": "string"
+          }
+        }
+      },
       "OAuthStartResponse": {
         "type": "object",
         "required": [
@@ -1647,6 +2125,208 @@
           },
           "state": {
             "type": "string"
+          }
+        }
+      },
+      "OrderDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "order_number",
+          "master_id",
+          "master_slug",
+          "master_display_name",
+          "client_user_id",
+          "client_display_name",
+          "item_title",
+          "item_category",
+          "item_kind",
+          "status",
+          "total_kopeks",
+          "prepay_kopeks",
+          "paid_kopeks",
+          "remaining_kopeks",
+          "kopek_hint",
+          "bonus_used_points",
+          "client_marked_paid",
+          "delivery_method",
+          "delivery_address",
+          "delivery_tracking_number",
+          "pickup_note",
+          "client_comment",
+          "handover_note",
+          "payment_note",
+          "pickup_address",
+          "pickup_schedule",
+          "pickup_contact",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "bonus_used_points": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "catalog_item_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "client_comment": {
+            "type": "string"
+          },
+          "client_display_name": {
+            "type": "string"
+          },
+          "client_marked_paid": {
+            "type": "boolean"
+          },
+          "client_paid_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "client_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "delivery_address": {
+            "type": "string"
+          },
+          "delivery_method": {
+            "type": "string"
+          },
+          "delivery_tracking_number": {
+            "type": "string"
+          },
+          "handover_note": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "item_category": {
+            "type": "string"
+          },
+          "item_kind": {
+            "type": "string"
+          },
+          "item_title": {
+            "type": "string"
+          },
+          "kopek_hint": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "master_display_name": {
+            "type": "string"
+          },
+          "master_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "master_slug": {
+            "type": "string"
+          },
+          "order_number": {
+            "type": "string"
+          },
+          "paid_kopeks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payment_card_hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_note": {
+            "type": "string"
+          },
+          "payment_qr_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_sbp_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pickup_address": {
+            "type": "string"
+          },
+          "pickup_contact": {
+            "type": "string"
+          },
+          "pickup_note": {
+            "type": "string"
+          },
+          "pickup_schedule": {
+            "type": "string"
+          },
+          "prepay_kopeks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "remaining_kopeks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "source_qr_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "total_kopeks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OrderListResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
