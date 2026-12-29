@@ -41,9 +41,9 @@ defineProps({
 }
 
 .s-sm {
-  min-height: 36px;
-  padding: 0 13px;
-  font-size: 13px;
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 13.5px;
   border-radius: 10px;
 }
 

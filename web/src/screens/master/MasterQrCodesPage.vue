@@ -456,6 +456,20 @@ onMounted(async () => {
   height: 8px;
   border-radius: 50%;
   background: #10b981;
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  animation: qrPulse 2s ease-out infinite;
+}
+
+@keyframes qrPulse {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+  70% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot {
+    animation: none;
+  }
 }
 
 .pass-title {
@@ -468,6 +482,9 @@ onMounted(async () => {
 .pass-slug {
   font-size: 13px;
   color: #94a3b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pass-cta {
@@ -589,9 +606,17 @@ onMounted(async () => {
 
 .qr-head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (min-width: 520px) {
+  .qr-head {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
 }
 
 .qr-title-wrap {
@@ -626,9 +651,15 @@ onMounted(async () => {
 .qr-badges {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 6px;
   flex-shrink: 0;
+}
+
+@media (min-width: 520px) {
+  .qr-badges {
+    justify-content: flex-end;
+  }
 }
 
 .qr-metrics {
@@ -660,19 +691,28 @@ onMounted(async () => {
 
 .qr-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
 }
 
 .qr-right-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+}
+
+@media (min-width: 480px) {
+  .qr-actions {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
 }
 
 .text-btn {
@@ -796,8 +836,8 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
-  padding: 0 10px;
+  min-height: 44px;
+  padding: 0 12px;
   border-radius: 8px;
   background: var(--surface);
   border: 1px solid var(--border);
