@@ -1,3 +1,4 @@
+use master_platform_application::crm::CrmService;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
 use master_platform_application::orders::OrderService;
@@ -5,7 +6,9 @@ use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
 use master_platform_domain::ports::{HealthCheckPort, MasterLookupPort};
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
+use master_platform_infrastructure::export::crm_exporter::NativeCrmExporter;
 use master_platform_infrastructure::export::qr_renderer::NativeQrRenderer;
+use master_platform_infrastructure::postgres::crm::PgCrmRepo;
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
 use master_platform_infrastructure::postgres::orders::PgOrderRepo;
 use master_platform_infrastructure::postgres::qr::PgQrRepo;
@@ -66,12 +69,22 @@ async fn main() {
         _ => None,
     };
 
-    let (health_port, identity_svc, showcase_svc, qr_svc, orders_svc, realtime_bus, master_lookup): (
+    let (
+        health_port,
+        identity_svc,
+        showcase_svc,
+        qr_svc,
+        orders_svc,
+        crm_svc,
+        realtime_bus,
+        master_lookup,
+    ): (
         Arc<dyn HealthCheckPort>,
         Option<Arc<IdentityService>>,
         Option<Arc<ShowcaseService>>,
         Option<Arc<QrService>>,
         Option<Arc<OrderService>>,
+        Option<Arc<CrmService>>,
         Option<Arc<PgRealtimeEventBus>>,
         Option<Arc<dyn MasterLookupPort>>,
     ) = match &cfg.database_url {
@@ -111,6 +124,11 @@ async fn main() {
                 showcase_repo.clone(),
                 realtime.clone(),
             ));
+            let crm = Arc::new(CrmService::new(
+                Arc::new(PgCrmRepo::new(pool.clone())),
+                Arc::new(NativeCrmExporter),
+                realtime.clone(),
+            ));
 
             // Периодическая очистка SSE-буфера старше 24 часов.
             let prune_bus = realtime.clone();
@@ -128,6 +146,7 @@ async fn main() {
                 Some(showcase),
                 Some(qr),
                 Some(orders),
+                Some(crm),
                 Some(realtime),
                 Some(showcase_repo),
             )
@@ -137,7 +156,16 @@ async fn main() {
                 panic!("DATABASE_URL is required when DEV_SANDBOX=0");
             }
             tracing::warn!("DATABASE_URL is not set; starting in DEV_SANDBOX smoke mode");
-            (Arc::new(NoopHealthChecker), None, None, None, None, None, None)
+            (
+                Arc::new(NoopHealthChecker),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
         }
     };
 
@@ -147,6 +175,7 @@ async fn main() {
         showcase: showcase_svc,
         qr: qr_svc,
         orders: orders_svc,
+        crm: crm_svc,
         realtime: realtime_bus,
         master_lookup,
         crypto,

@@ -12,6 +12,12 @@ use crate::http::routes::auth::{
     RequestOtpRequest, RequestOtpResponse, SandboxLoginRequest, TelegramLoginRequest,
     VerifyOtpRequest,
 };
+use crate::http::routes::crm::{
+    adjust_client_bonuses, create_master_client, export_master_clients, list_client_bonuses,
+    list_client_masters, list_master_clients, update_master_client, AdjustBonusRequest,
+    BonusEntryDto, BonusLedgerListResponse, ClientMasterSummaryDto, CreateMasterClientRequest,
+    MasterClientDto, MasterClientListResponse, UpdateMasterClientRequest,
+};
 use crate::http::routes::health::{healthz, metrics, HealthResponse};
 use crate::http::routes::orders::{
     cancel_client_order, cancel_master_order, complete_master_order, confirm_master_order_payment,
@@ -34,8 +40,9 @@ use crate::http::routes::showcase::{
 use crate::http::routes::sse::events_stream;
 use crate::web_embed;
 use axum::middleware;
-use axum::routing::{any, get, post, put};
+use axum::routing::{any, get, patch, post, put};
 use axum::{Json, Router};
+use master_platform_application::crm::CrmService;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
 use master_platform_application::orders::OrderService;
@@ -60,6 +67,7 @@ pub struct AppState {
     pub showcase: Option<Arc<ShowcaseService>>,
     pub qr: Option<Arc<QrService>>,
     pub orders: Option<Arc<OrderService>>,
+    pub crm: Option<Arc<CrmService>>,
     pub realtime: Option<Arc<PgRealtimeEventBus>>,
     pub master_lookup: Option<Arc<dyn MasterLookupPort>>,
     pub crypto: Arc<AppCrypto>,
@@ -114,6 +122,13 @@ pub struct AppState {
         routes::orders::notify_master_order_handover,
         routes::orders::complete_master_order,
         routes::orders::cancel_master_order,
+        routes::crm::list_master_clients,
+        routes::crm::create_master_client,
+        routes::crm::update_master_client,
+        routes::crm::list_client_bonuses,
+        routes::crm::adjust_client_bonuses,
+        routes::crm::export_master_clients,
+        routes::crm::list_client_masters,
         routes::sse::events_stream
     ),
     components(schemas(
@@ -147,7 +162,15 @@ pub struct AppState {
         CreateOrderRequest,
         MarkPaidRequest,
         ConfirmPaymentRequest,
-        NotifyHandoverRequest
+        NotifyHandoverRequest,
+        MasterClientDto,
+        MasterClientListResponse,
+        BonusEntryDto,
+        BonusLedgerListResponse,
+        ClientMasterSummaryDto,
+        CreateMasterClientRequest,
+        UpdateMasterClientRequest,
+        AdjustBonusRequest
     ))
 )]
 pub struct ApiDoc;
@@ -258,6 +281,17 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/master/orders/{id}/cancel",
             post(cancel_master_order),
         )
+        .route(
+            "/api/v1/master/clients",
+            get(list_master_clients).post(create_master_client),
+        )
+        .route("/api/v1/master/clients/export", get(export_master_clients))
+        .route("/api/v1/master/clients/{id}", patch(update_master_client))
+        .route(
+            "/api/v1/master/clients/{id}/bonuses",
+            get(list_client_bonuses).post(adjust_client_bonuses),
+        )
+        .route("/api/v1/client/masters", get(list_client_masters))
         .route("/q/{code}", get(redirect_qr_scan))
         .route("/api", any(api_not_found))
         .route("/api/{*rest}", any(api_not_found))

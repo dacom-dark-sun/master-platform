@@ -1,13 +1,16 @@
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
+use master_platform_application::crm::CrmService;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
 use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
+use master_platform_infrastructure::export::crm_exporter::NativeCrmExporter;
 use master_platform_infrastructure::export::qr_renderer::NativeQrRenderer;
+use master_platform_infrastructure::postgres::crm::PgCrmRepo;
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
 use master_platform_infrastructure::postgres::orders::PgOrderRepo;
 use master_platform_infrastructure::postgres::qr::PgQrRepo;
@@ -26,6 +29,7 @@ fn test_router(dev_sandbox: bool) -> axum::Router {
         showcase: None,
         qr: None,
         orders: None,
+        crm: None,
         realtime: None,
         master_lookup: None,
         crypto: Arc::new(AppCrypto::new(b"test-secret-key-for-smoke".to_vec())),
@@ -178,6 +182,11 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         showcase_repo.clone(),
         realtime.clone(),
     ));
+    let crm = Arc::new(CrmService::new(
+        Arc::new(PgCrmRepo::new(pool.clone())),
+        Arc::new(NativeCrmExporter),
+        realtime.clone(),
+    ));
 
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(
@@ -188,6 +197,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         showcase: Some(showcase),
         qr: Some(qr),
         orders: Some(orders),
+        crm: Some(crm),
         realtime: Some(realtime),
         master_lookup: Some(showcase_repo),
         crypto,
@@ -1052,4 +1062,223 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     .expect("data bytes");
     let sse_text = String::from_utf8(first_chunk.to_vec()).unwrap();
     assert!(sse_text.contains("order.created"), "unexpected SSE frame: {sse_text}");
+
+    // 12. E06: Изолированная CRM, бонусный журнал bonus_ledger, 403-изоляция, склейка офлайн-клиента, экспорт CSV/XLSX и «Мои мастера»
+    let m1_clients = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/clients")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(m1_clients.status(), StatusCode::OK);
+    let m1_clients_json: serde_json::Value = serde_json::from_slice(
+        &m1_clients.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(m1_clients_json["items"].as_array().unwrap().len(), 1);
+    let crm_client_id = m1_clients_json["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        m1_clients_json["items"][0]["source_label"],
+        "Ярмарка 18 мая, стенд Б-4"
+    );
+    // Приветственные 200 б. по QR + 7% от 2800 ₽ (196 б.) при завершении заказа = 396 б.
+    assert_eq!(m1_clients_json["items"][0]["bonus_balance"], 396);
+    assert_eq!(m1_clients_json["items"][0]["total_spent_kopeks"], 280000);
+
+    // Мастер 2 видит 0 клиентов и получает 403 при попытке изменить карточку или начислить бонусы клиенту мастера 1.
+    let m2_clients = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/clients")
+                .header(header::COOKIE, &m2_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let m2_clients_json: serde_json::Value = serde_json::from_slice(
+        &m2_clients.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(m2_clients_json["items"].as_array().unwrap().len(), 0);
+
+    let foreign_crm_patch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/v1/master/clients/{crm_client_id}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m2_cookie)
+                .body(Body::from(
+                    serde_json::json!({ "display_name": "Взлом", "notes": "" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign_crm_patch.status(), StatusCode::FORBIDDEN);
+
+    let foreign_bonus = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/master/clients/{crm_client_id}/bonuses"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m2_cookie)
+                .header("idempotency-key", "foreign-b1")
+                .body(Body::from(
+                    serde_json::json!({ "delta_points": 50, "reason": "Тест" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign_bonus.status(), StatusCode::FORBIDDEN);
+
+    // Мастер 1 начисляет 104 балла с Idempotency-Key (итого 500); повтор с тем же ключом не дублирует начисление.
+    for _ in 0..2 {
+        let adj = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/master/clients/{crm_client_id}/bonuses"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::COOKIE, &m1_cookie)
+                    .header("idempotency-key", "manual-gift-1")
+                    .body(Body::from(
+                        serde_json::json!({ "delta_points": 104, "reason": "Подарок за отзыв" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(adj.status(), StatusCode::CREATED);
+        let adj_json: serde_json::Value =
+            serde_json::from_slice(&adj.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(adj_json["balance_after"], 500);
+    }
+
+    // Клиент списывает 300 баллов в следующем заказе -> итог 2500 ₽, баланс 200 б.; отмена возвращает 300 б. -> снова 500 б.
+    let bonus_order = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/client/orders")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "master_slug": slug1,
+                        "catalog_item_id": item_id,
+                        "delivery_method": "pickup",
+                        "bonus_used_points": 300
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bonus_order.status(), StatusCode::CREATED);
+    let bo_json: serde_json::Value = serde_json::from_slice(
+        &bonus_order.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(bo_json["total_kopeks"], 250000);
+    let bo_id = bo_json["id"].as_str().unwrap().to_string();
+
+    let cancel_bo = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/client/orders/{bo_id}/cancel"))
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cancel_bo.status(), StatusCode::OK);
+
+    // «Мои мастера» клиента c1 возвращает строго мастера 1 с локальным балансом 500 б.
+    let my_masters = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/client/masters")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(my_masters.status(), StatusCode::OK);
+    let mm_json: serde_json::Value = serde_json::from_slice(
+        &my_masters.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(mm_json.as_array().unwrap().len(), 1);
+    assert_eq!(mm_json[0]["master_slug"], slug1);
+    assert_eq!(mm_json[0]["bonus_balance"], 500);
+
+    // Экспорт CSV (UTF-8 BOM) и XLSX у мастера 1 содержит Ивана, а у мастера 2 — не содержит.
+    let csv1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/clients/export?format=csv")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(csv1.status(), StatusCode::OK);
+    let csv1_bytes = csv1.into_body().collect().await.unwrap().to_bytes();
+    assert!(csv1_bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+    assert!(String::from_utf8_lossy(&csv1_bytes).contains("Иван Петров"));
+
+    let xlsx1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/clients/export?format=xlsx")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(xlsx1.status(), StatusCode::OK);
+    let xlsx1_bytes = xlsx1.into_body().collect().await.unwrap().to_bytes();
+    assert!(xlsx1_bytes.starts_with(b"PK\x03\x04"));
+
+    let csv2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/clients/export?format=csv")
+                .header(header::COOKIE, &m2_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let csv2_bytes = csv2.into_body().collect().await.unwrap().to_bytes();
+    assert!(!String::from_utf8_lossy(&csv2_bytes).contains("Иван Петров"));
 }

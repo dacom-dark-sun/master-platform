@@ -267,15 +267,26 @@ impl Order {
                 "Количество списываемых баллов не может быть отрицательным".into(),
             ));
         }
-        // До подключения транзакционного журнала bonus_ledger (E06) списание бонусов в заявке отклоняется.
+        let base_price = i128::from(item.price_kopeks.as_i64());
+        let bonus_kopeks = i128::from(params.bonus_used_points) * 100;
         if params.bonus_used_points > 0 {
-            return Err(DomainError::Validation(
-                "Списание бонусных баллов станет доступно после подключения бонусного журнала (E06)"
-                    .into(),
-            ));
+            if !master.bonus_enabled {
+                return Err(DomainError::Validation(
+                    "Бонусная программа у этого мастера отключена".into(),
+                ));
+            }
+            let max_pct = master.bonus_max_redeem_percent.clamp(0, 100);
+            let max_bonus_kopeks = (base_price * i128::from(max_pct)) / 100;
+            if bonus_kopeks > max_bonus_kopeks {
+                return Err(DomainError::Validation(format!(
+                    "Бонусами можно оплатить не более {max_pct} % от стоимости"
+                )));
+            }
         }
 
-        let total_kopeks = item.price_kopeks;
+        let net_total_kopeks = i64::try_from((base_price - bonus_kopeks).max(0))
+            .map_err(|_| DomainError::Validation("Некорректная итоговая сумма заказа".into()))?;
+        let total_kopeks = MoneyKopeks::new(net_total_kopeks)?;
         let (_, raw_prepay) = item
             .prepay_mode
             .validate_and_compute(item.price_kopeks, item.prepay_value)?;

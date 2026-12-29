@@ -26,3 +26,12 @@ export type OrderListResponse = components['schemas']['OrderListResponse'];
 export type CreateOrderRequest = components['schemas']['CreateOrderRequest'];
 export type ConfirmPaymentRequest = components['schemas']['ConfirmPaymentRequest'];
 export type NotifyHandoverRequest = components['schemas']['NotifyHandoverRequest'];
+
+export type MasterClientDto = components['schemas']['MasterClientDto'];
+export type MasterClientListResponse = components['schemas']['MasterClientListResponse'];
+export type BonusEntryDto = components['schemas']['BonusEntryDto'];
+export type BonusLedgerListResponse = components['schemas']['BonusLedgerListResponse'];
+export type ClientMasterSummaryDto = components['schemas']['ClientMasterSummaryDto'];
+export type CreateMasterClientRequest = components['schemas']['CreateMasterClientRequest'];
+export type UpdateMasterClientRequest = components['schemas']['UpdateMasterClientRequest'];
+export type AdjustBonusRequest = components['schemas']['AdjustBonusRequest'];

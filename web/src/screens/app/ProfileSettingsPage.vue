@@ -207,7 +207,35 @@
         </ul>
       </section>
 
-      <!-- 4. Смена или подтверждение почты -->
+      <!-- 4. Экспорт клиентской базы (CRM) — строго в Профиле и настройках -->
+      <section v-if="showcase.profile" class="card">
+        <h2 class="section-title">Экспорт клиентской базы (CRM)</h2>
+        <p class="section-desc">
+          Выгрузите полную базу ваших клиентов, заметок, источников QR и&nbsp;бонусных балансов в&nbsp;один клик.
+        </p>
+        <div class="export-row">
+          <a
+            :href="clientsExportUrl('csv')"
+            download="clients-export.csv"
+            class="export-btn"
+            data-testid="export-csv-link"
+          >
+            <AppIcon name="download" :size="16" />
+            Скачать CSV (UTF-8)
+          </a>
+          <a
+            :href="clientsExportUrl('xlsx')"
+            download="clients-export.xlsx"
+            class="export-btn is-primary"
+            data-testid="export-xlsx-link"
+          >
+            <AppIcon name="download" :size="16" />
+            Скачать Excel (.xlsx)
+          </a>
+        </div>
+      </section>
+
+      <!-- 5. Смена или подтверждение почты -->
       <section class="card">
         <h2 class="section-title">Смена или подтверждение почты</h2>
         <form class="inline-form" @submit.prevent="handleEmailStep">
@@ -241,12 +269,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
-import { ApiClientError } from '../../api/client';
+import { ApiClientError, clientsExportUrl } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
+import { useCrmStore } from '../../stores/crmStore';
 import { useOrdersStore } from '../../stores/ordersStore';
 import { useQrStore } from '../../stores/qrStore';
 import { useRealtimeStore } from '../../stores/realtimeStore';
 import { useShowcaseStore } from '../../stores/showcaseStore';
+import AppIcon from '../../ui/components/AppIcon.vue';
 import AppShell from '../../ui/components/AppShell.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
 import StatusBadge from '../../ui/components/StatusBadge.vue';
@@ -256,6 +286,7 @@ const auth = useAuthStore();
 const showcase = useShowcaseStore();
 const qrStore = useQrStore();
 const ordersStore = useOrdersStore();
+const crmStore = useCrmStore();
 const realtimeStore = useRealtimeStore();
 
 const newEmail = ref('');
@@ -427,6 +458,7 @@ async function handleLogout() {
     showcase.reset();
     qrStore.reset();
     ordersStore.reset();
+    crmStore.reset();
     await router.push('/login');
   }
 }
@@ -769,5 +801,33 @@ onMounted(async () => {
   background: var(--jade-tint);
   color: var(--jade-ink);
   font-weight: 600;
+}
+
+.export-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.export-btn.is-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
 }
 </style>

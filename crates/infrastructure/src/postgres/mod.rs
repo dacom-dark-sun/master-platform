@@ -1,3 +1,4 @@
+pub mod crm;
 pub mod identity;
 pub mod orders;
 pub mod qr;

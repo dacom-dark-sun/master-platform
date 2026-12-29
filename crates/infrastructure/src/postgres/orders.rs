@@ -1,3 +1,4 @@
+use crate::postgres::crm::apply_bonus_in_tx;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use master_platform_domain::orders::{
@@ -136,24 +137,139 @@ impl OrderRepo for PgOrderRepo {
             .map_err(|e| db_err("begin_insert_order", &e))?;
 
         // Проверяем принадлежность QR-кода целевому мастеру: чужая метка из общей cookie не должна попадать в заказ.
-        let validated_qr_code: Option<String> = match order.source_qr_code.as_deref() {
-            Some(code) => {
-                let owns_qr: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM qr_codes WHERE master_id = $1 AND code = $2)",
+        let validated_qr: Option<(Uuid, String, String, i32)> = match order.source_qr_code.as_deref()
+        {
+            Some(code) => sqlx::query(
+                "SELECT id, code, label, welcome_bonus_points FROM qr_codes WHERE master_id = $1 AND code = $2",
+            )
+            .bind(order.master_id.0)
+            .bind(code)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| db_err("validate_order_qr_owner", &e))?
+            .map(|r| {
+                (
+                    r.get::<Uuid, _>("id"),
+                    r.get::<String, _>("code"),
+                    r.get::<String, _>("label"),
+                    r.get::<i32, _>("welcome_bonus_points"),
                 )
-                .bind(order.master_id.0)
-                .bind(code)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(|e| db_err("validate_order_qr_owner", &e))?;
-                if owns_qr {
-                    Some(code.to_string())
-                } else {
-                    None
-                }
-            }
+            }),
             None => None,
         };
+        let validated_qr_code: Option<String> = validated_qr.as_ref().map(|q| q.1.clone());
+
+        // Ищем или создаём/склеиваем карточку клиента в изолированной CRM этого мастера.
+        let verified_email: Option<String> = sqlx::query_scalar(
+            "SELECT email FROM users WHERE id = $1 AND email_verified_at IS NOT NULL",
+        )
+        .bind(order.client_user_id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| db_err("fetch_client_verified_email", &e))?
+        .flatten();
+
+        let existing_client_id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM master_clients WHERE master_id = $1 AND user_id = $2 FOR UPDATE",
+        )
+        .bind(order.master_id.0)
+        .bind(order.client_user_id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| db_err("find_crm_client_by_user", &e))?;
+
+        let (client_id, is_new_crm_client) = if let Some(cid) = existing_client_id {
+            (cid, false)
+        } else if let Some(ref email) = verified_email {
+            // Автоматическая склейка с офлайн-карточкой этого мастера по подтверждённой почте.
+            let offline_id: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM master_clients WHERE master_id = $1 AND user_id IS NULL AND lower(email) = lower($2) FOR UPDATE",
+            )
+            .bind(order.master_id.0)
+            .bind(email)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| db_err("find_offline_crm_client_by_email", &e))?;
+
+            if let Some(oid) = offline_id {
+                sqlx::query(
+                    "UPDATE master_clients SET user_id = $3, updated_at = NOW() WHERE id = $1 AND master_id = $2",
+                )
+                .bind(oid)
+                .bind(order.master_id.0)
+                .bind(order.client_user_id.0)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db_err("merge_offline_crm_on_order", &e))?;
+                (oid, false)
+            } else {
+                let new_cid = Uuid::now_v7();
+                let qr_id = validated_qr.as_ref().map(|q| q.0);
+                let qr_label = validated_qr
+                    .as_ref()
+                    .map(|q| q.2.as_str())
+                    .unwrap_or("");
+                sqlx::query(
+                    r#"
+                    INSERT INTO master_clients (
+                        id, master_id, user_id, display_name, email, source_qr_id, source_label
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                    "#,
+                )
+                .bind(new_cid)
+                .bind(order.master_id.0)
+                .bind(order.client_user_id.0)
+                .bind(&order.client_display_name)
+                .bind(email)
+                .bind(qr_id)
+                .bind(qr_label)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db_err("insert_crm_client_on_order", &e))?;
+                (new_cid, true)
+            }
+        } else {
+            let new_cid = Uuid::now_v7();
+            let qr_id = validated_qr.as_ref().map(|q| q.0);
+            let qr_label = validated_qr
+                .as_ref()
+                .map(|q| q.2.as_str())
+                .unwrap_or("");
+            sqlx::query(
+                r#"
+                INSERT INTO master_clients (
+                    id, master_id, user_id, display_name, email, source_qr_id, source_label
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                "#,
+            )
+            .bind(new_cid)
+            .bind(order.master_id.0)
+            .bind(order.client_user_id.0)
+            .bind(&order.client_display_name)
+            .bind::<Option<&str>>(None)
+            .bind(qr_id)
+            .bind(qr_label)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db_err("insert_crm_client_no_email", &e))?;
+            (new_cid, true)
+        };
+
+        // Если клиент запросил списание бонусов — проверяем и списываем из СУЩЕСТВУЮЩЕГО баланса до начисления приветственных.
+        if order.bonus_used_points > 0 {
+            let redeem_key = format!("redeem:order:{}", order.id.0);
+            let reason = format!("Списание на заказ {}", order.order_number);
+            apply_bonus_in_tx(
+                &mut tx,
+                order.master_id,
+                client_id,
+                None,
+                -order.bonus_used_points,
+                &reason,
+                &redeem_key,
+            )
+            .await?;
+        }
 
         // Подбираем уникальный копеечный хвост (1..=99) среди активных неоплаченных заказов этого мастера (FR23).
         let unique_kopek_hint = if order.kopek_hint > 0 {
@@ -258,6 +374,86 @@ impl OrderRepo for PgOrderRepo {
             return Err(db_err("insert_order", &err));
         }
 
+        // Привязываем order_id в списании бонусов (если списывали) и обновляем статистику клиента в CRM.
+        if order.bonus_used_points > 0 {
+            let redeem_key = format!("redeem:order:{}", order.id.0);
+            sqlx::query(
+                "UPDATE bonus_ledger SET order_id = $1 WHERE idempotency_key = $2 AND master_id = $3",
+            )
+            .bind(order.id.0)
+            .bind(redeem_key)
+            .bind(order.master_id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db_err("link_redeem_ledger_order", &e))?;
+        }
+
+        sqlx::query(
+            r#"
+            UPDATE master_clients
+            SET orders_count = orders_count + 1,
+                last_order_at = $3,
+                updated_at = NOW()
+            WHERE id = $1 AND master_id = $2
+            "#,
+        )
+        .bind(client_id)
+        .bind(order.master_id.0)
+        .bind(order.created_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db_err("update_crm_client_order_count", &e))?;
+
+        // При первом появлении клиента в CRM начисляем приветственные баллы мастера (на будущие покупки) и обновляем clients_count QR.
+        if is_new_crm_client {
+            if let Some((qr_id, _, _, _)) = &validated_qr {
+                sqlx::query(
+                    "UPDATE qr_codes SET clients_count = clients_count + 1 WHERE id = $1 AND master_id = $2",
+                )
+                .bind(qr_id)
+                .bind(order.master_id.0)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db_err("increment_qr_clients_count", &e))?;
+            }
+
+            let master_bonus: (bool, i32) = sqlx::query_as(
+                "SELECT bonus_enabled, bonus_welcome_points FROM masters WHERE id = $1",
+            )
+            .bind(order.master_id.0)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| db_err("fetch_master_welcome_bonus", &e))?;
+
+            let qr_welcome = validated_qr.as_ref().map(|q| q.3).unwrap_or(0);
+            let welcome_points = if qr_welcome > 0 {
+                qr_welcome
+            } else if master_bonus.0 && master_bonus.1 > 0 {
+                master_bonus.1
+            } else {
+                0
+            };
+
+            if welcome_points > 0 {
+                let welcome_key = format!("welcome:{}:{}", order.master_id.0, client_id);
+                let reason = if validated_qr.is_some() {
+                    "Приветственные баллы по QR-коду мастера"
+                } else {
+                    "Приветственные баллы мастера"
+                };
+                let _ = apply_bonus_in_tx(
+                    &mut tx,
+                    order.master_id,
+                    client_id,
+                    Some(order.id),
+                    welcome_points,
+                    reason,
+                    &welcome_key,
+                )
+                .await?;
+            }
+        }
+
         // Инкрементируем счётчик заказов на QR-коде этого мастера.
         if let Some(qr_code) = validated_qr_code.as_deref() {
             sqlx::query(
@@ -324,6 +520,31 @@ impl OrderRepo for PgOrderRepo {
         expected_updated_at: DateTime<Utc>,
         order: &Order,
     ) -> Result<OrderView, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| db_err("begin_update_order_master", &e))?;
+
+        let prev_row = sqlx::query(
+            "SELECT status, paid_kopeks, bonus_used_points, client_user_id FROM orders WHERE id = $1 AND master_id = $2 FOR UPDATE",
+        )
+        .bind(order.id.0)
+        .bind(master_id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| db_err("lock_order_for_master", &e))?;
+
+        let Some(prev) = prev_row else {
+            return Err(DomainError::Forbidden(
+                "Недостаточно прав для изменения заказа".into(),
+            ));
+        };
+        let prev_status: String = prev.get("status");
+        let prev_paid: i64 = prev.get("paid_kopeks");
+        let prev_bonus_used: i32 = prev.get("bonus_used_points");
+        let client_user_id: Uuid = prev.get("client_user_id");
+
         let res = sqlx::query(
             r#"
             UPDATE orders
@@ -347,24 +568,103 @@ impl OrderRepo for PgOrderRepo {
         .bind(&order.handover_note)
         .bind(order.updated_at)
         .bind(expected_updated_at)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| db_err("update_order_for_master", &e))?;
 
         if res.rows_affected() == 0 {
-            if self.find_for_master(master_id, order.id).await?.is_some() {
-                return Err(DomainError::Conflict(
-                    "Заказ уже изменился параллельным запросом — обновите состояние".into(),
-                ));
-            }
-            return Err(DomainError::Forbidden(
-                "Недостаточно прав для изменения заказа".into(),
+            return Err(DomainError::Conflict(
+                "Заказ уже изменился параллельным запросом — обновите состояние".into(),
             ));
         }
 
-        self.find_for_master(master_id, order.id)
-            .await?
-            .ok_or_else(|| DomainError::NotFound("Заказ не найден".into()))
+        let client_id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM master_clients WHERE master_id = $1 AND user_id = $2",
+        )
+        .bind(master_id.0)
+        .bind(client_user_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| db_err("find_crm_client_on_update", &e))?;
+
+        if let Some(cid) = client_id {
+            let delta_paid = order.paid_kopeks.as_i64() - prev_paid;
+            if delta_paid > 0 {
+                sqlx::query(
+                    "UPDATE master_clients SET total_spent_kopeks = total_spent_kopeks + $3, updated_at = NOW() WHERE id = $1 AND master_id = $2",
+                )
+                .bind(cid)
+                .bind(master_id.0)
+                .bind(delta_paid)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db_err("update_crm_total_spent", &e))?;
+            }
+
+            if prev_status != "completed" && order.status == OrderStatus::Completed {
+                let master_bonus: (bool, i32) = sqlx::query_as(
+                    "SELECT bonus_enabled, bonus_percent FROM masters WHERE id = $1",
+                )
+                .bind(master_id.0)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| db_err("fetch_master_bonus_percent", &e))?;
+
+                if master_bonus.0 && master_bonus.1 > 0 && order.paid_kopeks.as_i64() > 0 {
+                    let points_i128 =
+                        ((i128::from(order.paid_kopeks.as_i64()) / 100) * i128::from(master_bonus.1))
+                            / 100;
+                    if let Ok(points) = i32::try_from(points_i128) {
+                        if points > 0 {
+                            let key = format!("order_complete:{}", order.id.0);
+                            let reason = format!("Начисление за заказ {}", order.order_number);
+                            let _ = apply_bonus_in_tx(
+                                &mut tx,
+                                master_id,
+                                cid,
+                                Some(order.id),
+                                points,
+                                &reason,
+                                &key,
+                            )
+                            .await?;
+                        }
+                    }
+                }
+            }
+
+            if prev_status != "cancelled"
+                && order.status == OrderStatus::Cancelled
+                && prev_bonus_used > 0
+            {
+                let key = format!("refund:order:{}", order.id.0);
+                let reason = format!("Возврат баллов за отменённый заказ {}", order.order_number);
+                let _ = apply_bonus_in_tx(
+                    &mut tx,
+                    master_id,
+                    cid,
+                    Some(order.id),
+                    prev_bonus_used,
+                    &reason,
+                    &key,
+                )
+                .await?;
+            }
+        }
+
+        let select_sql = format!("{ORDER_VIEW_SELECT} WHERE o.id = $1 AND o.master_id = $2");
+        let row = sqlx::query(&select_sql)
+            .bind(order.id.0)
+            .bind(master_id.0)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| db_err("fetch_updated_order_master", &e))?;
+
+        tx.commit()
+            .await
+            .map_err(|e| db_err("commit_update_order_master", &e))?;
+
+        row_to_order_view(&row)
     }
 
     async fn update_order_for_client(
@@ -373,6 +673,30 @@ impl OrderRepo for PgOrderRepo {
         expected_updated_at: DateTime<Utc>,
         order: &Order,
     ) -> Result<OrderView, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| db_err("begin_update_order_client", &e))?;
+
+        let prev_row = sqlx::query(
+            "SELECT status, master_id, bonus_used_points FROM orders WHERE id = $1 AND client_user_id = $2 FOR UPDATE",
+        )
+        .bind(order.id.0)
+        .bind(client_user_id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| db_err("lock_order_for_client", &e))?;
+
+        let Some(prev) = prev_row else {
+            return Err(DomainError::Forbidden(
+                "Недостаточно прав для изменения заказа".into(),
+            ));
+        };
+        let prev_status: String = prev.get("status");
+        let master_id = MasterId(prev.get("master_id"));
+        let prev_bonus_used: i32 = prev.get("bonus_used_points");
+
         let res = sqlx::query(
             r#"
             UPDATE orders
@@ -392,28 +716,58 @@ impl OrderRepo for PgOrderRepo {
         .bind(&order.payment_receipt_url)
         .bind(order.updated_at)
         .bind(expected_updated_at)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| db_err("update_order_for_client", &e))?;
 
         if res.rows_affected() == 0 {
-            if self
-                .find_for_client(client_user_id, order.id)
-                .await?
-                .is_some()
-            {
-                return Err(DomainError::Conflict(
-                    "Заказ уже изменился параллельным запросом — обновите состояние".into(),
-                ));
-            }
-            return Err(DomainError::Forbidden(
-                "Недостаточно прав для изменения заказа".into(),
+            return Err(DomainError::Conflict(
+                "Заказ уже изменился параллельным запросом — обновите состояние".into(),
             ));
         }
 
-        self.find_for_client(client_user_id, order.id)
-            .await?
-            .ok_or_else(|| DomainError::NotFound("Заказ не найден".into()))
+        if prev_status != "cancelled"
+            && order.status == OrderStatus::Cancelled
+            && prev_bonus_used > 0
+        {
+            let client_id: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM master_clients WHERE master_id = $1 AND user_id = $2",
+            )
+            .bind(master_id.0)
+            .bind(client_user_id.0)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| db_err("find_crm_client_on_cancel", &e))?;
+
+            if let Some(cid) = client_id {
+                let key = format!("refund:order:{}", order.id.0);
+                let reason = format!("Возврат баллов за отменённый заказ {}", order.order_number);
+                let _ = apply_bonus_in_tx(
+                    &mut tx,
+                    master_id,
+                    cid,
+                    Some(order.id),
+                    prev_bonus_used,
+                    &reason,
+                    &key,
+                )
+                .await?;
+            }
+        }
+
+        let select_sql = format!("{ORDER_VIEW_SELECT} WHERE o.id = $1 AND o.client_user_id = $2");
+        let row = sqlx::query(&select_sql)
+            .bind(order.id.0)
+            .bind(client_user_id.0)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| db_err("fetch_updated_order_client", &e))?;
+
+        tx.commit()
+            .await
+            .map_err(|e| db_err("commit_update_order_client", &e))?;
+
+        row_to_order_view(&row)
     }
 
     async fn list_for_master(

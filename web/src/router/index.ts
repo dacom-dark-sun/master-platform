@@ -4,7 +4,9 @@ import LoginPage from '../screens/public/LoginPage.vue';
 import PublicStorefrontPage from '../screens/public/PublicStorefrontPage.vue';
 import MasterOrdersPage from '../screens/master/MasterOrdersPage.vue';
 import MasterShowcasePage from '../screens/master/MasterShowcasePage.vue';
+import MasterClientsPage from '../screens/master/MasterClientsPage.vue';
 import MasterQrCodesPage from '../screens/master/MasterQrCodesPage.vue';
+import ClientMastersPage from '../screens/client/ClientMastersPage.vue';
 import ClientOrdersPage from '../screens/client/ClientOrdersPage.vue';
 import ProfileSettingsPage from '../screens/app/ProfileSettingsPage.vue';
 import SectionPlaceholderPage from '../screens/app/SectionPlaceholderPage.vue';
@@ -19,17 +21,7 @@ export const router = createRouter({
     { path: '/app/profile', name: 'profile-settings', component: ProfileSettingsPage },
     { path: '/app/master/showcase', name: 'master-showcase', component: MasterShowcasePage },
     { path: '/app/master/orders', name: 'master-orders', component: MasterOrdersPage },
-    {
-      path: '/app/master/clients',
-      name: 'master-clients',
-      component: SectionPlaceholderPage,
-      props: {
-        title: 'Клиенты',
-        description: 'Изолированная CRM мастера, заметки, локальный бонусный баланс и экспорт базы в CSV/XLSX подключаются в следующем обновлении.',
-        icon: 'users',
-        mode: 'master',
-      },
-    },
+    { path: '/app/master/clients', name: 'master-clients', component: MasterClientsPage },
     {
       path: '/app/master/announcements',
       name: 'master-announcements',
@@ -41,22 +33,8 @@ export const router = createRouter({
         mode: 'master',
       },
     },
-    {
-      path: '/app/master/qr',
-      name: 'master-qr',
-      component: MasterQrCodesPage,
-    },
-    {
-      path: '/app/client/masters',
-      name: 'client-masters',
-      component: SectionPlaceholderPage,
-      props: {
-        title: 'Мои мастера',
-        description: 'Личный список ваших мастеров и локальных бонусных баллов без общего каталога подключается в следующем обновлении.',
-        icon: 'store',
-        mode: 'client',
-      },
-    },
+    { path: '/app/master/qr', name: 'master-qr', component: MasterQrCodesPage },
+    { path: '/app/client/masters', name: 'client-masters', component: ClientMastersPage },
     { path: '/app/client/orders', name: 'client-orders', component: ClientOrdersPage },
     {
       path: '/app/client/announcements',

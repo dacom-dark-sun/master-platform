@@ -177,7 +177,12 @@
         </div>
 
         <div class="detail-pricing">
-          <span class="detail-price display-num">{{ formatKopeks(selectedItem.price_kopeks) }}</span>
+          <div class="price-inline">
+            <span class="detail-price display-num">{{ formatKopeks(effectivePriceKopeks) }}</span>
+            <span v-if="orderForm.bonus_used_points > 0" class="bonus-deduct-pill num">
+              −{{ orderForm.bonus_used_points }}&nbsp;б.
+            </span>
+          </div>
           <StatusBadge :tone="categoryMeta(selectedItem.category).tone" shape="dot">
             {{ categoryMeta(selectedItem.category).label }}
           </StatusBadge>
@@ -281,6 +286,21 @@
             </p>
           </div>
 
+          <div v-if="maxRedeemablePoints > 0" class="bonus-redeem-box">
+            <div class="br-head">
+              <span class="field-label">Списать бонусные баллы мастера</span>
+              <span class="br-avail num">Доступно {{ maxRedeemablePoints }}&nbsp;б.</span>
+            </div>
+            <input
+              v-model.number="orderForm.bonus_used_points"
+              type="number"
+              min="0"
+              :max="maxRedeemablePoints"
+              class="input num"
+              aria-label="Количество списываемых баллов"
+            />
+          </div>
+
           <label class="field">
             <span class="field-label">Комментарий к заказу (необязательно)</span>
             <textarea
@@ -373,6 +393,7 @@ import {
 } from '../../api/client';
 import { useQrSource } from '../../composables/useQrSource';
 import { useAuthStore } from '../../stores/authStore';
+import { useCrmStore } from '../../stores/crmStore';
 import { useOrdersStore } from '../../stores/ordersStore';
 import {
   CATEGORY_OPTIONS,
@@ -390,6 +411,7 @@ import { useTheme } from '../../ui/theme';
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const crm = useCrmStore();
 const orders = useOrdersStore();
 const { theme, toggleTheme } = useTheme();
 const { qrSource, captureFromBrowser } = useQrSource();
@@ -409,6 +431,28 @@ const orderForm = reactive({
   delivery_address: '',
   client_comment: '',
   reference_photos: [] as string[],
+  bonus_used_points: 0,
+});
+
+const localMasterBalance = computed(() => {
+  const mId = storefront.value?.master.id;
+  if (!mId) return 0;
+  return crm.myMasters.find((m) => m.master_id === mId)?.bonus_balance ?? 0;
+});
+
+const maxRedeemablePoints = computed(() => {
+  const m = storefront.value?.master;
+  const item = selectedItem.value;
+  if (!m || !item || !m.bonus_enabled || localMasterBalance.value <= 0) return 0;
+  const maxByPct = Math.floor(((item.price_kopeks / 100) * m.bonus_max_redeem_percent) / 100);
+  return Math.max(0, Math.min(localMasterBalance.value, maxByPct));
+});
+
+const effectivePriceKopeks = computed(() => {
+  const item = selectedItem.value;
+  if (!item) return 0;
+  const pts = Math.max(0, Math.min(Number(orderForm.bonus_used_points) || 0, maxRedeemablePoints.value));
+  return Math.max(0, item.price_kopeks - pts * 100);
 });
 
 function generateIdempotencyKey(): string {
@@ -448,6 +492,7 @@ function openItemSheet(item: CatalogItemDto) {
   orderForm.delivery_address = '';
   orderForm.client_comment = '';
   orderForm.reference_photos = [];
+  orderForm.bonus_used_points = 0;
   selectedItem.value = item;
 }
 
@@ -490,7 +535,10 @@ async function submitOrder() {
         delivery_address: deliveryMethod === 'pickup' ? '' : orderForm.delivery_address,
         client_comment: orderForm.client_comment,
         reference_photos: orderForm.reference_photos,
-        bonus_used_points: 0,
+        bonus_used_points: Math.max(
+          0,
+          Math.min(Number(orderForm.bonus_used_points) || 0, maxRedeemablePoints.value)
+        ),
         source_qr_code: qrSource.value || null,
       },
       orderIdempotencyKey.value
@@ -550,7 +598,10 @@ function readServerInitialState(expectedSlug: string): PublicStorefrontDto | nul
 onMounted(async () => {
   captureFromBrowser();
   if (!auth.initialized) {
-    void auth.loadSession();
+    const ok = await auth.loadSession();
+    if (ok) void crm.loadMyMasters();
+  } else if (auth.user && !crm.myMastersLoaded) {
+    void crm.loadMyMasters();
   }
   const rawSlug = String(route.params.slug ?? '').trim();
   const hydrated = readServerInitialState(rawSlug);
@@ -936,6 +987,44 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.price-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.bonus-deduct-pill {
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  background: var(--jade-tint);
+  color: var(--jade-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.bonus-redeem-box {
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.br-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.br-avail {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--jade-ink);
 }
 
 .detail-price {

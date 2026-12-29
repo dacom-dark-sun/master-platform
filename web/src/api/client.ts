@@ -1,14 +1,21 @@
 import type {
+  AdjustBonusRequest,
   ApiErrorResponse,
   AuthMeResponse,
   AuthSessionResponse,
   AuthUserDto,
+  BonusEntryDto,
+  BonusLedgerListResponse,
   CatalogItemDto,
+  ClientMasterSummaryDto,
   ConfirmPaymentRequest,
   ConsentRecordDto,
+  CreateMasterClientRequest,
   CreateOrderRequest,
   CreateQrRequest,
   HealthResponse,
+  MasterClientDto,
+  MasterClientListResponse,
   MasterProfileDto,
   MasterProfileEnvelope,
   NotifyHandoverRequest,
@@ -18,20 +25,28 @@ import type {
   PublicStorefrontDto,
   QrCodeDto,
   RequestOtpResponse,
+  UpdateMasterClientRequest,
   UploadedMediaDto,
   UpsertCatalogItemRequest,
   UpsertMasterProfileRequest,
 } from './types';
 
 export type {
+  AdjustBonusRequest,
   AuthMeResponse,
   AuthSessionResponse,
   AuthUserDto,
+  BonusEntryDto,
+  BonusLedgerListResponse,
   CatalogItemDto,
+  ClientMasterSummaryDto,
   ConfirmPaymentRequest,
   ConsentRecordDto,
+  CreateMasterClientRequest,
   CreateOrderRequest,
   CreateQrRequest,
+  MasterClientDto,
+  MasterClientListResponse,
   MasterProfileDto,
   MasterProfileEnvelope,
   NotifyHandoverRequest,
@@ -41,6 +56,7 @@ export type {
   PublicStorefrontDto,
   QrCodeDto,
   RequestOtpResponse,
+  UpdateMasterClientRequest,
   UploadedMediaDto,
   UpsertCatalogItemRequest,
   UpsertMasterProfileRequest,
@@ -349,4 +365,75 @@ export function cancelMasterOrder(id: string): Promise<OrderDto> {
   return apiRequest<OrderDto>(`/api/v1/master/orders/${encodeURIComponent(id)}/cancel`, {
     method: 'POST',
   });
+}
+
+// --- E06 CRM & Bonuses ---
+
+export function listMasterClients(options?: {
+  q?: string;
+  sourceQrId?: string;
+  cursor?: string;
+  limit?: number;
+}): Promise<MasterClientListResponse> {
+  const params = new URLSearchParams();
+  if (options?.q?.trim()) params.set('q', options.q.trim());
+  if (options?.sourceQrId) params.set('source_qr_id', options.sourceQrId);
+  if (options?.cursor) params.set('cursor', options.cursor);
+  params.set('limit', String(options?.limit ?? 20));
+  return apiRequest<MasterClientListResponse>(`/api/v1/master/clients?${params.toString()}`);
+}
+
+export function createMasterClient(
+  payload: CreateMasterClientRequest
+): Promise<MasterClientDto> {
+  return apiRequest<MasterClientDto>('/api/v1/master/clients', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateMasterClient(
+  id: string,
+  payload: UpdateMasterClientRequest
+): Promise<MasterClientDto> {
+  return apiRequest<MasterClientDto>(`/api/v1/master/clients/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listClientBonuses(
+  clientId: string,
+  cursor?: string,
+  limit = 20
+): Promise<BonusLedgerListResponse> {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  params.set('limit', String(limit));
+  return apiRequest<BonusLedgerListResponse>(
+    `/api/v1/master/clients/${encodeURIComponent(clientId)}/bonuses?${params.toString()}`
+  );
+}
+
+export function adjustClientBonuses(
+  clientId: string,
+  payload: AdjustBonusRequest,
+  idempotencyKey: string
+): Promise<BonusEntryDto> {
+  return apiRequest<BonusEntryDto>(
+    `/api/v1/master/clients/${encodeURIComponent(clientId)}/bonuses`,
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function clientsExportUrl(format: 'csv' | 'xlsx'): string {
+  return `/api/v1/master/clients/export?format=${format}`;
+}
+
+export function listClientMasters(): Promise<ClientMasterSummaryDto[]> {
+  return apiRequest<ClientMasterSummaryDto[]>('/api/v1/client/masters');
 }

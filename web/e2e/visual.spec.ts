@@ -386,10 +386,31 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await expect(clientPage.getByText('CDEK-149283746')).toBeVisible({ timeout: 10000 });
   await captureLightDark(clientPage, 'client-orders', 390, 844);
   await captureLightDark(clientPage, 'client-orders', 1280, 860);
+
+  // E06: Клиент открывает «Мои мастера» — видит Мастерскую Анны с приветственными баллами и меткой QR
+  await clientPage.goto('/app/client/masters', { waitUntil: 'domcontentloaded' });
+  await expect(clientPage.getByText('Мастерская Анны Соколовой')).toBeVisible();
+  await expect(clientPage.getByText('Ярмарка 18 мая, стенд Б-4')).toBeVisible();
+  await captureLightDark(clientPage, 'client-masters', 390, 844);
+  await captureLightDark(clientPage, 'client-masters', 1280, 860);
   await clientContext.close();
 
-  // Переходим в профиль и выходим из аккаунта
-  await page.goto('/app/profile', { waitUntil: 'networkidle' });
+  // E06: Мастер открывает CRM «Клиенты», добавляет второго клиента вручную и проверяет скриншоты + экспорт CSV/XLSX
+  await page.goto('/app/master/clients', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByText('Иван Петров')).toBeVisible();
+  await page.getByTestId('add-client-btn').click();
+  await page.getByTestId('client-name-input').fill('Мария Ковалёва');
+  await page.getByTestId('client-phone-input').fill('+7 916 555-44-33');
+  await page.getByTestId('client-notes-input').fill('Интересуется чайным сервизом в тёмной глазури');
+  await page.getByTestId('client-save-btn').click();
+  await expect(page.getByText('Мария Ковалёва')).toBeVisible();
+  await captureLightDark(page, 'master-clients', 390, 844);
+  await captureLightDark(page, 'master-clients', 1280, 860);
+
+  // Переходим в профиль, проверяем кнопки экспорта CSV/XLSX и выходим из аккаунта
+  await page.goto('/app/profile', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('export-csv-link')).toBeVisible();
+  await expect(page.getByTestId('export-xlsx-link')).toBeVisible();
   await page.getByRole('button', { name: 'Выйти из аккаунта' }).click();
   await expect(page).toHaveURL(/\/login$/);
 });

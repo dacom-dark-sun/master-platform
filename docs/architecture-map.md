@@ -6,10 +6,10 @@
 
 | Крейт | Слой | Допустимые зависимости | Текущий статус |
 | :--- | :--- | :--- | :--- |
-| `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E05` |
-| `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E05` |
-| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, WebP/JPEG, QR, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `image 0.25`, `qrcode 0.14`, `reqwest`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex`, `tokio`, `chrono`, `serde`, `serde_json`, `uuid` | `E01–E05` |
-| `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8` (`multipart`), `axum-extra`, `utoipa 5`, `rust-embed 8`, `tokio-stream`, `futures-util`, `tower-http 0.6`, `chrono`, `uuid` | `E01–E05` |
+| `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E06` |
+| `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E06` |
+| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, WebP/JPEG, QR, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `image 0.25`, `qrcode 0.14`, `csv`, `rust_xlsxwriter`, `reqwest`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex`, `tokio`, `chrono`, `serde`, `serde_json`, `uuid` | `E01–E06` |
+| `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8` (`multipart`), `axum-extra`, `utoipa 5`, `rust-embed 8`, `tokio-stream`, `tower-http 0.6`, `chrono`, `uuid` | `E01–E06` |
 
 ## 2. Вертикальные срезы
 
@@ -19,11 +19,11 @@
 | `showcase` | Профиль и настройки мастера, витрина `/@slug`, 4 категории позиций, загрузка и сжатие фото (S3 SigV4 / PostgreSQL `media_assets`), серверный OpenGraph и `noindex` | Реализовано (`E03`) |
 | `qr` | Размеченные QR-коды, бессрочная метка источника (`mp_qr_src`), печатные макеты SVG/PNG/PDF (`qrcode` EcLevel Q) | Реализовано (`E04`) |
 | `orders` | Заявки, циклы `item` и `service`, самовывоз и СДЭК/Почта, ручная предоплата/доплата, передача, SSE | Реализовано (`E05`) |
-| `crm` | Изолированная CRM, склейка офлайн-клиента, бонусный баланс, «Мои мастера», экспорт CSV/XLSX | Запланировано (`E06`) |
+| `crm` | Изолированная CRM, склейка офлайн-клиента, бонусный баланс, «Мои мастера», экспорт CSV/XLSX | Реализовано (`E06`) |
 | `messaging` | Каналы уведомлений (Email OTP, боты Telegram/ВК/MAX, PWA Push), очередь `jobs`, анонсы | Запланировано (`E07`) |
 | `operator` | Жалобы, модерация, удаление/обезличивание ПДн по 152-ФЗ, мониторинг очередей | Запланировано (`E08`) |
 
-## 3. Активные маршруты HTTP (`E01–E05`)
+## 3. Активные маршруты HTTP (`E01–E06`)
 
 | Метод и путь | Назначение |
 | :--- | :--- |
@@ -66,6 +66,13 @@
 | `POST /api/v1/master/orders/{id}/handover` | «Готов — оповестить клиента» (самовывоз или обязательный трек-номер СДЭК/Почты) (`MasterScope`) |
 | `POST /api/v1/master/orders/{id}/complete` | Завершение заказа (`Выдан` / `Проведён`) (`MasterScope`) |
 | `POST /api/v1/master/orders/{id}/cancel` | Отмена заказа мастером (`MasterScope`, `403` на чужой заказ) |
+| `GET /api/v1/master/clients` | Cursor-список клиентов мастера с поиском и фильтром по QR (`MasterScope`, `WHERE master_id = $1`, scope `crm:read`) |
+| `POST /api/v1/master/clients` | Ручное добавление клиента с автосклейкой по подтверждённой почте (`MasterScope`, scope `crm:write`) |
+| `PATCH /api/v1/master/clients/{id}` | Обновление имени, телефона и заметок клиента (`MasterScope`, `403` на чужого клиента) |
+| `GET /api/v1/master/clients/{id}/bonuses` | Cursor-история операций `bonus_ledger` клиента (`MasterScope`, `403` на чужого клиента) |
+| `POST /api/v1/master/clients/{id}/bonuses` | Транзакционное начисление/списание бонусных баллов мастера с `Idempotency-Key` (`MasterScope`, `403` на чужого клиента) |
+| `GET /api/v1/master/clients/export` | Выгрузка базы клиентов мастера в CSV (UTF-8 BOM, защита от formula injection) или `.xlsx` (`rust_xlsxwriter`) (`MasterScope`) |
+| `GET /api/v1/client/masters` | Личный список «Мои мастера» клиента с локальными бонусными балансами без общего каталога (`AuthUser`, только сессия) |
 | `GET /api/v1/events/stream` | Живой поток SSE (`axum::response::Sse`, heartbeat 20 сек, `Last-Event-ID` за 24 ч, `X-Accel-Buffering: no`, без сжатия) |
 | `ANY /api/*` | Единый JSON `404 NOT_FOUND` (`ApiError`) для неизвестных API-маршрутов |
 | `GET /manifest.webmanifest`, `/sw.js`, `/icon.svg` | PWA-манифест, Service Worker и иконка, вшитые в бинарник |
@@ -82,11 +89,12 @@
 - `20261229223000_qr_codes.sql` — таблица `qr_codes` с частичным уникальным индексом `uq_qr_codes_single_pinned` на один закреплённый QR у мастера.
 - `20261229230000_orders_realtime.sql` — таблицы `orders` (раздельные машины состояний `item`/`service`, `uq_orders_client_idempotency`, cursor-индексы) и `realtime_events` (буфер SSE `Last-Event-ID` на 24 ч).
 - `20261229231000_orders_attachments.sql` — поля `reference_photos` (FR21), `payment_receipt_url` (FR26) и БД-инварианты `paid_kopeks <= total_kopeks`, `prepay_kopeks <= total_kopeks`.
+- `20261229233000_crm_bonuses.sql` — таблицы `master_clients` (изоляция `master_id`, склейка офлайн-клиентов, бессрочный `source_qr_id`/`source_label`) и `bonus_ledger` (журнал с `idempotency_key UNIQUE`).
 - Ежедневное резервное копирование и проверка восстановления (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) (`03:15 UTC`, хранение 14 дней) и еженедельный restore-drill [deploy/scripts/verify-restore.sh](../deploy/scripts/verify-restore.sh) (`03:45 UTC` по воскресеньям, контроль `RTO <= 4 ч`).
 
 ## 5. События SSE и очереди `jobs`
 
-- Канал `GET /api/v1/events/stream` (`PgRealtimeEventBus`: `tokio::sync::broadcast` + буфер `realtime_events` на 24 ч с периодической очисткой раз в час). События без ПДн: `order.created`, `order.payment_marked`, `order.payment_confirmed`, `order.in_progress`, `order.handover_notified`, `order.completed`, `order.cancelled`.
+- Канал `GET /api/v1/events/stream` (`PgRealtimeEventBus`: `tokio::sync::broadcast` + буфер `realtime_events` на 24 ч с периодической очисткой раз в час). События без ПДн: `order.created`, `order.payment_marked`, `order.payment_confirmed`, `order.in_progress`, `order.handover_notified`, `order.completed`, `order.cancelled`, `bonus.updated`.
 - Таблица `jobs` (`FOR UPDATE SKIP LOCKED`) и воркеры доставки добавляются в `E07`.
 
 ## 6. Переменные окружения (`.env.example`)
