@@ -575,8 +575,16 @@ export interface components {
             email: string;
         };
         ConfirmPaymentRequest: {
-            /** Format: int64 */
-            amount_kopeks?: number | null;
+            /**
+             * Format: int64
+             * @description Явная сумма подтверждаемого платежа в копейках.
+             */
+            amount_kopeks: number;
+            /**
+             * Format: int64
+             * @description Ожидаемая ранее подтверждённая сумма в копейках (защита от двойного подтверждения при повторе).
+             */
+            expected_paid_kopeks: number;
         };
         ConsentRecordDto: {
             consent_type: string;

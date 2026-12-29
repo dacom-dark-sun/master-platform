@@ -1820,13 +1820,20 @@
       },
       "ConfirmPaymentRequest": {
         "type": "object",
+        "required": [
+          "amount_kopeks",
+          "expected_paid_kopeks"
+        ],
         "properties": {
           "amount_kopeks": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
+            "type": "integer",
+            "format": "int64",
+            "description": "Явная сумма подтверждаемого платежа в копейках."
+          },
+          "expected_paid_kopeks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ожидаемая ранее подтверждённая сумма в копейках (защита от двойного подтверждения при повторе)."
           }
         }
       },
