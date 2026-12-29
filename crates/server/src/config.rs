@@ -69,8 +69,17 @@ impl AppConfig {
                     panic!("APP_SECRET_KEY is required when DEV_SANDBOX=0");
                 }
             });
-        if !dev_sandbox && app_secret_key.len() < 32 {
-            panic!("APP_SECRET_KEY must be at least 32 characters when DEV_SANDBOX=0");
+        if !dev_sandbox {
+            let lower = app_secret_key.to_ascii_lowercase();
+            if app_secret_key.len() < 32
+                || lower.starts_with("replace_with")
+                || lower.contains("change_me")
+                || lower.contains("dev-sandbox")
+            {
+                panic!(
+                    "APP_SECRET_KEY must be a non-placeholder secret of at least 32 characters when DEV_SANDBOX=0"
+                );
+            }
         }
 
         let smtp_port = opt_env("SMTP_PORT")

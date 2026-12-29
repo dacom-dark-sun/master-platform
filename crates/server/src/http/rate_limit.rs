@@ -84,16 +84,13 @@ impl IpRateLimiter {
     }
 }
 
+/// Извлекает IP клиента строго из заголовка `X-Real-IP`, который безусловно перезаписывает Nginx
+/// (`proxy_set_header X-Real-IP $remote_addr;`, сервер слушает только loopback `127.0.0.1:8085`).
+/// Клиентский `X-Forwarded-For` намеренно игнорируется для защиты от подмены IP в rate-limit и аудите 152-ФЗ.
 pub fn extract_client_ip_str(headers: &axum::http::HeaderMap) -> String {
-    if let Some(raw) = headers
-        .get("x-real-ip")
-        .or_else(|| headers.get("x-forwarded-for"))
-        .and_then(|v| v.to_str().ok())
-    {
-        if let Some(first) = raw.split(',').next() {
-            if let Ok(ip) = first.trim().parse::<IpAddr>() {
-                return ip.to_string();
-            }
+    if let Some(raw) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
+        if let Ok(ip) = raw.trim().parse::<IpAddr>() {
+            return ip.to_string();
         }
     }
     Ipv4Addr::LOCALHOST.to_string()
