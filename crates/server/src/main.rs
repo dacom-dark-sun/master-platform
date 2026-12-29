@@ -140,7 +140,7 @@ async fn shutdown_signal() {
     #[cfg(unix)]
     let terminate = async {
         if let Ok(mut sig) =
-            tokio::signal::unix::signal(tokio::signal::SignalKind::terminate())
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         {
             sig.recv().await;
         }
