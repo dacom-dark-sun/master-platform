@@ -856,6 +856,238 @@
         }
       }
     },
+    "/api/v1/master/qr-codes": {
+      "get": {
+        "tags": [
+          "qr"
+        ],
+        "operationId": "list_master_qr_codes",
+        "responses": {
+          "200": {
+            "description": "Список размеченных QR-кодов мастера",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/QrCodeDto"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Профиль мастера не настроен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "qr"
+        ],
+        "operationId": "create_master_qr_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateQrRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Размеченный QR-код создан",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QrCodeDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Код QR уже занят",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка валидации параметров QR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/qr-codes/{id}": {
+      "delete": {
+        "tags": [
+          "qr"
+        ],
+        "operationId": "delete_master_qr_code",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор QR-кода",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "QR-код удалён"
+          },
+          "403": {
+            "description": "Нет доступа к чужому QR-коду",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "QR-код не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/qr-codes/{id}/download": {
+      "get": {
+        "tags": [
+          "qr"
+        ],
+        "operationId": "download_master_qr_code",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор QR-кода",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Формат макета: svg, png или pdf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Готовый макет QR-кода (SVG, PNG или векторный PDF)"
+          },
+          "403": {
+            "description": "Нет доступа к чужому QR-коду",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "QR-код не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/qr-codes/{id}/pin": {
+      "post": {
+        "tags": [
+          "qr"
+        ],
+        "operationId": "pin_master_qr_code",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор QR-кода",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "QR-код закреплён как активный",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QrCodeDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет доступа к чужому QR-коду",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "QR-код не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/media/{id}": {
       "get": {
         "tags": [
@@ -1200,6 +1432,30 @@
           }
         }
       },
+      "CreateQrRequest": {
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_pinned": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "welcome_bonus_points": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "HealthResponse": {
         "type": "object",
         "required": [
@@ -1530,6 +1786,69 @@
           },
           "master": {
             "$ref": "#/components/schemas/PublicMasterDto"
+          }
+        }
+      },
+      "QrCodeDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "master_id",
+          "code",
+          "label",
+          "welcome_bonus_points",
+          "is_pinned",
+          "scans_count",
+          "clients_count",
+          "orders_count",
+          "short_url",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "clients_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_pinned": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "master_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orders_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "scans_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "short_url": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "welcome_bonus_points": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
