@@ -8,7 +8,7 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use master_platform_application::orders::{CreateClientOrderInput, OrderService};
 use master_platform_domain::orders::{OrderCursor, OrderListPage, OrderView};
-use master_platform_domain::{DomainError, OrderId};
+use master_platform_domain::{DomainError, OrderId, Slug};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::{IntoParams, ToSchema};
@@ -293,7 +293,11 @@ pub async fn upload_client_order_media(
             "База данных не подключена".into(),
         ))
     })?;
-    let storefront = showcase.get_public_storefront(&master_slug).await?;
+    let slug = Slug::parse(&master_slug)?;
+    let storefront = showcase
+        .get_public_storefront(&slug)
+        .await?
+        .ok_or_else(|| ApiError(DomainError::NotFound("Витрина мастера не найдена".into())))?;
 
     while let Some(field) = multipart
         .next_field()
