@@ -3,14 +3,17 @@ use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
 use master_platform_infrastructure::export::qr_renderer::NativeQrRenderer;
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
+use master_platform_infrastructure::postgres::orders::PgOrderRepo;
 use master_platform_infrastructure::postgres::qr::PgQrRepo;
 use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
 use master_platform_infrastructure::postgres::NoopHealthChecker;
+use master_platform_infrastructure::realtime::PgRealtimeEventBus;
 use master_platform_infrastructure::s3::{HybridMediaStorage, NativeImageProcessor};
 use master_platform_server::http::{build_router, AppState};
 use std::sync::Arc;
@@ -22,6 +25,8 @@ fn test_router(dev_sandbox: bool) -> axum::Router {
         identity: None,
         showcase: None,
         qr: None,
+        orders: None,
+        realtime: None,
         master_lookup: None,
         crypto: Arc::new(AppCrypto::new(b"test-secret-key-for-smoke".to_vec())),
         oauth: Arc::new(OAuthClient::new(None, None, None, None)),
@@ -167,6 +172,12 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         Arc::new(PgQrRepo::new(pool.clone())),
         Arc::new(NativeQrRenderer),
     ));
+    let realtime = Arc::new(PgRealtimeEventBus::new(pool.clone()));
+    let orders = Arc::new(OrderService::new(
+        Arc::new(PgOrderRepo::new(pool.clone())),
+        showcase_repo.clone(),
+        realtime.clone(),
+    ));
 
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(
@@ -176,6 +187,8 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         identity: Some(identity),
         showcase: Some(showcase),
         qr: Some(qr),
+        orders: Some(orders),
+        realtime: Some(realtime),
         master_lookup: Some(showcase_repo),
         crypto,
         oauth: Arc::new(OAuthClient::new(None, None, None, None)),
@@ -723,4 +736,241 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     )
     .unwrap();
     assert_eq!(list_json[0]["scans_count"], 1);
+
+    // 11. E05: Заказы (item + service), Idempotency-Key, СДЭК трек-номер, 403-изоляция и SSE Last-Event-ID
+    let c1_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/sandbox-login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "email": format!("client1-{}@example.ru", uuid::Uuid::now_v7()),
+                        "display_name": "Иван Петров"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(c1_login.status(), StatusCode::OK);
+    let c1_cookie = c1_login
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let idem_key = format!("idem-{}", uuid::Uuid::now_v7());
+    let create_payload = serde_json::json!({
+        "master_slug": slug1,
+        "catalog_item_id": item_id,
+        "delivery_method": "cdek",
+        "delivery_address": "Москва, ПВЗ СДЭК ул. Мясницкая, 24",
+        "client_comment": "Упаковать как подарок",
+        "source_qr_code": qr_code_slug
+    })
+    .to_string();
+
+    let ord1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/client/orders")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &c1_cookie)
+                .header("idempotency-key", &idem_key)
+                .body(Body::from(create_payload.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ord1.status(), StatusCode::CREATED);
+    let ord1_json: serde_json::Value =
+        serde_json::from_slice(&ord1.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let order_id = ord1_json["id"].as_str().unwrap().to_string();
+    assert_eq!(ord1_json["status"], "awaiting_payment");
+    assert_eq!(ord1_json["prepay_kopeks"], 84000);
+
+    // Повторный запрос с тем же Idempotency-Key возвращает тот же заказ без дублирования.
+    let ord1_dup = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/client/orders")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &c1_cookie)
+                .header("idempotency-key", &idem_key)
+                .body(Body::from(create_payload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ord1_dup.status(), StatusCode::CREATED);
+    let ord1_dup_json: serde_json::Value =
+        serde_json::from_slice(&ord1_dup.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(ord1_dup_json["id"], order_id);
+
+    // Мастер 2 пытается подтвердить оплату заказа мастера 1 -> 403 Forbidden.
+    let foreign_confirm = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/master/orders/{order_id}/confirm-payment"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m2_cookie)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign_confirm.status(), StatusCode::FORBIDDEN);
+
+    // Клиент нажимает «Я оплатил», мастер 1 подтверждает предоплату, переводит в работу,
+    // подтверждает доплату остатка, передаёт трек СДЭК и завершает заказ.
+    let mark_paid = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/client/orders/{order_id}/mark-paid"))
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mark_paid.status(), StatusCode::OK);
+
+    let confirm_prepay = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/master/orders/{order_id}/confirm-payment"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(confirm_prepay.status(), StatusCode::OK);
+    let cp_json: serde_json::Value = serde_json::from_slice(
+        &confirm_prepay.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(cp_json["status"], "paid_prepay");
+    assert_eq!(cp_json["paid_kopeks"], 84000);
+
+    let in_work = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/master/orders/{order_id}/start-work"))
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(in_work.status(), StatusCode::OK);
+
+    let confirm_rem = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/master/orders/{order_id}/confirm-payment"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(confirm_rem.status(), StatusCode::OK);
+    let cr_json: serde_json::Value = serde_json::from_slice(
+        &confirm_rem.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(cr_json["remaining_kopeks"], 0);
+
+    let handover = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/master/orders/{order_id}/handover"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "tracking_number": "CDEK-99482716",
+                        "handover_note": "Отправлено со склада в Москве"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(handover.status(), StatusCode::OK);
+    let ho_json: serde_json::Value =
+        serde_json::from_slice(&handover.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(ho_json["status"], "ready_handover");
+    assert_eq!(ho_json["delivery_tracking_number"], "CDEK-99482716");
+
+    let completed = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/master/orders/{order_id}/complete"))
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(completed.status(), StatusCode::OK);
+
+    // Проверка SSE /api/v1/events/stream с Last-Event-ID: 0 — отдаёт досылку событий клиента.
+    let sse_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/events/stream")
+                .header(header::COOKIE, &c1_cookie)
+                .header("last-event-id", "0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sse_res.status(), StatusCode::OK);
+    assert_eq!(sse_res.headers()["x-accel-buffering"], "no");
+    let first_chunk = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        sse_res.into_body().frame(),
+    )
+    .await
+    .expect("SSE stream should deliver replayed event")
+    .expect("SSE frame expected")
+    .expect("valid SSE frame")
+    .into_data()
+    .expect("data bytes");
+    let sse_text = String::from_utf8(first_chunk.to_vec()).unwrap();
+    assert!(sse_text.contains("order.created"), "unexpected SSE frame: {sse_text}");
 }

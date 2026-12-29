@@ -1,0 +1,425 @@
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use master_platform_domain::orders::{
+    DeliveryMethod, Order, OrderCursor, OrderKind, OrderListPage, OrderMasterContext, OrderRepo,
+    OrderStatus, OrderView,
+};
+use master_platform_domain::showcase::ItemCategory;
+use master_platform_domain::{DomainError, MasterId, MoneyKopeks, OrderId, UserId};
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+pub struct PgOrderRepo {
+    pool: PgPool,
+}
+
+impl PgOrderRepo {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+fn db_err(op: &'static str, err: &sqlx::Error) -> DomainError {
+    if let sqlx::Error::Database(db) = err {
+        tracing::error!(op = op, sql_state = ?db.code(), "database error");
+        if db.code().as_deref() == Some("23505") {
+            return DomainError::Conflict("Запись с таким ключом уже существует".into());
+        }
+    } else {
+        tracing::error!(op = op, "database driver error");
+    }
+    DomainError::Internal("Ошибка сохранения данных заказа".into())
+}
+
+const ORDER_VIEW_SELECT: &str = r#"
+SELECT
+    o.id, o.order_number, o.master_id, o.client_user_id, o.client_display_name,
+    o.catalog_item_id, o.item_title, o.item_category, o.item_kind, o.status,
+    o.total_kopeks, o.prepay_kopeks, o.paid_kopeks, o.kopek_hint, o.bonus_used_points,
+    o.client_marked_paid, o.client_paid_at, o.delivery_method, o.delivery_address,
+    o.delivery_tracking_number, o.pickup_note, o.client_comment, o.handover_note,
+    o.source_qr_code, o.idempotency_key, o.created_at, o.updated_at,
+    m.user_id AS master_user_id, m.slug AS master_slug, m.display_name AS master_display_name,
+    m.payment_sbp_phone, m.payment_card_hint, m.payment_qr_url, m.payment_link, m.payment_note,
+    m.pickup_address, m.pickup_schedule, m.pickup_contact
+FROM orders o
+JOIN masters m ON m.id = o.master_id
+"#;
+
+fn row_to_order_view(row: &sqlx::postgres::PgRow) -> Result<OrderView, DomainError> {
+    let category_str: String = row.get("item_category");
+    let kind_str: String = row.get("item_kind");
+    let status_str: String = row.get("status");
+    let delivery_str: String = row.get("delivery_method");
+
+    let order = Order {
+        id: OrderId(row.get("id")),
+        order_number: row.get("order_number"),
+        master_id: MasterId(row.get("master_id")),
+        client_user_id: UserId(row.get("client_user_id")),
+        client_display_name: row.get("client_display_name"),
+        catalog_item_id: row.get("catalog_item_id"),
+        item_title: row.get("item_title"),
+        item_category: ItemCategory::parse(&category_str)?,
+        item_kind: OrderKind::parse(&kind_str)?,
+        status: OrderStatus::parse(&status_str)?,
+        total_kopeks: MoneyKopeks::new(row.get("total_kopeks"))?,
+        prepay_kopeks: MoneyKopeks::new(row.get("prepay_kopeks"))?,
+        paid_kopeks: MoneyKopeks::new(row.get("paid_kopeks"))?,
+        kopek_hint: row.get("kopek_hint"),
+        bonus_used_points: row.get("bonus_used_points"),
+        client_marked_paid: row.get("client_marked_paid"),
+        client_paid_at: row.get("client_paid_at"),
+        delivery_method: DeliveryMethod::parse(&delivery_str)?,
+        delivery_address: row.get("delivery_address"),
+        delivery_tracking_number: row.get("delivery_tracking_number"),
+        pickup_note: row.get("pickup_note"),
+        client_comment: row.get("client_comment"),
+        handover_note: row.get("handover_note"),
+        source_qr_code: row.get("source_qr_code"),
+        idempotency_key: row.get("idempotency_key"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    };
+
+    let master_context = OrderMasterContext {
+        master_user_id: UserId(row.get("master_user_id")),
+        master_slug: row.get("master_slug"),
+        master_display_name: row.get("master_display_name"),
+        payment_sbp_phone: row.get("payment_sbp_phone"),
+        payment_card_hint: row.get("payment_card_hint"),
+        payment_qr_url: row.get("payment_qr_url"),
+        payment_link: row.get("payment_link"),
+        payment_note: row.get("payment_note"),
+        pickup_address: row.get("pickup_address"),
+        pickup_schedule: row.get("pickup_schedule"),
+        pickup_contact: row.get("pickup_contact"),
+    };
+
+    Ok(OrderView {
+        order,
+        master_context,
+    })
+}
+
+#[async_trait]
+impl OrderRepo for PgOrderRepo {
+    async fn find_by_idempotency_key(
+        &self,
+        client_user_id: UserId,
+        key: &str,
+    ) -> Result<Option<OrderView>, DomainError> {
+        let sql = format!(
+            "{ORDER_VIEW_SELECT} WHERE o.client_user_id = $1 AND o.idempotency_key = $2 LIMIT 1"
+        );
+        let row = sqlx::query(&sql)
+            .bind(client_user_id.0)
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| db_err("find_order_by_idempotency", &e))?;
+        row.as_ref().map(row_to_order_view).transpose()
+    }
+
+    async fn insert_order(&self, order: &Order) -> Result<OrderView, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| db_err("begin_insert_order", &e))?;
+
+        let insert_res = sqlx::query(
+            r#"
+            INSERT INTO orders (
+                id, order_number, master_id, client_user_id, client_display_name,
+                catalog_item_id, item_title, item_category, item_kind, status,
+                total_kopeks, prepay_kopeks, paid_kopeks, kopek_hint, bonus_used_points,
+                client_marked_paid, client_paid_at, delivery_method, delivery_address,
+                delivery_tracking_number, pickup_note, client_comment, handover_note,
+                source_qr_code, idempotency_key, created_at, updated_at
+            ) VALUES (
+                $1, $2, $3, $4, $5,
+                $6, $7, $8, $9, $10,
+                $11, $12, $13, $14, $15,
+                $16, $17, $18, $19,
+                $20, $21, $22, $23,
+                $24, $25, $26, $27
+            )
+            "#,
+        )
+        .bind(order.id.0)
+        .bind(&order.order_number)
+        .bind(order.master_id.0)
+        .bind(order.client_user_id.0)
+        .bind(&order.client_display_name)
+        .bind(order.catalog_item_id)
+        .bind(&order.item_title)
+        .bind(order.item_category.as_str())
+        .bind(order.item_kind.as_str())
+        .bind(order.status.as_str())
+        .bind(order.total_kopeks.as_i64())
+        .bind(order.prepay_kopeks.as_i64())
+        .bind(order.paid_kopeks.as_i64())
+        .bind(order.kopek_hint)
+        .bind(order.bonus_used_points)
+        .bind(order.client_marked_paid)
+        .bind(order.client_paid_at)
+        .bind(order.delivery_method.as_str())
+        .bind(&order.delivery_address)
+        .bind(&order.delivery_tracking_number)
+        .bind(&order.pickup_note)
+        .bind(&order.client_comment)
+        .bind(&order.handover_note)
+        .bind(&order.source_qr_code)
+        .bind(&order.idempotency_key)
+        .bind(order.created_at)
+        .bind(order.updated_at)
+        .execute(&mut *tx)
+        .await;
+
+        if let Err(err) = insert_res {
+            // При одновременном дублировании по Idempotency-Key возвращаем уже созданный заказ.
+            if let sqlx::Error::Database(db) = &err {
+                if db.code().as_deref() == Some("23505") {
+                    if let Some(key) = order.idempotency_key.as_deref() {
+                        let _ = tx.rollback().await;
+                        if let Some(existing) =
+                            self.find_by_idempotency_key(order.client_user_id, key).await?
+                        {
+                            return Ok(existing);
+                        }
+                    }
+                }
+            }
+            return Err(db_err("insert_order", &err));
+        }
+
+        // Инкрементируем счётчик заказов на QR-коде, если клиент пришёл по размеченному QR этого мастера.
+        if let Some(qr_code) = order.source_qr_code.as_deref() {
+            sqlx::query(
+                r#"
+                UPDATE qr_codes
+                SET orders_count = orders_count + 1
+                WHERE master_id = $1 AND code = $2
+                "#,
+            )
+            .bind(order.master_id.0)
+            .bind(qr_code)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db_err("increment_qr_orders_count", &e))?;
+        }
+
+        let select_sql = format!("{ORDER_VIEW_SELECT} WHERE o.id = $1");
+        let row = sqlx::query(&select_sql)
+            .bind(order.id.0)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| db_err("fetch_inserted_order", &e))?;
+
+        tx.commit()
+            .await
+            .map_err(|e| db_err("commit_insert_order", &e))?;
+
+        row_to_order_view(&row)
+    }
+
+    async fn find_for_master(
+        &self,
+        master_id: MasterId,
+        order_id: OrderId,
+    ) -> Result<Option<OrderView>, DomainError> {
+        let sql = format!("{ORDER_VIEW_SELECT} WHERE o.id = $1 AND o.master_id = $2");
+        let row = sqlx::query(&sql)
+            .bind(order_id.0)
+            .bind(master_id.0)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| db_err("find_order_for_master", &e))?;
+        row.as_ref().map(row_to_order_view).transpose()
+    }
+
+    async fn find_for_client(
+        &self,
+        client_user_id: UserId,
+        order_id: OrderId,
+    ) -> Result<Option<OrderView>, DomainError> {
+        let sql = format!("{ORDER_VIEW_SELECT} WHERE o.id = $1 AND o.client_user_id = $2");
+        let row = sqlx::query(&sql)
+            .bind(order_id.0)
+            .bind(client_user_id.0)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| db_err("find_order_for_client", &e))?;
+        row.as_ref().map(row_to_order_view).transpose()
+    }
+
+    async fn exists_by_id(&self, order_id: OrderId) -> Result<bool, DomainError> {
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orders WHERE id = $1)")
+            .bind(order_id.0)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| db_err("order_exists_by_id", &e))?;
+        Ok(exists)
+    }
+
+    async fn update_order_for_master(
+        &self,
+        master_id: MasterId,
+        order: &Order,
+    ) -> Result<OrderView, DomainError> {
+        let res = sqlx::query(
+            r#"
+            UPDATE orders
+            SET status = $3,
+                paid_kopeks = $4,
+                client_marked_paid = $5,
+                client_paid_at = $6,
+                delivery_tracking_number = $7,
+                handover_note = $8,
+                updated_at = $9
+            WHERE id = $1 AND master_id = $2
+            "#,
+        )
+        .bind(order.id.0)
+        .bind(master_id.0)
+        .bind(order.status.as_str())
+        .bind(order.paid_kopeks.as_i64())
+        .bind(order.client_marked_paid)
+        .bind(order.client_paid_at)
+        .bind(&order.delivery_tracking_number)
+        .bind(&order.handover_note)
+        .bind(order.updated_at)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| db_err("update_order_for_master", &e))?;
+
+        if res.rows_affected() == 0 {
+            return Err(DomainError::Forbidden(
+                "Недостаточно прав для изменения заказа".into(),
+            ));
+        }
+
+        self.find_for_master(master_id, order.id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound("Заказ не найден".into()))
+    }
+
+    async fn update_order_for_client(
+        &self,
+        client_user_id: UserId,
+        order: &Order,
+    ) -> Result<OrderView, DomainError> {
+        let res = sqlx::query(
+            r#"
+            UPDATE orders
+            SET status = $3,
+                client_marked_paid = $4,
+                client_paid_at = $5,
+                updated_at = $6
+            WHERE id = $1 AND client_user_id = $2
+            "#,
+        )
+        .bind(order.id.0)
+        .bind(client_user_id.0)
+        .bind(order.status.as_str())
+        .bind(order.client_marked_paid)
+        .bind(order.client_paid_at)
+        .bind(order.updated_at)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| db_err("update_order_for_client", &e))?;
+
+        if res.rows_affected() == 0 {
+            return Err(DomainError::Forbidden(
+                "Недостаточно прав для изменения заказа".into(),
+            ));
+        }
+
+        self.find_for_client(client_user_id, order.id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound("Заказ не найден".into()))
+    }
+
+    async fn list_for_master(
+        &self,
+        master_id: MasterId,
+        status: Option<OrderStatus>,
+        cursor: Option<OrderCursor>,
+        limit: i64,
+    ) -> Result<OrderListPage, DomainError> {
+        let fetch_limit = limit + 1;
+        let status_str = status.map(|s| s.as_str().to_string());
+        let cursor_ts: Option<DateTime<Utc>> = cursor.map(|c| c.created_at);
+        let cursor_id: Option<Uuid> = cursor.map(|c| c.id);
+
+        let sql = format!(
+            r#"{ORDER_VIEW_SELECT}
+            WHERE o.master_id = $1
+              AND ($2::text IS NULL OR o.status = $2)
+              AND ($3::timestamptz IS NULL OR (o.created_at, o.id) < ($3, $4))
+            ORDER BY o.created_at DESC, o.id DESC
+            LIMIT $5"#
+        );
+
+        let rows = sqlx::query(&sql)
+            .bind(master_id.0)
+            .bind(status_str)
+            .bind(cursor_ts)
+            .bind(cursor_id)
+            .bind(fetch_limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| db_err("list_orders_for_master", &e))?;
+
+        build_page(rows, limit as usize)
+    }
+
+    async fn list_for_client(
+        &self,
+        client_user_id: UserId,
+        cursor: Option<OrderCursor>,
+        limit: i64,
+    ) -> Result<OrderListPage, DomainError> {
+        let fetch_limit = limit + 1;
+        let cursor_ts: Option<DateTime<Utc>> = cursor.map(|c| c.created_at);
+        let cursor_id: Option<Uuid> = cursor.map(|c| c.id);
+
+        let sql = format!(
+            r#"{ORDER_VIEW_SELECT}
+            WHERE o.client_user_id = $1
+              AND ($2::timestamptz IS NULL OR (o.created_at, o.id) < ($2, $3))
+            ORDER BY o.created_at DESC, o.id DESC
+            LIMIT $4"#
+        );
+
+        let rows = sqlx::query(&sql)
+            .bind(client_user_id.0)
+            .bind(cursor_ts)
+            .bind(cursor_id)
+            .bind(fetch_limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| db_err("list_orders_for_client", &e))?;
+
+        build_page(rows, limit as usize)
+    }
+}
+
+fn build_page(rows: Vec<sqlx::postgres::PgRow>, limit: usize) -> Result<OrderListPage, DomainError> {
+    let has_more = rows.len() > limit;
+    let take_count = rows.len().min(limit);
+    let mut items = Vec::with_capacity(take_count);
+    for row in rows.iter().take(take_count) {
+        items.push(row_to_order_view(row)?);
+    }
+    let next_cursor = if has_more {
+        items.last().map(|last| OrderCursor {
+            created_at: last.order.created_at,
+            id: last.order.id.0,
+        })
+    } else {
+        None
+    };
+    Ok(OrderListPage { items, next_cursor })
+}

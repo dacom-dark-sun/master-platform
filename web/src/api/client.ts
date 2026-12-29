@@ -4,12 +4,17 @@ import type {
   AuthSessionResponse,
   AuthUserDto,
   CatalogItemDto,
+  ConfirmPaymentRequest,
   ConsentRecordDto,
+  CreateOrderRequest,
   CreateQrRequest,
   HealthResponse,
   MasterProfileDto,
   MasterProfileEnvelope,
+  NotifyHandoverRequest,
   OAuthStartResponse,
+  OrderDto,
+  OrderListResponse,
   PublicStorefrontDto,
   QrCodeDto,
   RequestOtpResponse,
@@ -23,11 +28,16 @@ export type {
   AuthSessionResponse,
   AuthUserDto,
   CatalogItemDto,
+  ConfirmPaymentRequest,
   ConsentRecordDto,
+  CreateOrderRequest,
   CreateQrRequest,
   MasterProfileDto,
   MasterProfileEnvelope,
+  NotifyHandoverRequest,
   OAuthStartResponse,
+  OrderDto,
+  OrderListResponse,
   PublicStorefrontDto,
   QrCodeDto,
   RequestOtpResponse,
@@ -231,4 +241,93 @@ export function deleteMasterQrCode(id: string): Promise<void> {
 
 export function qrDownloadUrl(id: string, format: 'svg' | 'png' | 'pdf'): string {
   return `/api/v1/master/qr-codes/${encodeURIComponent(id)}/download?format=${format}`;
+}
+
+// --- E05 Orders ---
+
+export function createClientOrder(
+  payload: CreateOrderRequest,
+  idempotencyKey?: string
+): Promise<OrderDto> {
+  const headers: Record<string, string> = {};
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
+  return apiRequest<OrderDto>('/api/v1/client/orders', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listClientOrders(cursor?: string, limit = 20): Promise<OrderListResponse> {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  params.set('limit', String(limit));
+  return apiRequest<OrderListResponse>(`/api/v1/client/orders?${params.toString()}`);
+}
+
+export function markClientOrderPaid(id: string): Promise<OrderDto> {
+  return apiRequest<OrderDto>(`/api/v1/client/orders/${encodeURIComponent(id)}/mark-paid`, {
+    method: 'POST',
+  });
+}
+
+export function cancelClientOrder(id: string): Promise<OrderDto> {
+  return apiRequest<OrderDto>(`/api/v1/client/orders/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST',
+  });
+}
+
+export function listMasterOrders(options?: {
+  status?: string;
+  cursor?: string;
+  limit?: number;
+}): Promise<OrderListResponse> {
+  const params = new URLSearchParams();
+  if (options?.status && options.status !== 'all') params.set('status', options.status);
+  if (options?.cursor) params.set('cursor', options.cursor);
+  params.set('limit', String(options?.limit ?? 20));
+  return apiRequest<OrderListResponse>(`/api/v1/master/orders?${params.toString()}`);
+}
+
+export function confirmMasterOrderPayment(
+  id: string,
+  payload: ConfirmPaymentRequest = {}
+): Promise<OrderDto> {
+  return apiRequest<OrderDto>(
+    `/api/v1/master/orders/${encodeURIComponent(id)}/confirm-payment`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function startMasterOrderWork(id: string): Promise<OrderDto> {
+  return apiRequest<OrderDto>(`/api/v1/master/orders/${encodeURIComponent(id)}/start-work`, {
+    method: 'POST',
+  });
+}
+
+export function notifyMasterOrderHandover(
+  id: string,
+  payload: NotifyHandoverRequest
+): Promise<OrderDto> {
+  return apiRequest<OrderDto>(`/api/v1/master/orders/${encodeURIComponent(id)}/handover`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function completeMasterOrder(id: string): Promise<OrderDto> {
+  return apiRequest<OrderDto>(`/api/v1/master/orders/${encodeURIComponent(id)}/complete`, {
+    method: 'POST',
+  });
+}
+
+export function cancelMasterOrder(id: string): Promise<OrderDto> {
+  return apiRequest<OrderDto>(`/api/v1/master/orders/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST',
+  });
 }

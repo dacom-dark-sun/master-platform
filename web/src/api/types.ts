@@ -20,3 +20,9 @@ export type PublicMasterDto = components['schemas']['PublicMasterDto'];
 export type PublicStorefrontDto = components['schemas']['PublicStorefrontDto'];
 export type QrCodeDto = components['schemas']['QrCodeDto'];
 export type CreateQrRequest = components['schemas']['CreateQrRequest'];
+
+export type OrderDto = components['schemas']['OrderDto'];
+export type OrderListResponse = components['schemas']['OrderListResponse'];
+export type CreateOrderRequest = components['schemas']['CreateOrderRequest'];
+export type ConfirmPaymentRequest = components['schemas']['ConfirmPaymentRequest'];
+export type NotifyHandoverRequest = components['schemas']['NotifyHandoverRequest'];

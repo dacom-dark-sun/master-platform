@@ -8,7 +8,10 @@
         <span class="brand-name">Платформа мастеров</span>
       </RouterLink>
       <div class="top-actions">
-        <RouterLink to="/login" class="login-link">Войти</RouterLink>
+        <RouterLink v-if="auth.user" to="/app/client/orders" class="login-link">
+          Мои заказы
+        </RouterLink>
+        <RouterLink v-else to="/login" class="login-link">Войти</RouterLink>
         <button
           type="button"
           class="theme-btn"
@@ -117,7 +120,7 @@
             v-for="item in filteredItems"
             :key="item.id"
             class="product-card"
-            @click="selectedItem = item"
+            @click="openItemSheet(item)"
           >
             <div class="product-media">
               <img
@@ -146,8 +149,8 @@
                   <span class="product-price display-num">{{ formatKopeks(item.price_kopeks) }}</span>
                   <span class="prepay-note num">{{ formatPrepayBadge(item.prepay_mode, item.prepay_value) }}</span>
                 </div>
-                <BaseButton variant="primary" size="sm" @click.stop="selectedItem = item">
-                  Подробнее
+                <BaseButton variant="primary" size="sm" @click.stop="openItemSheet(item)">
+                  Заказать
                 </BaseButton>
               </div>
             </div>
@@ -156,7 +159,7 @@
       </template>
     </main>
 
-    <!-- Карточка подробностей позиции -->
+    <!-- Карточка подробностей позиции и оформления заявки -->
     <BottomSheet
       :open="selectedItem !== null"
       :title="selectedItem?.title ?? ''"
@@ -187,44 +190,166 @@
 
         <p v-if="selectedItem.description" class="detail-desc">{{ selectedItem.description }}</p>
 
-        <div class="detail-panel">
-          <div class="dp-title">Получение и прямая оплата</div>
-          <p v-if="storefront.master.pickup_enabled" class="dp-line">
-            <strong>Самовывоз:</strong>
-            {{ storefront.master.pickup_address || 'по договорённости с мастером' }}
-            <template v-if="storefront.master.pickup_schedule">
-              ({{ storefront.master.pickup_schedule }})
-            </template>
-            <template v-if="storefront.master.pickup_contact">
-              · {{ storefront.master.pickup_contact }}
-            </template>
-          </p>
-          <p v-if="deliveryLabel" class="dp-line">
-            <strong>Доставка:</strong> {{ deliveryLabel }} — оплачивается отдельно при получении.
-          </p>
-          <p class="dp-line">
-            Оплата поступает напрямую мастеру без комиссии платформы.
-          </p>
-        </div>
+        <!-- Форма оформления заявки для вошедшего пользователя -->
+        <form v-if="auth.user" class="order-form" @submit.prevent="submitOrder">
+          <div v-if="isPhysicalItem(selectedItem.category)" class="delivery-picker">
+            <span class="field-label">Способ получения</span>
+            <div class="seg-row">
+              <button
+                v-if="storefront.master.pickup_enabled"
+                type="button"
+                class="seg-btn"
+                :class="{ 'is-active': orderForm.mode === 'pickup' }"
+                @click="selectDeliveryMode('pickup')"
+              >
+                Самовывоз
+              </button>
+              <button
+                v-if="hasShipping"
+                type="button"
+                class="seg-btn"
+                :class="{ 'is-active': orderForm.mode === 'shipping' }"
+                data-testid="order-mode-shipping"
+                @click="selectDeliveryMode('shipping')"
+              >
+                Доставка
+              </button>
+            </div>
 
-        <RouterLink to="/login" class="order-cta">
-          Войти для оформления заявки
-          <AppIcon name="arrow-right" :size="16" />
-        </RouterLink>
+            <div v-if="orderForm.mode === 'pickup'" class="detail-panel">
+              <div class="dp-title">Адрес и график самовывоза</div>
+              <p class="dp-line">
+                {{ storefront.master.pickup_address || 'Адрес уточняется с мастером' }}
+              </p>
+              <p v-if="storefront.master.pickup_schedule" class="dp-line">
+                <strong>График:</strong> {{ storefront.master.pickup_schedule }}
+              </p>
+              <p v-if="storefront.master.pickup_contact" class="dp-line num">
+                <strong>Связь:</strong> {{ storefront.master.pickup_contact }}
+              </p>
+            </div>
+
+            <div v-else class="shipping-fields">
+              <div class="seg-row">
+                <button
+                  v-if="storefront.master.delivery_cdek_enabled"
+                  type="button"
+                  class="seg-btn"
+                  :class="{ 'is-active': orderForm.carrier === 'cdek' }"
+                  data-testid="order-carrier-cdek"
+                  @click="orderForm.carrier = 'cdek'"
+                >
+                  СДЭК
+                </button>
+                <button
+                  v-if="storefront.master.delivery_post_enabled"
+                  type="button"
+                  class="seg-btn"
+                  :class="{ 'is-active': orderForm.carrier === 'post' }"
+                  data-testid="order-carrier-post"
+                  @click="orderForm.carrier = 'post'"
+                >
+                  Почта России
+                </button>
+              </div>
+              <p class="shipping-hint">
+                Стоимость доставки оплачивается отдельно при получении.
+              </p>
+              <label class="field">
+                <span class="field-label">Адрес доставки или пункта выдачи</span>
+                <input
+                  v-model.trim="orderForm.delivery_address"
+                  data-testid="order-address-input"
+                  type="text"
+                  required
+                  minlength="5"
+                  maxlength="500"
+                  placeholder="Город, улица, дом или адрес пункта выдачи"
+                  class="input"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div v-else class="detail-panel">
+            <div class="dp-title">Место проведения</div>
+            <p class="dp-line">
+              {{ storefront.master.pickup_address || 'По договорённости с мастером' }}
+              <template v-if="storefront.master.pickup_schedule">
+                · {{ storefront.master.pickup_schedule }}
+              </template>
+            </p>
+          </div>
+
+          <label class="field">
+            <span class="field-label">Комментарий к заказу (необязательно)</span>
+            <textarea
+              v-model.trim="orderForm.client_comment"
+              data-testid="order-comment-input"
+              rows="2"
+              maxlength="600"
+              placeholder="Пожелания по цвету, срокам или удобному времени"
+              class="textarea"
+            ></textarea>
+          </label>
+
+          <p v-if="orderError" class="feedback is-error" role="alert">{{ orderError }}</p>
+
+          <BaseButton
+            variant="jade"
+            size="md"
+            type="submit"
+            :disabled="submittingOrder"
+            data-testid="order-submit-btn"
+          >
+            {{ submittingOrder ? 'Оформляем заявку...' : 'Отправить заявку мастеру' }}
+          </BaseButton>
+        </form>
+
+        <!-- Анонимный просмотр без 152-ФЗ окна: реквизиты получения и переход на вход -->
+        <template v-else>
+          <div class="detail-panel">
+            <div class="dp-title">Получение и прямая оплата</div>
+            <p v-if="storefront.master.pickup_enabled" class="dp-line">
+              <strong>Самовывоз:</strong>
+              {{ storefront.master.pickup_address || 'по договорённости с мастером' }}
+              <template v-if="storefront.master.pickup_schedule">
+                ({{ storefront.master.pickup_schedule }})
+              </template>
+              <template v-if="storefront.master.pickup_contact">
+                · {{ storefront.master.pickup_contact }}
+              </template>
+            </p>
+            <p v-if="deliveryLabel" class="dp-line">
+              <strong>Доставка:</strong> {{ deliveryLabel }} — оплачивается отдельно при получении.
+            </p>
+            <p class="dp-line">
+              Оплата поступает напрямую мастеру без комиссии платформы.
+            </p>
+          </div>
+
+          <RouterLink to="/login" class="order-cta">
+            Войти для оформления заявки
+            <AppIcon name="arrow-right" :size="16" />
+          </RouterLink>
+        </template>
       </template>
     </BottomSheet>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { RouterLink, useRoute } from 'vue-router';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 import {
+  ApiClientError,
   fetchPublicStorefront,
   type CatalogItemDto,
   type PublicStorefrontDto,
 } from '../../api/client';
 import { useQrSource } from '../../composables/useQrSource';
+import { useAuthStore } from '../../stores/authStore';
+import { useOrdersStore } from '../../stores/ordersStore';
 import {
   CATEGORY_OPTIONS,
   categoryMeta,
@@ -239,14 +364,89 @@ import StatusBadge from '../../ui/components/StatusBadge.vue';
 import { useTheme } from '../../ui/theme';
 
 const route = useRoute();
+const router = useRouter();
+const auth = useAuthStore();
+const orders = useOrdersStore();
 const { theme, toggleTheme } = useTheme();
-const { captureFromBrowser } = useQrSource();
+const { captureFromBrowser, getQrSource } = useQrSource();
 
 const storefront = ref<PublicStorefrontDto | null>(null);
 const loading = ref(true);
 const notFound = ref(false);
 const activeCategory = ref<'all' | ItemCategoryCode>('all');
 const selectedItem = ref<CatalogItemDto | null>(null);
+const submittingOrder = ref(false);
+const orderError = ref('');
+const orderForm = reactive({
+  mode: 'pickup' as 'pickup' | 'shipping',
+  carrier: 'cdek' as 'cdek' | 'post',
+  delivery_address: '',
+  client_comment: '',
+});
+
+const hasShipping = computed(() => {
+  const m = storefront.value?.master;
+  return Boolean(m && (m.delivery_cdek_enabled || m.delivery_post_enabled));
+});
+
+function isPhysicalItem(category: string): boolean {
+  return category === 'ready' || category === 'custom';
+}
+
+function selectDeliveryMode(mode: 'pickup' | 'shipping') {
+  orderForm.mode = mode;
+  const m = storefront.value?.master;
+  if (mode === 'shipping' && m) {
+    if (orderForm.carrier === 'cdek' && !m.delivery_cdek_enabled && m.delivery_post_enabled) {
+      orderForm.carrier = 'post';
+    } else if (orderForm.carrier === 'post' && !m.delivery_post_enabled && m.delivery_cdek_enabled) {
+      orderForm.carrier = 'cdek';
+    }
+  }
+}
+
+function openItemSheet(item: CatalogItemDto) {
+  orderError.value = '';
+  const m = storefront.value?.master;
+  orderForm.mode = m && !m.pickup_enabled && hasShipping.value ? 'shipping' : 'pickup';
+  orderForm.carrier = m?.delivery_cdek_enabled ? 'cdek' : 'post';
+  orderForm.delivery_address = '';
+  orderForm.client_comment = '';
+  selectedItem.value = item;
+}
+
+async function submitOrder() {
+  if (!selectedItem.value || !storefront.value) return;
+  orderError.value = '';
+  submittingOrder.value = true;
+  try {
+    const physical = isPhysicalItem(selectedItem.value.category);
+    const deliveryMethod = !physical
+      ? 'pickup'
+      : orderForm.mode === 'pickup'
+        ? 'pickup'
+        : orderForm.carrier;
+    const idemKey = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    await orders.submitClientOrder(
+      {
+        master_slug: storefront.value.master.slug,
+        catalog_item_id: selectedItem.value.id,
+        delivery_method: deliveryMethod,
+        delivery_address: deliveryMethod === 'pickup' ? '' : orderForm.delivery_address,
+        client_comment: orderForm.client_comment,
+        bonus_used_points: 0,
+        source_qr_code: getQrSource() || null,
+      },
+      idemKey
+    );
+    selectedItem.value = null;
+    await router.push('/app/client/orders');
+  } catch (err) {
+    orderError.value = err instanceof ApiClientError ? err.message : 'Не удалось оформить заявку';
+  } finally {
+    submittingOrder.value = false;
+  }
+}
 
 const masterInitials = computed(() => {
   const name = storefront.value?.master.display_name?.trim() ?? 'М';
@@ -292,6 +492,9 @@ function readServerInitialState(expectedSlug: string): PublicStorefrontDto | nul
 
 onMounted(async () => {
   captureFromBrowser();
+  if (!auth.initialized) {
+    void auth.loadSession();
+  }
   const rawSlug = String(route.params.slug ?? '').trim();
   const hydrated = readServerInitialState(rawSlug);
   if (hydrated) {
@@ -737,5 +940,87 @@ onMounted(async () => {
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
+}
+
+.order-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.delivery-picker,
+.shipping-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.seg-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.seg-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.seg-btn.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.shipping-hint {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.input,
+.textarea {
+  width: 100%;
+  border-radius: var(--r-s);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-size: 14.5px;
+}
+
+.input {
+  min-height: 44px;
+  padding: 0 14px;
+}
+
+.textarea {
+  padding: 12px 14px;
+  resize: vertical;
+}
+
+.feedback.is-error {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 14px;
+  border-radius: var(--r-s);
+  background: var(--danger-tint);
+  color: var(--danger);
 }
 </style>

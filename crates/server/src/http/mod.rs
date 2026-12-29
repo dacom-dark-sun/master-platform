@@ -13,6 +13,12 @@ use crate::http::routes::auth::{
     VerifyOtpRequest,
 };
 use crate::http::routes::health::{healthz, metrics, HealthResponse};
+use crate::http::routes::orders::{
+    cancel_client_order, cancel_master_order, complete_master_order, confirm_master_order_payment,
+    create_client_order, list_client_orders, list_master_orders, mark_client_order_paid,
+    notify_master_order_handover, start_master_order_work, ConfirmPaymentRequest,
+    CreateOrderRequest, NotifyHandoverRequest, OrderDto, OrderListResponse,
+};
 use crate::http::routes::qr::{
     create_master_qr_code, delete_master_qr_code, download_master_qr_code, list_master_qr_codes,
     pin_master_qr_code, redirect_qr_scan, CreateQrRequest, QrCodeDto,
@@ -24,19 +30,23 @@ use crate::http::routes::showcase::{
     PublicMasterDto, PublicStorefrontDto, UploadedMediaDto, UpsertCatalogItemRequest,
     UpsertMasterProfileRequest,
 };
+use crate::http::routes::sse::events_stream;
 use crate::web_embed;
 use axum::middleware;
 use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
 use master_platform_domain::ports::MasterLookupPort;
 use master_platform_domain::DomainError;
 use master_platform_infrastructure::auth::{AppCrypto, OAuthClient};
+use master_platform_infrastructure::realtime::PgRealtimeEventBus;
 use std::sync::Arc;
 use std::time::Duration;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::compression::CompressionLayer;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
@@ -48,6 +58,8 @@ pub struct AppState {
     pub identity: Option<Arc<IdentityService>>,
     pub showcase: Option<Arc<ShowcaseService>>,
     pub qr: Option<Arc<QrService>>,
+    pub orders: Option<Arc<OrderService>>,
+    pub realtime: Option<Arc<PgRealtimeEventBus>>,
     pub master_lookup: Option<Arc<dyn MasterLookupPort>>,
     pub crypto: Arc<AppCrypto>,
     pub oauth: Arc<OAuthClient>,
@@ -89,7 +101,18 @@ pub struct AppState {
         routes::qr::create_master_qr_code,
         routes::qr::pin_master_qr_code,
         routes::qr::delete_master_qr_code,
-        routes::qr::download_master_qr_code
+        routes::qr::download_master_qr_code,
+        routes::orders::create_client_order,
+        routes::orders::list_client_orders,
+        routes::orders::mark_client_order_paid,
+        routes::orders::cancel_client_order,
+        routes::orders::list_master_orders,
+        routes::orders::confirm_master_order_payment,
+        routes::orders::start_master_order_work,
+        routes::orders::notify_master_order_handover,
+        routes::orders::complete_master_order,
+        routes::orders::cancel_master_order,
+        routes::sse::events_stream
     ),
     components(schemas(
         HealthResponse,
@@ -116,7 +139,12 @@ pub struct AppState {
         PublicMasterDto,
         PublicStorefrontDto,
         QrCodeDto,
-        CreateQrRequest
+        CreateQrRequest,
+        OrderDto,
+        OrderListResponse,
+        CreateOrderRequest,
+        ConfirmPaymentRequest,
+        NotifyHandoverRequest
     ))
 )]
 pub struct ApiDoc;
@@ -144,11 +172,14 @@ pub fn build_router(state: AppState) -> Router {
         (10, 180, 600)
     };
     let limiter = IpRateLimiter::new(auth_limit, api_limit, public_limit, Duration::from_secs(60));
+    let compression_predicate =
+        DefaultPredicate::new().and(NotForContentType::new("text/event-stream"));
 
     Router::new()
         .route("/healthz", get(healthz))
         .route("/metrics", get(metrics))
         .route("/api/v1/openapi.json", get(openapi_json))
+        .route("/api/v1/events/stream", get(events_stream))
         .route("/api/v1/auth/email/request-otp", post(request_email_otp))
         .route("/api/v1/auth/email/verify-otp", post(verify_email_otp))
         .route("/api/v1/auth/email/confirm", post(confirm_email))
@@ -187,6 +218,39 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/master/qr-codes/{id}/download",
             get(download_master_qr_code),
         )
+        .route(
+            "/api/v1/client/orders",
+            get(list_client_orders).post(create_client_order),
+        )
+        .route(
+            "/api/v1/client/orders/{id}/mark-paid",
+            post(mark_client_order_paid),
+        )
+        .route(
+            "/api/v1/client/orders/{id}/cancel",
+            post(cancel_client_order),
+        )
+        .route("/api/v1/master/orders", get(list_master_orders))
+        .route(
+            "/api/v1/master/orders/{id}/confirm-payment",
+            post(confirm_master_order_payment),
+        )
+        .route(
+            "/api/v1/master/orders/{id}/start-work",
+            post(start_master_order_work),
+        )
+        .route(
+            "/api/v1/master/orders/{id}/handover",
+            post(notify_master_order_handover),
+        )
+        .route(
+            "/api/v1/master/orders/{id}/complete",
+            post(complete_master_order),
+        )
+        .route(
+            "/api/v1/master/orders/{id}/cancel",
+            post(cancel_master_order),
+        )
         .route("/q/{code}", get(redirect_qr_scan))
         .route("/api", any(api_not_found))
         .route("/api/{*rest}", any(api_not_found))
@@ -197,7 +261,7 @@ pub fn build_router(state: AppState) -> Router {
             rate_limit_middleware,
         ))
         .layer(middleware::from_fn(security_headers_middleware))
-        .layer(CompressionLayer::new())
+        .layer(CompressionLayer::new().compress_when(compression_predicate))
         .layer(
             TraceLayer::new_for_http().make_span_with(|req: &axum::http::Request<_>| {
                 tracing::info_span!(

@@ -295,6 +295,95 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await captureLightDark(page, 'qr', 390, 844);
   await captureLightDark(page, 'qr', 1280, 860);
 
+  // E05: Мастер включает копеечную подсказку и реквизиты СБП в профиле
+  await page.evaluate(async (s) => {
+    const res = await fetch('/api/v1/master/profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        slug: s,
+        display_name: 'Мастерская Анны Соколовой',
+        specialty: 'Авторская керамика и мастер-классы',
+        bio: 'Ручная лепка и гончарный круг',
+        city: 'Москва',
+        is_indexed: true,
+        is_published: true,
+        payment_sbp_phone: '+7 999 450-12-34',
+        payment_note: 'Т-Банк / Сбербанк, Анна С.',
+        kopek_hint_enabled: true,
+        pickup_enabled: true,
+        pickup_address: 'Москва, ул. Покровка, 14, стр. 2',
+        pickup_schedule: 'Вт–Сб 12:00–20:00',
+        pickup_contact: '+7 999 450-12-34',
+        delivery_cdek_enabled: true,
+        delivery_post_enabled: true,
+        bonus_enabled: true,
+        bonus_welcome_points: 200,
+        bonus_percent: 5,
+        bonus_max_redeem_percent: 30,
+        require_client_email: false,
+      }),
+    });
+    if (!res.ok) throw new Error(`Master update failed: ${res.status}`);
+  }, slug);
+
+  // Открываем экран заказов мастера (SSE подключён!)
+  await page.goto('/app/master/orders', { waitUntil: 'networkidle' });
+
+  // Во втором контексте клиент входит по sandbox-login, открывает витрину /@slug по QR и оформляет заказ СДЭК
+  const clientContext = await browser.newContext();
+  const clientPage = await clientContext.newPage();
+  await clientPage.setViewportSize({ width: 390, height: 844 });
+  await clientPage.goto(`/q/${qrSlug}`, { waitUntil: 'networkidle' });
+  await clientPage.evaluate(async (s) => {
+    const res = await fetch('/api/v1/auth/sandbox-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: `client-e2e-${s}@example.ru`,
+        display_name: 'Иван Петров',
+      }),
+    });
+    if (!res.ok) throw new Error(`Client sandbox login failed: ${res.status}`);
+  }, suffix);
+
+  await clientPage.reload({ waitUntil: 'networkidle' });
+  await clientPage.getByText('Чайный сервиз на 4 персоны по эскизу').click();
+  await clientPage.getByTestId('order-mode-shipping').click();
+  await clientPage.getByTestId('order-address-input').fill('Москва, ПВЗ СДЭК ул. Мясницкая, 24');
+  await clientPage.getByTestId('order-comment-input').fill('Матовая нефритовая глазурь');
+  await clientPage.getByTestId('order-submit-btn').click();
+
+  await expect(clientPage).toHaveURL(/\/app\/client\/orders$/);
+  await expect(clientPage.getByText('Чайный сервиз на 4 персоны по эскизу')).toBeVisible();
+  await clientPage.getByTestId('client-mark-paid-btn').click();
+  await expect(clientPage.getByText('Ожидает подтверждения мастера')).toBeVisible();
+
+  // Мастер получает новый заказ и отметку «Я оплатил» через SSE без ручной перезагрузки
+  await expect(page.getByText('Чайный сервиз на 4 персоны по эскизу')).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText('Клиент отметил оплату')).toBeVisible({ timeout: 10000 });
+
+  // Снимаем скриншоты заказов мастера (в статусе ожидания подтверждения оплаты)
+  await captureLightDark(page, 'master-orders', 390, 844);
+  await captureLightDark(page, 'master-orders', 1280, 860);
+
+  // Мастер подтверждает предоплату, переводит в работу и оповещает с трек-номером СДЭК
+  await page.getByTestId('confirm-payment-btn').click();
+  await expect(page.getByText('Предоплата получена')).toBeVisible();
+  await page.getByTestId('start-work-btn').click();
+  await expect(page.getByText('В работе').first()).toBeVisible();
+  await page.getByTestId('handover-btn').click();
+  await page.getByTestId('handover-tracking-input').fill('CDEK-149283746');
+  await page.getByTestId('handover-note-input').fill('Отправлено в пункт СДЭК на Покровке');
+  await page.getByTestId('handover-submit-btn').click();
+  await expect(page.getByText('CDEK-149283746')).toBeVisible();
+
+  // Клиент получает статус «Готов к передаче» и трек-номер через SSE без перезагрузки!
+  await expect(clientPage.getByText('CDEK-149283746')).toBeVisible({ timeout: 10000 });
+  await captureLightDark(clientPage, 'client-orders', 390, 844);
+  await captureLightDark(clientPage, 'client-orders', 1280, 860);
+  await clientContext.close();
+
   // Переходим в профиль и выходим из аккаунта
   await page.goto('/app/profile', { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Выйти из аккаунта' }).click();

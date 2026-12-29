@@ -1,20 +1,24 @@
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
+use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
 use master_platform_domain::ports::{HealthCheckPort, MasterLookupPort};
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
 use master_platform_infrastructure::export::qr_renderer::NativeQrRenderer;
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
+use master_platform_infrastructure::postgres::orders::PgOrderRepo;
 use master_platform_infrastructure::postgres::qr::PgQrRepo;
 use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
 use master_platform_infrastructure::postgres::{
     connect_pool, run_migrations, NoopHealthChecker, PgHealthChecker,
 };
+use master_platform_infrastructure::realtime::PgRealtimeEventBus;
 use master_platform_infrastructure::s3::{HybridMediaStorage, NativeImageProcessor, S3Config};
 use master_platform_server::config::AppConfig;
 use master_platform_server::http::{build_router, AppState};
 use std::sync::Arc;
+use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -62,11 +66,13 @@ async fn main() {
         _ => None,
     };
 
-    let (health_port, identity_svc, showcase_svc, qr_svc, master_lookup): (
+    let (health_port, identity_svc, showcase_svc, qr_svc, orders_svc, realtime_bus, master_lookup): (
         Arc<dyn HealthCheckPort>,
         Option<Arc<IdentityService>>,
         Option<Arc<ShowcaseService>>,
         Option<Arc<QrService>>,
+        Option<Arc<OrderService>>,
+        Option<Arc<PgRealtimeEventBus>>,
         Option<Arc<dyn MasterLookupPort>>,
     ) = match &cfg.database_url {
         Some(url) => {
@@ -98,11 +104,31 @@ async fn main() {
             let qr_repo = Arc::new(PgQrRepo::new(pool.clone()));
             let qr = Arc::new(QrService::new(qr_repo, Arc::new(NativeQrRenderer)));
 
+            let realtime = Arc::new(PgRealtimeEventBus::new(pool.clone()));
+            let order_repo = Arc::new(PgOrderRepo::new(pool.clone()));
+            let orders = Arc::new(OrderService::new(
+                order_repo,
+                showcase_repo.clone(),
+                realtime.clone(),
+            ));
+
+            // Периодическая очистка SSE-буфера старше 24 часов.
+            let prune_bus = realtime.clone();
+            tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_secs(3600));
+                loop {
+                    ticker.tick().await;
+                    prune_bus.prune_older_than_24h().await;
+                }
+            });
+
             (
                 Arc::new(PgHealthChecker::new(pool)),
                 Some(identity),
                 Some(showcase),
                 Some(qr),
+                Some(orders),
+                Some(realtime),
                 Some(showcase_repo),
             )
         }
@@ -111,7 +137,7 @@ async fn main() {
                 panic!("DATABASE_URL is required when DEV_SANDBOX=0");
             }
             tracing::warn!("DATABASE_URL is not set; starting in DEV_SANDBOX smoke mode");
-            (Arc::new(NoopHealthChecker), None, None, None, None)
+            (Arc::new(NoopHealthChecker), None, None, None, None, None, None)
         }
     };
 
@@ -120,6 +146,8 @@ async fn main() {
         identity: identity_svc,
         showcase: showcase_svc,
         qr: qr_svc,
+        orders: orders_svc,
+        realtime: realtime_bus,
         master_lookup,
         crypto,
         oauth,

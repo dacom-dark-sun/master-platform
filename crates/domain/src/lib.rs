@@ -1,7 +1,9 @@
 pub mod error;
 pub mod identity;
+pub mod orders;
 pub mod ports;
 pub mod qr;
+pub mod realtime;
 pub mod showcase;
 pub mod types;
 

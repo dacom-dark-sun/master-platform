@@ -2,8 +2,10 @@ import { createRouter, createWebHistory } from 'vue-router';
 import LandingPage from '../screens/public/LandingPage.vue';
 import LoginPage from '../screens/public/LoginPage.vue';
 import PublicStorefrontPage from '../screens/public/PublicStorefrontPage.vue';
+import MasterOrdersPage from '../screens/master/MasterOrdersPage.vue';
 import MasterShowcasePage from '../screens/master/MasterShowcasePage.vue';
 import MasterQrCodesPage from '../screens/master/MasterQrCodesPage.vue';
+import ClientOrdersPage from '../screens/client/ClientOrdersPage.vue';
 import ProfileSettingsPage from '../screens/app/ProfileSettingsPage.vue';
 import SectionPlaceholderPage from '../screens/app/SectionPlaceholderPage.vue';
 
@@ -16,17 +18,7 @@ export const router = createRouter({
     { path: '/app', redirect: '/app/master/showcase' },
     { path: '/app/profile', name: 'profile-settings', component: ProfileSettingsPage },
     { path: '/app/master/showcase', name: 'master-showcase', component: MasterShowcasePage },
-    {
-      path: '/app/master/orders',
-      name: 'master-orders',
-      component: SectionPlaceholderPage,
-      props: {
-        title: 'Заказы',
-        description: 'Приём заявок, ручная сверка предоплат, передача самовывозом и трек-номера СДЭК/Почты России подключаются в следующем обновлении.',
-        icon: 'orders',
-        mode: 'master',
-      },
-    },
+    { path: '/app/master/orders', name: 'master-orders', component: MasterOrdersPage },
     {
       path: '/app/master/clients',
       name: 'master-clients',
@@ -65,17 +57,7 @@ export const router = createRouter({
         mode: 'client',
       },
     },
-    {
-      path: '/app/client/orders',
-      name: 'client-orders',
-      component: SectionPlaceholderPage,
-      props: {
-        title: 'Мои заказы',
-        description: 'Живое отслеживание статусов ваших заявок, реквизитов прямой оплаты и получения заказов подключается в следующем обновлении.',
-        icon: 'orders',
-        mode: 'client',
-      },
-    },
+    { path: '/app/client/orders', name: 'client-orders', component: ClientOrdersPage },
     {
       path: '/app/client/announcements',
       name: 'client-announcements',

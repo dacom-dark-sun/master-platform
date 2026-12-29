@@ -135,6 +135,7 @@
 import { computed, onMounted } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../../stores/authStore';
+import { useRealtimeStore } from '../../stores/realtimeStore';
 import { useTheme } from '../theme';
 import AppIcon from './AppIcon.vue';
 
@@ -146,6 +147,7 @@ const props = defineProps<{
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const realtime = useRealtimeStore();
 const { theme, toggleTheme } = useTheme();
 
 const activeMode = computed<'master' | 'client'>(() => {
@@ -194,10 +196,13 @@ onMounted(async () => {
     const ok = await auth.loadSession();
     if (!ok) {
       await router.replace('/login');
+      return;
     }
   } else if (!auth.user) {
     await router.replace('/login');
+    return;
   }
+  realtime.connect();
 });
 </script>
 
