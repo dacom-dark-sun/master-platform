@@ -368,7 +368,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const orders = useOrdersStore();
 const { theme, toggleTheme } = useTheme();
-const { captureFromBrowser, getQrSource } = useQrSource();
+const { qrSource, captureFromBrowser } = useQrSource();
 
 const storefront = ref<PublicStorefrontDto | null>(null);
 const loading = ref(true);
@@ -435,7 +435,7 @@ async function submitOrder() {
         delivery_address: deliveryMethod === 'pickup' ? '' : orderForm.delivery_address,
         client_comment: orderForm.client_comment,
         bonus_used_points: 0,
-        source_qr_code: getQrSource() || null,
+        source_qr_code: qrSource.value || null,
       },
       idemKey
     );
