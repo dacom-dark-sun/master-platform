@@ -100,6 +100,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/oauth/{provider}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["oauth_callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/oauth/{provider}/start": {
         parameters: {
             query?: never;
@@ -220,6 +236,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             document_version: string;
+            entry_point: string;
             granted: boolean;
             /** Format: uuid */
             id: string;
@@ -237,6 +254,7 @@ export interface components {
         };
         RecordConsentRequest: {
             consent_type: string;
+            entry_point?: string | null;
             granted: boolean;
         };
         RequestOtpRequest: {
@@ -262,6 +280,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             last_name?: string | null;
+            photo_url?: string | null;
             username?: string | null;
         };
         VerifyOtpRequest: {
@@ -270,6 +289,7 @@ export interface components {
             consent_pdn?: boolean;
             display_name?: string | null;
             email: string;
+            entry_point?: string | null;
         };
     };
     responses: never;
@@ -353,6 +373,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
+            /** @description Код относится к другому аккаунту */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
             /** @description Почта уже занята другим аккаунтом */
             409: {
                 headers: {
@@ -395,6 +424,15 @@ export interface operations {
                     "application/json": components["schemas"]["RequestOtpResponse"];
                 };
             };
+            /** @description Требуется авторизация для verify_email */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
             /** @description Некорректный адрес электронной почты */
             422: {
                 headers: {
@@ -406,6 +444,15 @@ export interface operations {
             };
             /** @description Превышен лимит запросов кода */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Почтовый шлюз временно недоступен */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -435,6 +482,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthSessionResponse"];
+                };
+            };
+            /** @description Аккаунт заблокирован */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
             /** @description Неверный код или отсутствует согласие 152-ФЗ */
@@ -504,6 +560,45 @@ export interface operations {
             };
             /** @description Требуется авторизация */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    oauth_callback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Провайдер OAuth: vk или yandex */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Перенаправление в /app после установки cookie сессии */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Недействительный OAuth state или отказ провайдера */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Некорректные параметры callback или нет согласия 152-ФЗ */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -611,6 +706,15 @@ export interface operations {
             };
             /** @description Некорректные данные или отсутствует согласие 152-ФЗ */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Вход через Telegram не настроен */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

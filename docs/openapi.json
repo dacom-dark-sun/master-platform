@@ -96,6 +96,16 @@
               }
             }
           },
+          "403": {
+            "description": "Код относится к другому аккаунту",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Почта уже занята другим аккаунтом",
             "content": {
@@ -146,6 +156,16 @@
               }
             }
           },
+          "401": {
+            "description": "Требуется авторизация для verify_email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Некорректный адрес электронной почты",
             "content": {
@@ -158,6 +178,16 @@
           },
           "429": {
             "description": "Превышен лимит запросов кода",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Почтовый шлюз временно недоступен",
             "content": {
               "application/json": {
                 "schema": {
@@ -192,6 +222,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthSessionResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Аккаунт заблокирован",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -261,6 +301,50 @@
           },
           "401": {
             "description": "Требуется авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/oauth/{provider}/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "oauth_callback",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "Провайдер OAuth: vk или yandex",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Перенаправление в /app после установки cookie сессии"
+          },
+          "403": {
+            "description": "Недействительный OAuth state или отказ провайдера",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Некорректные параметры callback или нет согласия 152-ФЗ",
             "content": {
               "application/json": {
                 "schema": {
@@ -392,6 +476,16 @@
           },
           "422": {
             "description": "Некорректные данные или отсутствует согласие 152-ФЗ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Вход через Telegram не настроен",
             "content": {
               "application/json": {
                 "schema": {
@@ -571,6 +665,7 @@
           "id",
           "consent_type",
           "document_version",
+          "entry_point",
           "granted",
           "created_at"
         ],
@@ -583,6 +678,9 @@
             "format": "date-time"
           },
           "document_version": {
+            "type": "string"
+          },
+          "entry_point": {
             "type": "string"
           },
           "granted": {
@@ -647,6 +745,12 @@
         "properties": {
           "consent_type": {
             "type": "string"
+          },
+          "entry_point": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "granted": {
             "type": "boolean"
@@ -740,6 +844,12 @@
               "null"
             ]
           },
+          "photo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "username": {
             "type": [
               "string",
@@ -772,6 +882,12 @@
           },
           "email": {
             "type": "string"
+          },
+          "entry_point": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }
