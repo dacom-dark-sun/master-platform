@@ -690,6 +690,10 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        ClientMasterListResponse: {
+            items: components["schemas"]["ClientMasterSummaryDto"][];
+            next_cursor?: string | null;
+        };
         ClientMasterSummaryDto: {
             /** Format: int32 */
             bonus_balance: number;
@@ -1513,20 +1517,23 @@ export interface operations {
     };
     list_client_masters: {
         parameters: {
-            query?: never;
+            query?: {
+                cursor?: string | null;
+                limit?: number | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Личный список «Мои мастера» с локальными бонусными балансами */
+            /** @description Личный список «Мои мастера» с локальными бонусными балансами (cursor-пагинация) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ClientMasterSummaryDto"][];
+                    "application/json": components["schemas"]["ClientMasterListResponse"];
                 };
             };
         };
