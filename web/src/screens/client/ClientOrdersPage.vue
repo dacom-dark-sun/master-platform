@@ -572,6 +572,11 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
+.receipt-upload-btn:focus-within {
+  outline: 2px solid var(--jade);
+  outline-offset: 2px;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -611,6 +616,7 @@ onUnmounted(() => {
 
 .actions-left {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }

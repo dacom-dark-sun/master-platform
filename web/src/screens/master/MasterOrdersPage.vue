@@ -63,19 +63,37 @@
             @keyup.enter="applySearch"
           />
         </div>
-        <select
-          v-model="paymentFilter"
-          class="filter-select"
-          aria-label="Фильтр по оплате"
-          @change="applySearch"
-        >
-          <option value="all">Любая оплата</option>
-          <option value="unpaid">Не оплачен</option>
-          <option value="partial">Частичная оплата</option>
-          <option value="paid">Оплачен полностью</option>
-          <option value="not_required">Без оплаты</option>
-        </select>
-        <BaseButton variant="secondary" size="sm" @click="applySearch">Найти</BaseButton>
+        <div class="search-sub-row">
+          <div class="select-wrap">
+            <select
+              v-model="paymentFilter"
+              class="filter-select"
+              aria-label="Фильтр по оплате"
+              @change="applySearch"
+            >
+              <option value="all">Любая оплата</option>
+              <option value="unpaid">Не оплачен</option>
+              <option value="partial">Частичная оплата</option>
+              <option value="paid">Оплачен полностью</option>
+              <option value="not_required">Без оплаты</option>
+            </select>
+            <svg
+              class="select-chevron"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+          <BaseButton variant="primary" size="sm" @click="applySearch">Найти</BaseButton>
+        </div>
       </div>
 
       <!-- Фильтры по статусам (min-height 44px) -->
@@ -699,10 +717,22 @@ onUnmounted(() => {
   gap: 8px;
 }
 
+.search-sub-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
 @media (min-width: 680px) {
   .search-toolbar {
     flex-direction: row;
     align-items: center;
+  }
+  .search-sub-row {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
   }
 }
 
@@ -720,12 +750,26 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
+.select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.select-chevron {
+  position: absolute;
+  right: 12px;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+
 .search-input,
 .filter-select {
   min-height: 44px;
   border-radius: var(--r-s);
   border: 1px solid var(--border-strong);
-  background: var(--surface);
+  background: var(--surface-muted);
   color: var(--ink);
   font-size: 14px;
 }
@@ -736,7 +780,11 @@ onUnmounted(() => {
 }
 
 .filter-select {
-  padding: 0 12px;
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 36px 0 14px;
+  cursor: pointer;
 }
 
 .ref-photos {

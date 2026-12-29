@@ -44,7 +44,7 @@ defineProps({
   min-height: 44px;
   padding: 0 14px;
   font-size: 13.5px;
-  border-radius: 10px;
+  border-radius: var(--r-s);
 }
 
 .is-block {
