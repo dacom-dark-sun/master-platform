@@ -41,7 +41,7 @@
 ## 4. Таблицы PostgreSQL, миграции и резервное копирование
 
 - `20261229200000_init_meta.sql` — служебная стартовая миграция `E01` для проверки пайплайна `sqlx::migrate!()` под `pg_advisory_lock`.
-- Ежедневное резервное копирование (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) и cron `03:15 UTC` в [deploy/ansible/deploy.yml](../deploy/ansible/deploy.yml) — сжатый `pg_dump`, проверка целостности `gzip -t`, хранение `14` дней и опциональная выгрузка в S3 РФ.
+- Ежедневное резервное копирование и проверка восстановления (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) (`03:15 UTC`, хранение 14 дней) и еженедельный restore-drill [deploy/scripts/verify-restore.sh](../deploy/scripts/verify-restore.sh) (`03:45 UTC` по воскресеньям, проверка развёртывания во временную БД и контроль `RTO <= 4 ч`) в [deploy/ansible/deploy.yml](../deploy/ansible/deploy.yml).
 
 ## 5. События SSE и очереди `jobs`
 

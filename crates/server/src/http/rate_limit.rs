@@ -75,11 +75,30 @@ fn extract_client_ip(req: &Request) -> IpAddr {
     IpAddr::V4(Ipv4Addr::LOCALHOST)
 }
 
+fn is_rate_limited_route(path: &str, method: &axum::http::Method) -> bool {
+    // Статика, шрифты, PWA-файлы и служебные пробы не расходуют квоту (защита от CGNAT на ярмарках).
+    if path == "/healthz"
+        || path == "/metrics"
+        || path == "/manifest.webmanifest"
+        || path == "/sw.js"
+        || path == "/icon.svg"
+        || path.starts_with("/assets/")
+        || path.starts_with("/fonts/")
+    {
+        return false;
+    }
+    // Ограничиваем все API-маршруты и любые мутирующие запросы.
+    path.starts_with("/api/") || *method != axum::http::Method::GET
+}
+
 pub async fn rate_limit_middleware(
     State(limiter): State<IpRateLimiter>,
     req: Request,
     next: Next,
 ) -> Response {
+    if !is_rate_limited_route(req.uri().path(), req.method()) {
+        return next.run(req).await;
+    }
     let ip = extract_client_ip(&req);
     if !limiter.allow(ip) {
         let mut resp = ApiError(DomainError::RateLimited).into_response();

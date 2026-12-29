@@ -105,4 +105,37 @@ async fn public_storefront_route_injects_og_meta() {
     let html = String::from_utf8(body.to_vec()).unwrap();
     assert!(html.contains("@anna-ceramics"));
     assert!(html.contains("og:title"));
+    assert!(html.contains("noindex, nofollow"));
+}
+
+#[tokio::test]
+async fn postgres_migrations_and_healthcheck_succeed_when_db_configured() {
+    let Ok(database_url) = std::env::var("DATABASE_URL") else {
+        return;
+    };
+    let pool = master_platform_infrastructure::postgres::connect_pool(&database_url)
+        .await
+        .expect("connect_pool should succeed against CI PostgreSQL");
+    master_platform_infrastructure::postgres::run_migrations(&pool)
+        .await
+        .expect("first run_migrations should succeed");
+    master_platform_infrastructure::postgres::run_migrations(&pool)
+        .await
+        .expect("repeated run_migrations should be idempotent");
+
+    let checker = master_platform_infrastructure::postgres::PgHealthChecker::new(pool);
+    let state = AppState {
+        check_health: Arc::new(CheckHealth::new(Arc::new(checker), false)),
+        public_url: "https://example.test".to_string(),
+        dev_sandbox: false,
+    };
+    let res = build_router(state)
+        .oneshot(Request::builder().uri("/healthz").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["status"], "ok");
+    assert_eq!(json["database"], "ok");
 }

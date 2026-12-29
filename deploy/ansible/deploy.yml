@@ -37,6 +37,7 @@
       loop:
         - "{{ mp_dir }}"
         - "{{ mp_releases }}"
+        - "{{ mp_dir }}/data"
         - "{{ mp_dir }}/backups"
 
     - name: Каталог данных PostgreSQL (сохраняет UID 70 контейнера postgres:17-alpine)
@@ -87,8 +88,15 @@
               -v "{{ mp_dir }}/pgdata:/var/lib/postgresql/data" \
               postgres:17-alpine
           else
-            docker start master-platform-pg || true
+            docker start master-platform-pg
           fi
+          for i in $(seq 1 15); do
+            if docker exec master-platform-pg pg_isready -U master_platform -d master_platform; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
         executable: /bin/bash
       no_log: true
 
@@ -155,14 +163,15 @@
           fi
           ln -sfn "{{ downloaded_bin.stdout | trim }}" "{{ mp_dir }}/current"
           systemctl enable master-platform
-          systemctl restart master-platform
-          for i in $(seq 1 20); do
-            if curl -fsS "http://127.0.0.1:{{ mp_port }}/healthz"; then
-              ls -dt {{ mp_releases }}/bin-* | tail -n +5 | xargs -r rm -f
-              exit 0
-            fi
-            sleep 1
-          done
+          if systemctl restart master-platform; then
+            for i in $(seq 1 20); do
+              if curl -fsS "http://127.0.0.1:{{ mp_port }}/healthz"; then
+                ls -dt {{ mp_releases }}/bin-* | tail -n +5 | xargs -r rm -f
+                exit 0
+              fi
+              sleep 1
+            done
+          fi
           if [ -n "$PREV" ] && [ -x "$PREV" ]; then
             ln -sfn "$PREV" "{{ mp_dir }}/current"
             systemctl restart master-platform || true
@@ -171,19 +180,26 @@
         executable: /bin/bash
       register: deploy_health
 
-    - name: Установить скрипт ежедневного резервного копирования PostgreSQL (NFR15, 14 дней)
+    - name: Установить скрипты резервного копирования и проверки восстановления PostgreSQL (NFR15)
       ansible.builtin.copy:
-        src: ../scripts/backup-postgres.sh
-        dest: /usr/local/bin/master-platform-backup.sh
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
         mode: '0750'
+      loop:
+        - { src: ../scripts/backup-postgres.sh, dest: /usr/local/bin/master-platform-backup.sh }
+        - { src: ../scripts/verify-restore.sh, dest: /usr/local/bin/master-platform-verify-restore.sh }
 
-    - name: Настроить ежедневный cron резервного копирования PostgreSQL
+    - name: Настроить ежедневный cron резервного копирования и еженедельную проверку восстановления (UTC)
       ansible.builtin.cron:
-        name: "Master Platform PostgreSQL daily backup"
-        minute: "15"
-        hour: "3"
-        job: "/usr/local/bin/master-platform-backup.sh"
+        name: "{{ item.name }}"
+        minute: "{{ item.minute }}"
+        hour: "{{ item.hour }}"
+        weekday: "{{ item.weekday }}"
+        job: "TZ=UTC {{ item.job }}"
         state: present
+      loop:
+        - { name: "Master Platform PostgreSQL daily backup", minute: "15", hour: "3", weekday: "*", job: "/usr/local/bin/master-platform-backup.sh" }
+        - { name: "Master Platform PostgreSQL weekly restore drill", minute: "45", hour: "3", weekday: "0", job: "/usr/local/bin/master-platform-verify-restore.sh" }
 
     - name: Итог локальной проверки /healthz
       ansible.builtin.debug:

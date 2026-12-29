@@ -89,13 +89,20 @@ jobs:
           SERVER_PID=$!
           trap "kill $SERVER_PID 2>/dev/null || true" EXIT
 
+          READY=0
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8085/healthz; then
               echo ""
+              READY=1
               break
             fi
             sleep 1
           done
+          if [[ "$READY" != "1" ]]; then
+            echo "Server failed to become ready in 30s:" >&2
+            cat /tmp/server.log >&2
+            exit 1
+          fi
 
           curl -fsS http://127.0.0.1:8085/api/v1/openapi.json > /tmp/openapi-live.json
           grep -q '"/healthz"' /tmp/openapi-live.json

@@ -74,6 +74,15 @@ pub fn build_router(state: AppState) -> Router {
         ))
         .layer(middleware::from_fn(security_headers_middleware))
         .layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|req: &axum::http::Request<_>| {
+                // Логируем только путь без query-параметров (152-ФЗ: защита токенов/OTP в URL).
+                tracing::info_span!(
+                    "http_request",
+                    method = %req.method(),
+                    path = %req.uri().path()
+                )
+            }),
+        )
         .with_state(state)
 }
