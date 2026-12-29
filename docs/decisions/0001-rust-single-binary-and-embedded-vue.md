@@ -5,8 +5,8 @@
 
 ## Решение
 
-1. **Единый нативный бинарник Rust (`axum 0.8.9`, `sqlx 0.9.1`, `utoipa 6.0.0`)** в Cargo workspace из 4 крейтов (`domain` → `application` → `infrastructure` → `server`) с физическим контролем зависимостей через `Cargo.toml`.
-2. **Фронтенд Vue 3 + TypeScript + Vite (`web/`)** компилируется в статику `web/dist` на GitHub Actions и вшивается прямо в бинарник через `rust-embed 8.14.0`. Для `/` и `/@slug` Axum подставляет OpenGraph и `window.__INITIAL_STATE__` без Node.js SSR.
+1. **Единый нативный бинарник Rust (`axum 0.8`, `sqlx 0.8`, `utoipa 5`)** в Cargo workspace из 4 крейтов (`domain` → `application` → `infrastructure` → `server`) с физическим контролем зависимостей через `Cargo.toml`.
+2. **Фронтенд Vue 3 + TypeScript + Vite (`web/`)** с самохостингом шрифтов `Geologica` и `Onest` (`@fontsource`) и PWA-манифестом компилируется в статику `web/dist` на GitHub Actions и вшивается прямо в бинарник через `rust-embed 8`. Для `/` и `/@slug` Axum подставляет OpenGraph и `noindex` без Node.js SSR.
 3. **PostgreSQL 17/18 без Redis на MVP:** вшитые миграции `sqlx::migrate!()` и очередь `jobs` через `FOR UPDATE SKIP LOCKED`; живые обновления — на SSE (`axum::response::Sse`).
 4. **Сборка строго на GitHub Actions (`release.yml`), доставка через Semaphore → `app-1`:** на целевой сервер доставляется готовый бинарник с проверкой SHA-256, запускается как `systemd`-служба за Nginx (`sites-enabled/`).
 

@@ -7,32 +7,59 @@ use master_platform_server::http::{build_router, AppState};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-fn test_router() -> axum::Router {
+fn test_router(dev_sandbox: bool) -> axum::Router {
     let state = AppState {
-        check_health: Arc::new(CheckHealth::new(Arc::new(NoopHealthChecker))),
+        check_health: Arc::new(CheckHealth::new(Arc::new(NoopHealthChecker), dev_sandbox)),
         public_url: "https://example.test".to_string(),
-        dev_sandbox: true,
+        dev_sandbox,
     };
     build_router(state)
 }
 
 #[tokio::test]
-async fn healthz_returns_ok_json() {
-    let app = test_router();
+async fn healthz_returns_ok_json_in_sandbox_and_503_in_prod_without_db() {
+    let app = test_router(true);
     let res = app
         .oneshot(Request::builder().uri("/healthz").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(res.headers()["x-frame-options"], "DENY");
     let body = res.into_body().collect().await.unwrap().to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["status"], "ok");
     assert_eq!(json["database"], "not_configured");
+
+    let prod_app = test_router(false);
+    let res = prod_app
+        .oneshot(Request::builder().uri("/healthz").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn unknown_api_route_returns_404_json_error() {
+    let app = test_router(true);
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/does-not-exist")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["error"]["code"], "NOT_FOUND");
 }
 
 #[tokio::test]
 async fn openapi_endpoint_returns_valid_spec() {
-    let app = test_router();
+    let app = test_router(true);
     let res = app
         .oneshot(
             Request::builder()
@@ -50,7 +77,7 @@ async fn openapi_endpoint_returns_valid_spec() {
 
 #[tokio::test]
 async fn metrics_endpoint_returns_prometheus_text() {
-    let app = test_router();
+    let app = test_router(true);
     let res = app
         .oneshot(Request::builder().uri("/metrics").body(Body::empty()).unwrap())
         .await
@@ -63,7 +90,7 @@ async fn metrics_endpoint_returns_prometheus_text() {
 
 #[tokio::test]
 async fn public_storefront_route_injects_og_meta() {
-    let app = test_router();
+    let app = test_router(true);
     let res = app
         .oneshot(
             Request::builder()

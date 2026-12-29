@@ -26,18 +26,27 @@ impl From<DomainError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = match &self.0 {
-            DomainError::NotFound(_) => StatusCode::NOT_FOUND,
-            DomainError::Forbidden(_) => StatusCode::FORBIDDEN,
-            DomainError::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            DomainError::Conflict(_) => StatusCode::CONFLICT,
-            DomainError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            DomainError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        let (status, client_message) = match &self.0 {
+            DomainError::NotFound(_) => (StatusCode::NOT_FOUND, self.0.to_string()),
+            DomainError::Forbidden(_) => (StatusCode::FORBIDDEN, self.0.to_string()),
+            DomainError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.0.to_string()),
+            DomainError::Conflict(_) => (StatusCode::CONFLICT, self.0.to_string()),
+            DomainError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, self.0.to_string()),
+            DomainError::ServiceUnavailable(_) => {
+                (StatusCode::SERVICE_UNAVAILABLE, self.0.to_string())
+            }
+            DomainError::Internal(details) => {
+                tracing::error!(error = %details, "internal server error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Внутренняя ошибка сервиса".to_string(),
+                )
+            }
         };
         let body = ApiErrorResponse {
             error: ApiErrorBody {
                 code: self.0.code().to_string(),
-                message: self.0.to_string(),
+                message: client_message,
             },
         };
         (status, Json(body)).into_response()

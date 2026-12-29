@@ -1,0 +1,100 @@
+use crate::http::error::ApiError;
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderValue};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use master_platform_domain::DomainError;
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone)]
+pub struct IpRateLimiter {
+    max_requests: u32,
+    window: Duration,
+    buckets: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
+}
+
+impl IpRateLimiter {
+    pub fn new(max_requests: u32, window: Duration) -> Self {
+        Self {
+            max_requests,
+            window,
+            buckets: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn allow(&self, ip: IpAddr) -> bool {
+        let now = Instant::now();
+        let Ok(mut map) = self.buckets.lock() else {
+            return true;
+        };
+
+        // Защита от роста карты в памяти при сканировании с разных IP.
+        if map.len() > 10_000 {
+            map.retain(|_, (_, started)| now.duration_since(*started) < self.window);
+        }
+
+        let entry = map.entry(ip).or_insert((0, now));
+        if now.duration_since(entry.1) >= self.window {
+            *entry = (1, now);
+            return true;
+        }
+        if entry.0 >= self.max_requests {
+            return false;
+        }
+        entry.0 += 1;
+        true
+    }
+}
+
+fn extract_client_ip(req: &Request) -> IpAddr {
+    if let Some(raw) = req
+        .headers()
+        .get("x-real-ip")
+        .or_else(|| req.headers().get("x-forwarded-for"))
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(first) = raw.split(',').next() {
+            if let Ok(ip) = first.trim().parse::<IpAddr>() {
+                return ip;
+            }
+        }
+    }
+    IpAddr::V4(Ipv4Addr::LOCALHOST)
+}
+
+pub async fn rate_limit_middleware(
+    State(limiter): State<IpRateLimiter>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let ip = extract_client_ip(&req);
+    if !limiter.allow(ip) {
+        let mut resp = ApiError(DomainError::RateLimited).into_response();
+        resp.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+        return resp;
+    }
+    next.run(req).await
+}
+
+pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+    );
+    resp
+}

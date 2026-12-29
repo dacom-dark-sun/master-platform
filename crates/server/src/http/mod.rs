@@ -1,13 +1,18 @@
 pub mod error;
+pub mod rate_limit;
 pub mod routes;
 
-use crate::http::error::{ApiErrorBody, ApiErrorResponse};
+use crate::http::error::{ApiError, ApiErrorBody, ApiErrorResponse};
+use crate::http::rate_limit::{rate_limit_middleware, security_headers_middleware, IpRateLimiter};
 use crate::http::routes::health::{healthz, metrics, HealthResponse};
 use crate::web_embed;
-use axum::routing::get;
+use axum::middleware;
+use axum::routing::{any, get};
 use axum::{Json, Router};
 use master_platform_application::health::CheckHealth;
+use master_platform_domain::DomainError;
 use std::sync::Arc;
+use std::time::Duration;
 use tower_http::compression::CompressionLayer;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
@@ -38,12 +43,26 @@ async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
     Json(ApiDoc::openapi())
 }
 
+async fn api_not_found() -> ApiError {
+    ApiError(DomainError::NotFound("Маршрут API не найден".into()))
+}
+
 pub fn build_router(state: AppState) -> Router {
+    let limit_per_min = if state.dev_sandbox { 600 } else { 180 };
+    let limiter = IpRateLimiter::new(limit_per_min, Duration::from_secs(60));
+
     Router::new()
         .route("/healthz", get(healthz))
         .route("/metrics", get(metrics))
         .route("/api/v1/openapi.json", get(openapi_json))
+        .route("/api", any(api_not_found))
+        .route("/api/{*rest}", any(api_not_found))
         .fallback(web_embed::static_or_spa)
+        .layer(middleware::from_fn(security_headers_middleware))
+        .layer(middleware::from_fn_with_state(
+            limiter,
+            rate_limit_middleware,
+        ))
         .layer(RequestBodyLimitLayer::new(15 * 1024 * 1024))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())

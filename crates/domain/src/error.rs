@@ -17,6 +17,9 @@ pub enum DomainError {
     #[error("Слишком много запросов")]
     RateLimited,
 
+    #[error("Сервис временно недоступен: {0}")]
+    ServiceUnavailable(String),
+
     #[error("Внутренняя ошибка сервиса")]
     Internal(String),
 }
@@ -29,6 +32,7 @@ impl DomainError {
             Self::Validation(_) => "VALIDATION_ERROR",
             Self::Conflict(_) => "CONFLICT",
             Self::RateLimited => "RATE_LIMITED",
+            Self::ServiceUnavailable(_) => "SERVICE_UNAVAILABLE",
             Self::Internal(_) => "INTERNAL_ERROR",
         }
     }

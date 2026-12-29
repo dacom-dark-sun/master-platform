@@ -17,6 +17,14 @@ test('landing page health, OG meta and light/dark screenshots (390px + 1280px)',
   const body = await health.json();
   expect(body.status).toBe('ok');
 
+  const manifest = await request.get('/manifest.webmanifest');
+  expect(manifest.status()).toBe(200);
+
+  const missingApi = await request.get('/api/v1/nonexistent');
+  expect(missingApi.status()).toBe(404);
+  const missingBody = await missingApi.json();
+  expect(missingBody.error.code).toBe('NOT_FOUND');
+
   for (const vp of [
     { name: 'mobile-390', width: 390, height: 844 },
     { name: 'desktop-1280', width: 1280, height: 860 },

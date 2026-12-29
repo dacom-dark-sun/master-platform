@@ -1,8 +1,10 @@
+use crate::http::error::ApiError;
 use crate::http::AppState;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{header, Response, StatusCode, Uri};
 use axum::response::IntoResponse;
+use master_platform_domain::DomainError;
 use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
@@ -13,8 +15,13 @@ pub async fn static_or_spa(State(state): State<AppState>, uri: Uri) -> impl Into
     let raw_path = uri.path();
     let trimmed = raw_path.trim_start_matches('/');
 
-    // 1. Отдача статических файлов из web/dist (JS/CSS/шрифты/манифест)
-    if !trimmed.is_empty() && !trimmed.starts_with("api/") {
+    // Любой неизвестный /api/* путь обязан возвращать JSON 404 (единый контракт ApiError).
+    if trimmed == "api" || trimmed.starts_with("api/") {
+        return ApiError(DomainError::NotFound("Маршрут API не найден".into())).into_response();
+    }
+
+    // 1. Отдача статических файлов из web/dist (JS/CSS/шрифты/манифест/sw.js)
+    if !trimmed.is_empty() {
         if let Some(asset) = WebAssets::get(trimmed) {
             let mime = mime_guess::from_path(trimmed).first_or_octet_stream();
             let cache_control = if trimmed.starts_with("assets/") || trimmed.starts_with("fonts/") {
@@ -41,7 +48,8 @@ pub async fn static_or_spa(State(state): State<AppState>, uri: Uri) -> impl Into
     };
 
     let html = String::from_utf8_lossy(&index_file.data);
-    let rendered = inject_meta(&html, raw_path, &state.public_url);
+    // В E03 флаг robots_noindex берётся из профиля мастера (is_indexed = false).
+    let rendered = inject_meta(&html, raw_path, &state.public_url, false);
 
     Response::builder()
         .status(StatusCode::OK)
@@ -59,7 +67,7 @@ fn escape_html(raw: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn inject_meta(template: &str, path: &str, public_url: &str) -> String {
+pub fn inject_meta(template: &str, path: &str, public_url: &str, robots_noindex: bool) -> String {
     let safe_path = escape_html(path);
     let (title, description) = if let Some(slug) = path.strip_prefix("/@") {
         let clean_slug = escape_html(slug.split('/').next().unwrap_or("master"));
@@ -75,18 +83,37 @@ fn inject_meta(template: &str, path: &str, public_url: &str) -> String {
     };
 
     let safe_public_url = escape_html(public_url.trim_end_matches('/'));
+    let robots_line = if robots_noindex {
+        "\n<meta name=\"robots\" content=\"noindex, nofollow\" />"
+    } else {
+        ""
+    };
     let og_block = format!(
         "<title>{title}</title>\n\
          <meta name=\"description\" content=\"{description}\" />\n\
          <meta property=\"og:type\" content=\"website\" />\n\
          <meta property=\"og:title\" content=\"{title}\" />\n\
          <meta property=\"og:description\" content=\"{description}\" />\n\
-         <meta property=\"og:url\" content=\"{safe_public_url}{safe_path}\" />"
+         <meta property=\"og:url\" content=\"{safe_public_url}{safe_path}\" />{robots_line}"
     );
 
     if template.contains("<!--OG_META-->") {
         template.replace("<!--OG_META-->", &og_block)
     } else {
         template.replace("</head>", &format!("{og_block}\n</head>"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inject_meta_adds_noindex_and_escapes_html() {
+        let tpl = "<html><head><!--OG_META--></head><body></body></html>";
+        let out = inject_meta(tpl, "/@anna\"<script>", "https://example.test/", true);
+        assert!(out.contains("content=\"noindex, nofollow\""));
+        assert!(!out.contains("<script>"));
+        assert!(out.contains("https://example.test/@anna&quot;&lt;script&gt;"));
     }
 }

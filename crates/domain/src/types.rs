@@ -16,8 +16,8 @@ pub struct OrderId(pub Uuid);
 
 /// Денежная сумма строго в целых копейках (без плавающей точки).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct MoneyKopeks(pub i64);
+#[serde(try_from = "i64", into = "i64")]
+pub struct MoneyKopeks(i64);
 
 impl MoneyKopeks {
     pub fn new(kopeks: i64) -> Result<Self, DomainError> {
@@ -31,6 +31,20 @@ impl MoneyKopeks {
 
     pub fn as_i64(self) -> i64 {
         self.0
+    }
+}
+
+impl TryFrom<i64> for MoneyKopeks {
+    type Error = DomainError;
+
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<MoneyKopeks> for i64 {
+    fn from(value: MoneyKopeks) -> Self {
+        value.0
     }
 }
 
@@ -79,5 +93,7 @@ mod tests {
     fn money_kopeks_rejects_negative() {
         assert_eq!(MoneyKopeks::new(450017).unwrap().as_i64(), 450017);
         assert!(MoneyKopeks::new(-1).is_err());
+        assert_eq!(MoneyKopeks::try_from(1200).unwrap().as_i64(), 1200);
+        assert!(MoneyKopeks::try_from(-50).is_err());
     }
 }

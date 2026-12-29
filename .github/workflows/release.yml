@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   build-release:
-    runs-on: ubuntu-24.04
+    # Собираем на ubuntu-22.04 (GLIBC 2.35), чтобы бинарник запускался на Ubuntu 22.04, 24.04 и 26.04.
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

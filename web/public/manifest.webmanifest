@@ -1,0 +1,18 @@
+{
+  "name": "Платформа мастеров",
+  "short_name": "Мастера",
+  "description": "Личная витрина, размеченные QR-коды, заказы и клиентская база без комиссии",
+  "lang": "ru",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f8f7",
+  "theme_color": "#047857",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

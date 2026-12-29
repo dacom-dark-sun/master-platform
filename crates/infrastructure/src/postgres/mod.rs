@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use master_platform_domain::ports::{DatabaseHealth, HealthCheckPort};
 use master_platform_domain::DomainError;
 use sqlx::postgres::PgPoolOptions;
-use sqlx::PgPool;
+use sqlx::{Connection, PgPool};
 use std::time::Duration;
 
 const MIGRATION_ADVISORY_LOCK_KEY: i64 = 74_820_190_001;
@@ -25,10 +25,15 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::Error> {
 
     let result = sqlx::migrate!("./migrations").run(&mut *conn).await;
 
-    let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
+    let unlock_res = sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(MIGRATION_ADVISORY_LOCK_KEY)
         .execute(&mut *conn)
         .await;
+
+    if let Err(unlock_err) = unlock_res {
+        tracing::error!(error = %unlock_err, "failed to release migration advisory lock; closing connection");
+        let _ = conn.detach().close().await;
+    }
 
     result.map_err(sqlx::Error::from)
 }
@@ -52,7 +57,7 @@ impl HealthCheckPort for PgHealthChecker {
             .await
             .map_err(|e| {
                 tracing::error!(error = %e, "database health check failed");
-                DomainError::Internal("База данных недоступна".into())
+                DomainError::ServiceUnavailable("База данных недоступна".into())
             })?;
         Ok(DatabaseHealth::Ok)
     }

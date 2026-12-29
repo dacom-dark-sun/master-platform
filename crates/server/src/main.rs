@@ -32,13 +32,16 @@ async fn main() {
             Arc::new(PgHealthChecker::new(pool))
         }
         None => {
-            tracing::warn!("DATABASE_URL is not set; starting in static/smoke mode");
+            if !cfg.dev_sandbox {
+                panic!("DATABASE_URL is required when DEV_SANDBOX=0");
+            }
+            tracing::warn!("DATABASE_URL is not set; starting in DEV_SANDBOX smoke mode");
             Arc::new(NoopHealthChecker)
         }
     };
 
     let state = AppState {
-        check_health: Arc::new(CheckHealth::new(health_port)),
+        check_health: Arc::new(CheckHealth::new(health_port, cfg.dev_sandbox)),
         public_url: cfg.public_url.clone(),
         dev_sandbox: cfg.dev_sandbox,
     };
