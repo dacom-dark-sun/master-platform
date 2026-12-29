@@ -87,7 +87,7 @@
             </div>
             <StatusBadge
               :tone="ann.target_qr_label ? 'jade' : 'neutral'"
-              :shape="ann.target_qr_label ? 'dot' : 'none'"
+              :shape="ann.target_qr_label ? 'dot' : 'ring'"
             >
               {{ ann.target_qr_label ?? 'Вся база клиентов' }}
             </StatusBadge>
