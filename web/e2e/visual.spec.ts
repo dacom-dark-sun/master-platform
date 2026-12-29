@@ -31,6 +31,7 @@ test('landing page health, OG meta and light/dark screenshots (390px + 1280px)',
   ]) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.goto('/', { waitUntil: 'networkidle' });
+    await page.evaluate(() => document.fonts.ready);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await page.screenshot({
       path: path.join(SHOTS_DIR, `landing-${vp.name}-light.png`),

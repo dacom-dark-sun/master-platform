@@ -28,29 +28,32 @@
             Бесплатный веб-инструмент для частных мастеров: изделия в наличии и на заказ, услуги и мастер-классы на одной странице, размеченные QR-коды для ярмарок и прямая оплата на ваши реквизиты.
           </p>
           <div class="hero-actions">
-            <BaseButton variant="jade" size="md" @click="scrollToFeatures">
+            <BaseButton variant="primary" size="md" @click="scrollToFeatures">
               Как устроена платформа
               <AppIcon name="arrow-right" :size="16" />
             </BaseButton>
-            <a href="/api/v1/openapi.json" class="api-link">OpenAPI 3.1</a>
+            <a href="/api/v1/openapi.json" class="api-link">Схема API</a>
           </div>
         </div>
 
-        <aside class="status-panel" aria-label="Статус сервера">
+        <aside class="status-panel" aria-label="Статус платформы">
           <div class="status-head">
-            <span class="status-title">Контур запущен</span>
-            <StatusBadge :tone="health.status === 'ok' ? 'jade' : 'warn'" shape="dot">
+            <span class="status-title">Сервис работает</span>
+            <StatusBadge
+              :tone="health.status === 'ok' ? 'jade' : 'warn'"
+              :shape="health.status === 'ok' ? 'check' : 'dot'"
+            >
               {{ health.status === 'ok' ? 'Готов' : 'Проверка...' }}
             </StatusBadge>
           </div>
           <dl class="status-grid">
             <div class="st-row">
-              <dt>Версия бинарника</dt>
+              <dt>Версия</dt>
               <dd class="num">{{ health.version }}</dd>
             </div>
             <div class="st-row">
-              <dt>База данных</dt>
-              <dd>{{ health.database === 'ok' ? 'PostgreSQL подключена' : 'Автономный режим' }}</dd>
+              <dt>Хранилище данных</dt>
+              <dd>{{ health.database === 'ok' ? 'Подключено' : 'Тестовый режим' }}</dd>
             </div>
             <div class="st-row">
               <dt>Комиссия платформы</dt>
@@ -63,9 +66,12 @@
       <section id="features" class="pillars" aria-label="Возможности платформы">
         <article class="pillar">
           <div class="p-icon"><AppIcon name="grid" :size="20" /></div>
-          <h2 class="p-title">Единая витрина `/@slug`</h2>
+          <h2 class="p-title">
+            <span>Единая витрина</span>
+            <code class="slug-chip">/@slug</code>
+          </h2>
           <p class="p-desc">
-            Готовые изделия, заказы по ТЗ, практики и обучение на одной мобильной странице с гибкими предоплатами на каждую позицию.
+            Готовые изделия, индивидуальные заказы, услуги и мастер-классы на одной мобильной странице с гибкими предоплатами на каждую позицию.
           </p>
         </article>
 
@@ -81,7 +87,7 @@
           <div class="p-icon"><AppIcon name="orders" :size="20" /></div>
           <h2 class="p-title">Заказы и прямая оплата</h2>
           <p class="p-desc">
-            Реквизиты СБП и копеечная подсказка для ручной сверки, самовывоз или СДЭК/Почта с оплатой доставки при получении.
+            Реквизиты СБП и копеечная подсказка для ручной сверки, самовывоз или СДЭК и Почта России с оплатой доставки при получении.
           </p>
         </article>
 
@@ -97,7 +103,7 @@
 
     <footer class="foot">
       <span>Платформа мастеров · 0 % комиссии · 152-ФЗ РФ</span>
-      <span class="num">Rust Axum + Vue 3</span>
+      <span>Прямые продажи без посредников</span>
     </footer>
   </div>
 </template>
@@ -188,16 +194,17 @@ onMounted(async () => {
 .theme-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  min-height: 40px;
-  padding: 0 14px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 16px;
   border-radius: var(--r-pill);
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--ink-2);
   font-size: 13px;
   font-weight: 600;
-  box-shadow: var(--shadow-card);
 }
 
 .container {
@@ -233,6 +240,7 @@ onMounted(async () => {
   font-weight: 700;
   line-height: 1.12;
   letter-spacing: -0.03em;
+  text-wrap: balance;
 }
 
 .hero-lead {
@@ -245,17 +253,27 @@ onMounted(async () => {
 
 .hero-actions {
   display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
   margin-top: 24px;
+}
+
+@media (min-width: 520px) {
+  .hero-actions {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
 }
 
 .api-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-height: 44px;
-  padding: 0 16px;
+  padding: 0 18px;
   border-radius: var(--r-s);
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -353,10 +371,25 @@ onMounted(async () => {
 }
 
 .p-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.02em;
+}
+
+.slug-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: var(--ink-2);
+  border: 1px solid var(--border);
 }
 
 .p-desc {
