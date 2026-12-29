@@ -133,10 +133,11 @@ impl OrderService {
         order_id: OrderId,
     ) -> Result<OrderView, DomainError> {
         let mut view = self.load_client_order_strict(client_user_id, order_id).await?;
+        let prev_updated_at = view.order.updated_at;
         view.order.mark_client_paid(Utc::now())?;
         let updated = self
             .orders
-            .update_order_for_client(client_user_id, &view.order)
+            .update_order_for_client(client_user_id, prev_updated_at, &view.order)
             .await?;
         self.emit_order_event(&updated, "order.payment_marked").await;
         Ok(updated)
@@ -149,6 +150,7 @@ impl OrderService {
         amount_kopeks: Option<i64>,
     ) -> Result<OrderView, DomainError> {
         let mut view = self.load_master_order_strict(master_id, order_id).await?;
+        let prev_updated_at = view.order.updated_at;
         let default_amount = if view.order.paid_kopeks.as_i64() < view.order.prepay_kopeks.as_i64() {
             view.order.prepay_kopeks.as_i64() - view.order.paid_kopeks.as_i64()
         } else {
@@ -159,7 +161,7 @@ impl OrderService {
             .confirm_payment(MoneyKopeks::new(chosen)?, Utc::now())?;
         let updated = self
             .orders
-            .update_order_for_master(master_id, &view.order)
+            .update_order_for_master(master_id, prev_updated_at, &view.order)
             .await?;
         self.emit_order_event(&updated, "order.payment_confirmed")
             .await;
@@ -172,10 +174,11 @@ impl OrderService {
         order_id: OrderId,
     ) -> Result<OrderView, DomainError> {
         let mut view = self.load_master_order_strict(master_id, order_id).await?;
+        let prev_updated_at = view.order.updated_at;
         view.order.advance_to_work(Utc::now())?;
         let updated = self
             .orders
-            .update_order_for_master(master_id, &view.order)
+            .update_order_for_master(master_id, prev_updated_at, &view.order)
             .await?;
         self.emit_order_event(&updated, "order.in_progress").await;
         Ok(updated)
@@ -189,11 +192,12 @@ impl OrderService {
         handover_note: String,
     ) -> Result<OrderView, DomainError> {
         let mut view = self.load_master_order_strict(master_id, order_id).await?;
+        let prev_updated_at = view.order.updated_at;
         view.order
             .notify_handover(tracking_number, handover_note, Utc::now())?;
         let updated = self
             .orders
-            .update_order_for_master(master_id, &view.order)
+            .update_order_for_master(master_id, prev_updated_at, &view.order)
             .await?;
         self.emit_order_event(&updated, "order.handover_notified")
             .await;
@@ -206,10 +210,11 @@ impl OrderService {
         order_id: OrderId,
     ) -> Result<OrderView, DomainError> {
         let mut view = self.load_master_order_strict(master_id, order_id).await?;
+        let prev_updated_at = view.order.updated_at;
         view.order.complete(Utc::now())?;
         let updated = self
             .orders
-            .update_order_for_master(master_id, &view.order)
+            .update_order_for_master(master_id, prev_updated_at, &view.order)
             .await?;
         self.emit_order_event(&updated, "order.completed").await;
         Ok(updated)
@@ -221,10 +226,11 @@ impl OrderService {
         order_id: OrderId,
     ) -> Result<OrderView, DomainError> {
         let mut view = self.load_master_order_strict(master_id, order_id).await?;
+        let prev_updated_at = view.order.updated_at;
         view.order.cancel(Utc::now())?;
         let updated = self
             .orders
-            .update_order_for_master(master_id, &view.order)
+            .update_order_for_master(master_id, prev_updated_at, &view.order)
             .await?;
         self.emit_order_event(&updated, "order.cancelled").await;
         Ok(updated)
@@ -236,10 +242,11 @@ impl OrderService {
         order_id: OrderId,
     ) -> Result<OrderView, DomainError> {
         let mut view = self.load_client_order_strict(client_user_id, order_id).await?;
-        view.order.cancel(Utc::now())?;
+        let prev_updated_at = view.order.updated_at;
+        view.order.cancel_by_client(Utc::now())?;
         let updated = self
             .orders
-            .update_order_for_client(client_user_id, &view.order)
+            .update_order_for_client(client_user_id, prev_updated_at, &view.order)
             .await?;
         self.emit_order_event(&updated, "order.cancelled").await;
         Ok(updated)

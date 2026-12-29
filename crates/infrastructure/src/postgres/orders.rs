@@ -266,6 +266,7 @@ impl OrderRepo for PgOrderRepo {
     async fn update_order_for_master(
         &self,
         master_id: MasterId,
+        expected_updated_at: DateTime<Utc>,
         order: &Order,
     ) -> Result<OrderView, DomainError> {
         let res = sqlx::query(
@@ -278,7 +279,7 @@ impl OrderRepo for PgOrderRepo {
                 delivery_tracking_number = $7,
                 handover_note = $8,
                 updated_at = $9
-            WHERE id = $1 AND master_id = $2
+            WHERE id = $1 AND master_id = $2 AND updated_at = $10
             "#,
         )
         .bind(order.id.0)
@@ -290,11 +291,17 @@ impl OrderRepo for PgOrderRepo {
         .bind(&order.delivery_tracking_number)
         .bind(&order.handover_note)
         .bind(order.updated_at)
+        .bind(expected_updated_at)
         .execute(&self.pool)
         .await
         .map_err(|e| db_err("update_order_for_master", &e))?;
 
         if res.rows_affected() == 0 {
+            if self.find_for_master(master_id, order.id).await?.is_some() {
+                return Err(DomainError::Conflict(
+                    "Заказ уже изменился параллельным запросом — обновите состояние".into(),
+                ));
+            }
             return Err(DomainError::Forbidden(
                 "Недостаточно прав для изменения заказа".into(),
             ));
@@ -308,6 +315,7 @@ impl OrderRepo for PgOrderRepo {
     async fn update_order_for_client(
         &self,
         client_user_id: UserId,
+        expected_updated_at: DateTime<Utc>,
         order: &Order,
     ) -> Result<OrderView, DomainError> {
         let res = sqlx::query(
@@ -317,7 +325,7 @@ impl OrderRepo for PgOrderRepo {
                 client_marked_paid = $4,
                 client_paid_at = $5,
                 updated_at = $6
-            WHERE id = $1 AND client_user_id = $2
+            WHERE id = $1 AND client_user_id = $2 AND updated_at = $7
             "#,
         )
         .bind(order.id.0)
@@ -326,11 +334,21 @@ impl OrderRepo for PgOrderRepo {
         .bind(order.client_marked_paid)
         .bind(order.client_paid_at)
         .bind(order.updated_at)
+        .bind(expected_updated_at)
         .execute(&self.pool)
         .await
         .map_err(|e| db_err("update_order_for_client", &e))?;
 
         if res.rows_affected() == 0 {
+            if self
+                .find_for_client(client_user_id, order.id)
+                .await?
+                .is_some()
+            {
+                return Err(DomainError::Conflict(
+                    "Заказ уже изменился параллельным запросом — обновите состояние".into(),
+                ));
+            }
             return Err(DomainError::Forbidden(
                 "Недостаточно прав для изменения заказа".into(),
             ));

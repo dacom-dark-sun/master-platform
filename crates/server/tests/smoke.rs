@@ -768,6 +768,30 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         .unwrap()
         .to_string();
 
+    // Попытка списать бонусы без бонусного журнала отклоняется с 422.
+    let bad_bonus = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/client/orders")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "master_slug": slug1,
+                        "catalog_item_id": item_id,
+                        "delivery_method": "pickup",
+                        "bonus_used_points": 100
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_bonus.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
     let idem_key = format!("idem-{}", uuid::Uuid::now_v7());
     let create_payload = serde_json::json!({
         "master_slug": slug1,
@@ -872,6 +896,21 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     .unwrap();
     assert_eq!(cp_json["status"], "paid_prepay");
     assert_eq!(cp_json["paid_kopeks"], 84000);
+
+    // Клиент не может отменить уже оплаченный заказ -> 409 Conflict.
+    let client_cancel_paid = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/client/orders/{order_id}/cancel"))
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(client_cancel_paid.status(), StatusCode::CONFLICT);
 
     let in_work = app
         .clone()

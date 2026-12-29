@@ -255,27 +255,15 @@ impl Order {
                 "Количество списываемых баллов не может быть отрицательным".into(),
             ));
         }
-        let bonus_kopeks = i128::from(params.bonus_used_points) * 100;
-        let base_price = i128::from(item.price_kopeks.as_i64());
+        // До подключения транзакционного журнала bonus_ledger (E06) списание бонусов в заявке отклоняется.
         if params.bonus_used_points > 0 {
-            if !master.bonus_enabled {
-                return Err(DomainError::Validation(
-                    "Бонусная программа у этого мастера отключена".into(),
-                ));
-            }
-            let max_bonus_kopeks = (base_price * i128::from(master.bonus_max_redeem_percent)) / 100;
-            if bonus_kopeks > max_bonus_kopeks {
-                return Err(DomainError::Validation(format!(
-                    "Бонусами можно оплатить не более {} % от стоимости",
-                    master.bonus_max_redeem_percent
-                )));
-            }
+            return Err(DomainError::Validation(
+                "Списание бонусных баллов станет доступно после подключения бонусного журнала (E06)"
+                    .into(),
+            ));
         }
 
-        let net_total_kopeks = i64::try_from((base_price - bonus_kopeks).max(0))
-            .map_err(|_| DomainError::Validation("Некорректная итоговая сумма заказа".into()))?;
-        let total_kopeks = MoneyKopeks::new(net_total_kopeks)?;
-
+        let total_kopeks = item.price_kopeks;
         let (_, raw_prepay) = item
             .prepay_mode
             .validate_and_compute(item.price_kopeks, item.prepay_value)?;
@@ -283,7 +271,10 @@ impl Order {
 
         let id = Uuid::now_v7();
         let bytes = id.as_bytes();
-        let short_hex = format!("{:02X}{:02X}", bytes[14], bytes[15]);
+        let short_hex = format!(
+            "{:02X}{:02X}{:02X}{:02X}",
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        );
         let order_number = format!("MP-{}-{}", now.format("%y%m%d"), short_hex);
 
         // Копеечная подсказка для ручной сверки СБП (1..=99 коп.), когда сумма > 0.
@@ -324,15 +315,27 @@ impl Order {
             }
         };
 
-        let source_qr_code = params
-            .source_qr_code
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty() && s.len() <= 48);
+        let source_qr_code = match params.source_qr_code.map(|s| s.trim().to_ascii_lowercase()) {
+            None => None,
+            Some(s) if s.is_empty() => None,
+            Some(s) if s.len() > 48 => {
+                return Err(DomainError::Validation(
+                    "Код источника QR не должен превышать 48 символов".into(),
+                ));
+            }
+            Some(s) => Some(s),
+        };
 
-        let idempotency_key = params
-            .idempotency_key
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty() && s.len() <= 128);
+        let idempotency_key = match params.idempotency_key.map(|s| s.trim().to_string()) {
+            None => None,
+            Some(s) if s.is_empty() => None,
+            Some(s) if s.len() > 128 => {
+                return Err(DomainError::Validation(
+                    "Заголовок Idempotency-Key не должен превышать 128 символов".into(),
+                ));
+            }
+            Some(s) => Some(s),
+        };
 
         Ok(Self {
             id: OrderId(id),
@@ -489,13 +492,11 @@ impl Order {
                 "Передача с трек-номером применяется только к изделиям; для услуг используйте завершение".into(),
             ));
         }
-        if !matches!(
+        let allowed_for_handover = matches!(
             self.status,
-            OrderStatus::New
-                | OrderStatus::PaidPrepay
-                | OrderStatus::InProgress
-                | OrderStatus::ReadyHandover
-        ) {
+            OrderStatus::PaidPrepay | OrderStatus::InProgress | OrderStatus::ReadyHandover
+        ) || (self.status == OrderStatus::New && self.prepay_kopeks.as_i64() == 0);
+        if !allowed_for_handover {
             return Err(DomainError::Conflict(
                 "Оповестить о готовности можно после подтверждения или взятия заказа в работу".into(),
             ));
@@ -537,18 +538,15 @@ impl Order {
             ));
         }
         let allowed = match self.item_kind {
-            OrderKind::Item => matches!(
-                self.status,
-                OrderStatus::ReadyHandover | OrderStatus::InProgress
-            ),
-            OrderKind::Service => matches!(
-                self.status,
-                OrderStatus::Confirmed | OrderStatus::New
-            ),
+            OrderKind::Item => self.status == OrderStatus::ReadyHandover,
+            OrderKind::Service => {
+                self.status == OrderStatus::Confirmed
+                    || (self.status == OrderStatus::New && self.prepay_kopeks.as_i64() == 0)
+            }
         };
         if !allowed {
             return Err(DomainError::Conflict(
-                "Завершить заказ можно после подтверждения или готовности к передаче".into(),
+                "Завершить заказ можно после подтверждения записи или оповещения о готовности".into(),
             ));
         }
         self.status = OrderStatus::Completed;
@@ -556,11 +554,31 @@ impl Order {
         Ok(())
     }
 
-    /// Отмена заказа (мастером или клиентом до завершения).
+    /// Отмена заказа мастером (до завершения).
     pub fn cancel(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
         if self.status.is_terminal() {
             return Err(DomainError::Conflict(
                 "Завершённый или уже отменённый заказ нельзя отменить".into(),
+            ));
+        }
+        self.status = OrderStatus::Cancelled;
+        self.client_marked_paid = false;
+        self.updated_at = now;
+        Ok(())
+    }
+
+    /// Отмена заявки клиентом — разрешена только до подтверждения оплаты и взятия в работу.
+    pub fn cancel_by_client(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+        if self.status.is_terminal() {
+            return Err(DomainError::Conflict(
+                "Завершённый или уже отменённый заказ нельзя отменить".into(),
+            ));
+        }
+        if self.paid_kopeks.as_i64() > 0
+            || !matches!(self.status, OrderStatus::New | OrderStatus::AwaitingPayment)
+        {
+            return Err(DomainError::Conflict(
+                "Отменить оплаченный заказ или заказ в работе может только мастер".into(),
             ));
         }
         self.status = OrderStatus::Cancelled;
@@ -599,12 +617,14 @@ pub trait OrderRepo: Send + Sync {
     async fn update_order_for_master(
         &self,
         master_id: MasterId,
+        expected_updated_at: DateTime<Utc>,
         order: &Order,
     ) -> Result<OrderView, DomainError>;
 
     async fn update_order_for_client(
         &self,
         client_user_id: UserId,
+        expected_updated_at: DateTime<Utc>,
         order: &Order,
     ) -> Result<OrderView, DomainError>;
 
