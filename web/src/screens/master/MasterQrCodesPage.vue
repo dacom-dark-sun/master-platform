@@ -356,16 +356,21 @@ async function copyUrl(url: string) {
 }
 
 onMounted(async () => {
-  if (!auth.initialized) {
-    await auth.loadSession();
-  }
-  if (auth.user) {
-    if (!showcase.loaded) {
-      await showcase.loadMasterWorkspace();
+  pageError.value = '';
+  try {
+    if (!auth.initialized) {
+      await auth.loadSession();
     }
-    if (showcase.profile) {
-      await store.loadQrCodes();
+    if (auth.user) {
+      if (!showcase.loaded) {
+        await showcase.loadMasterWorkspace();
+      }
+      if (showcase.profile) {
+        await store.loadQrCodes();
+      }
     }
+  } catch (err) {
+    pageError.value = err instanceof ApiClientError ? err.message : 'Не удалось загрузить QR-коды';
   }
 });
 </script>

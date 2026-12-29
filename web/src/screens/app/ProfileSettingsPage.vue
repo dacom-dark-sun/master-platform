@@ -243,6 +243,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
 import { ApiClientError } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
+import { useQrStore } from '../../stores/qrStore';
 import { useShowcaseStore } from '../../stores/showcaseStore';
 import AppShell from '../../ui/components/AppShell.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
@@ -251,6 +252,7 @@ import StatusBadge from '../../ui/components/StatusBadge.vue';
 const router = useRouter();
 const auth = useAuthStore();
 const showcase = useShowcaseStore();
+const qrStore = useQrStore();
 
 const newEmail = ref('');
 const confirmCode = ref('');
@@ -418,6 +420,7 @@ async function handleLogout() {
     await auth.logout();
   } finally {
     showcase.reset();
+    qrStore.reset();
     await router.push('/login');
   }
 }

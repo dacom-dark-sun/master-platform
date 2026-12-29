@@ -70,14 +70,29 @@ impl QrRepo for PgQrRepo {
         rows.iter().map(Self::map_qr).collect()
     }
 
-    async fn find_by_id(&self, qr_id: Uuid) -> Result<Option<QrCodeRecord>, DomainError> {
-        let sql = format!("SELECT {QR_COLUMNS} FROM qr_codes WHERE id = $1");
+    async fn find_by_id_for_master(
+        &self,
+        master_id: MasterId,
+        qr_id: Uuid,
+    ) -> Result<Option<QrCodeRecord>, DomainError> {
+        let sql = format!("SELECT {QR_COLUMNS} FROM qr_codes WHERE id = $1 AND master_id = $2");
         let row = sqlx::query(&sql)
             .bind(qr_id)
+            .bind(master_id.0)
             .fetch_optional(&self.pool)
             .await
             .map_err(map_sqlx_err)?;
         row.as_ref().map(Self::map_qr).transpose()
+    }
+
+    async fn exists_by_id(&self, qr_id: Uuid) -> Result<bool, DomainError> {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM qr_codes WHERE id = $1)")
+                .bind(qr_id)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(map_sqlx_err)?;
+        Ok(exists)
     }
 
     async fn find_master_slug(&self, master_id: MasterId) -> Result<Option<Slug>, DomainError> {

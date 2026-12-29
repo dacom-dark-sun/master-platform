@@ -17,6 +17,8 @@ export const useQrStore = defineStore('qr', () => {
   const pinnedQr = computed(() => qrCodes.value.find((q) => q.is_pinned) ?? qrCodes.value[0] ?? null);
 
   async function loadQrCodes() {
+    qrCodes.value = [];
+    loaded.value = false;
     loading.value = true;
     try {
       qrCodes.value = await listMasterQrCodes();

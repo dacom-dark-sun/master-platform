@@ -75,7 +75,7 @@ async function toggleThemeForViewport(page: Page, width: number) {
       return;
     }
   }
-  const mobileBtn = page.locator('.mobile-header .icon-btn');
+  const mobileBtn = page.locator('.mobile-header button.icon-btn');
   if (await mobileBtn.isVisible()) {
     await mobileBtn.click();
     return;

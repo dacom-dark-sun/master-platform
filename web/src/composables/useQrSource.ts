@@ -10,7 +10,11 @@ function readCookie(name: string): string | null {
   for (const part of parts) {
     const [k, ...rest] = part.trim().split('=');
     if (k === name) {
-      return decodeURIComponent(rest.join('='));
+      try {
+        return decodeURIComponent(rest.join('='));
+      } catch {
+        return null;
+      }
     }
   }
   return null;

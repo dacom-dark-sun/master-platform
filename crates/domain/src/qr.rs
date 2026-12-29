@@ -102,7 +102,14 @@ pub fn validate_qr_code(raw: &str) -> Result<String, DomainError> {
 #[async_trait]
 pub trait QrRepo: Send + Sync {
     async fn list_by_master(&self, master_id: MasterId) -> Result<Vec<QrCodeRecord>, DomainError>;
-    async fn find_by_id(&self, qr_id: Uuid) -> Result<Option<QrCodeRecord>, DomainError>;
+    /// Изолированная выборка строго с фильтром `WHERE id = $1 AND master_id = $2`.
+    async fn find_by_id_for_master(
+        &self,
+        master_id: MasterId,
+        qr_id: Uuid,
+    ) -> Result<Option<QrCodeRecord>, DomainError>;
+    /// Возвращает только факт существования записи (без чтения данных чужого тенанта) для различия 403 / 404.
+    async fn exists_by_id(&self, qr_id: Uuid) -> Result<bool, DomainError>;
     async fn find_master_slug(&self, master_id: MasterId) -> Result<Option<Slug>, DomainError>;
     async fn create_qr(
         &self,

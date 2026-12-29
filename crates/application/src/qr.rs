@@ -100,15 +100,15 @@ async fn ensure_qr_owner(
     master_id: MasterId,
     qr_id: Uuid,
 ) -> Result<QrCodeRecord, DomainError> {
-    let Some(qr) = repo.find_by_id(qr_id).await? else {
-        return Err(DomainError::NotFound("QR-код не найден".into()));
-    };
-    if qr.master_id != master_id {
+    if let Some(qr) = repo.find_by_id_for_master(master_id, qr_id).await? {
+        return Ok(qr);
+    }
+    if repo.exists_by_id(qr_id).await? {
         return Err(DomainError::Forbidden(
             "Нет доступа к QR-коду другого мастера".into(),
         ));
     }
-    Ok(qr)
+    Err(DomainError::NotFound("QR-код не найден".into()))
 }
 
 #[cfg(test)]
@@ -136,14 +136,21 @@ mod tests {
                 .cloned()
                 .collect())
         }
-        async fn find_by_id(&self, qr_id: Uuid) -> Result<Option<QrCodeRecord>, DomainError> {
+        async fn find_by_id_for_master(
+            &self,
+            master_id: MasterId,
+            qr_id: Uuid,
+        ) -> Result<Option<QrCodeRecord>, DomainError> {
             Ok(self
                 .rows
                 .lock()
                 .unwrap()
                 .iter()
-                .find(|r| r.id == qr_id)
+                .find(|r| r.id == qr_id && r.master_id == master_id)
                 .cloned())
+        }
+        async fn exists_by_id(&self, qr_id: Uuid) -> Result<bool, DomainError> {
+            Ok(self.rows.lock().unwrap().iter().any(|r| r.id == qr_id))
         }
         async fn find_master_slug(&self, _master_id: MasterId) -> Result<Option<Slug>, DomainError> {
             Ok(Some(Slug::parse("anna-craft").unwrap()))
