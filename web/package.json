@@ -28,10 +28,5 @@
     "vite": "^6.4.6",
     "vitest": "^3.0.8",
     "vue-tsc": "^2.2.8"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   }
 }
