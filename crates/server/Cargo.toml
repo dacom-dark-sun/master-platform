@@ -1,0 +1,27 @@
+[package]
+name = "master-platform-server"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "master-platform-server"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+master-platform-application = { path = "../application" }
+master-platform-domain = { path = "../domain" }
+master-platform-infrastructure = { path = "../infrastructure" }
+mime_guess.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+utoipa.workspace = true
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

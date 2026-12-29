@@ -1,0 +1,35 @@
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum DomainError {
+    #[error("Ресурс не найден: {0}")]
+    NotFound(String),
+
+    #[error("Недостаточно прав: {0}")]
+    Forbidden(String),
+
+    #[error("Ошибка проверки данных: {0}")]
+    Validation(String),
+
+    #[error("Конфликт состояния: {0}")]
+    Conflict(String),
+
+    #[error("Слишком много запросов")]
+    RateLimited,
+
+    #[error("Внутренняя ошибка сервиса")]
+    Internal(String),
+}
+
+impl DomainError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound(_) => "NOT_FOUND",
+            Self::Forbidden(_) => "FORBIDDEN",
+            Self::Validation(_) => "VALIDATION_ERROR",
+            Self::Conflict(_) => "CONFLICT",
+            Self::RateLimited => "RATE_LIMITED",
+            Self::Internal(_) => "INTERNAL_ERROR",
+        }
+    }
+}

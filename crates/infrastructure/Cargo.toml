@@ -1,0 +1,10 @@
+[package]
+name = "master-platform-infrastructure"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+master-platform-domain = { path = "../domain" }
+sqlx.workspace = true
+tracing.workspace = true

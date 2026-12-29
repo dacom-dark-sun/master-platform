@@ -1,0 +1,85 @@
+name: Release & Deploy
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run architectural gates
+        run: bash scripts/check-arch-gates.sh
+
+      - name: Setup pnpm and Node 22
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build embedded Vue 3 frontend
+        working-directory: web
+        run: |
+          pnpm install
+          pnpm build
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo builds
+        uses: Swatinem/rust-cache@v2
+
+      - name: Compile single release binary (with embedded web/dist)
+        run: cargo build --release --bin master-platform-server
+
+      - name: Package artifact and SHA256SUMS
+        run: |
+          mkdir -p release-dist
+          cp target/release/master-platform-server release-dist/master-platform-linux-x86_64
+          chmod +x release-dist/master-platform-linux-x86_64
+          (cd release-dist && sha256sum master-platform-linux-x86_64 > SHA256SUMS)
+          ls -lh release-dist/
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release with binary and checksum
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: "master-platform (${{ steps.meta.outputs.tag }})"
+          make_latest: true
+          fail_on_unmatched_files: true
+          files: |
+            release-dist/master-platform-linux-x86_64
+            release-dist/SHA256SUMS
+
+      - name: Trigger Semaphore deploy callback
+        if: ${{ secrets.SEMAPHORE_DEPLOY_WEBHOOK_URL != '' }}
+        env:
+          WEBHOOK_URL: ${{ secrets.SEMAPHORE_DEPLOY_WEBHOOK_URL }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          curl -fsS -X POST "$WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d "{\"tag\":\"${RELEASE_TAG}\",\"sha\":\"${COMMIT_SHA}\"}"

@@ -1,0 +1,23 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Frontend / Node
+node_modules/
+web/dist/
+app/dist/
+*.log
+.DS_Store
+
+# Secrets & local env
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Test & Playwright artifacts
+playwright-report/
+test-results/
+web/e2e-screenshots/
+coverage/

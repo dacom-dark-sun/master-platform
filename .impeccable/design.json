@@ -1,0 +1,509 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-29T15:00:00Z",
+  "title": "Design System: Платформа мастеров",
+  "extensions": {
+    "colorMeta": {
+      "canvas-light": {
+        "role": "neutral",
+        "displayName": "Canvas Light",
+        "canonical": "#F6F8FA",
+        "tonalRamp": [
+          "#1C232B",
+          "#313B47",
+          "#4D5B6B",
+          "#6D7D8F",
+          "#93A3B5",
+          "#BAC7D6",
+          "#DCE4ED",
+          "#F6F8FA"
+        ]
+      },
+      "canvas-subtle-light": {
+        "role": "neutral",
+        "displayName": "Canvas Subtle Light",
+        "canonical": "#EDF1F5",
+        "tonalRamp": [
+          "#19212A",
+          "#2C3845",
+          "#475666",
+          "#66778A",
+          "#8B9DB0",
+          "#B4C2D1",
+          "#D5DFE8",
+          "#EDF1F5"
+        ]
+      },
+      "surface-light": {
+        "role": "neutral",
+        "displayName": "Surface Light",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "#1E242B",
+          "#3A424D",
+          "#596370",
+          "#7D8794",
+          "#A4ADB8",
+          "#C8CFD6",
+          "#E6EAF0",
+          "#FFFFFF"
+        ]
+      },
+      "surface-muted-light": {
+        "role": "neutral",
+        "displayName": "Surface Muted Light",
+        "canonical": "#F0F4F8",
+        "tonalRamp": [
+          "#1A222B",
+          "#2F3B47",
+          "#4A5969",
+          "#697B8E",
+          "#8EA0B3",
+          "#B7C5D4",
+          "#D8E1EB",
+          "#F0F4F8"
+        ]
+      },
+      "ink-obsidian": {
+        "role": "primary",
+        "displayName": "Ink Obsidian",
+        "canonical": "#0B111A",
+        "tonalRamp": [
+          "#0B111A",
+          "#152030",
+          "#223147",
+          "#364A66",
+          "#546B8A",
+          "#7E94B2",
+          "#B6C5D9",
+          "#E6ECF5"
+        ]
+      },
+      "ink-slate": {
+        "role": "neutral",
+        "displayName": "Ink Slate",
+        "canonical": "#334155",
+        "tonalRamp": [
+          "#141B24",
+          "#232F3E",
+          "#334155",
+          "#4D5F78",
+          "#6E819C",
+          "#95A6BD",
+          "#C2CDD9",
+          "#EBF0F5"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Ink Muted",
+        "canonical": "#4B5565",
+        "tonalRamp": [
+          "#181D24",
+          "#2C333E",
+          "#4B5565",
+          "#677285",
+          "#8691A3",
+          "#A9B2C2",
+          "#CFD5E0",
+          "#EFF2F6"
+        ]
+      },
+      "jade-signal": {
+        "role": "primary",
+        "displayName": "Jade Signal",
+        "canonical": "#047857",
+        "tonalRamp": [
+          "#042F22",
+          "#044D38",
+          "#046549",
+          "#047857",
+          "#109872",
+          "#34BA93",
+          "#8AE0C4",
+          "#E6F7F0"
+        ]
+      },
+      "jade-vivid": {
+        "role": "primary",
+        "displayName": "Jade Vivid",
+        "canonical": "#059669",
+        "tonalRamp": [
+          "#043324",
+          "#04543B",
+          "#057451",
+          "#059669",
+          "#1FB384",
+          "#55CCA5",
+          "#9EE5CE",
+          "#E9FAF4"
+        ]
+      },
+      "jade-deep": {
+        "role": "primary",
+        "displayName": "Jade Deep",
+        "canonical": "#065F46",
+        "tonalRamp": [
+          "#04281E",
+          "#054332",
+          "#065F46",
+          "#0D7C5D",
+          "#259D7B",
+          "#56BEA0",
+          "#9BDCC9",
+          "#E6F7F0"
+        ]
+      },
+      "jade-mist": {
+        "role": "primary",
+        "displayName": "Jade Mist",
+        "canonical": "#E6F7F0",
+        "tonalRamp": [
+          "#07382A",
+          "#0D5842",
+          "#167A5D",
+          "#299C7B",
+          "#53BC9E",
+          "#88D6BF",
+          "#BBEBDD",
+          "#E6F7F0"
+        ]
+      },
+      "canvas-dark": {
+        "role": "neutral",
+        "displayName": "Canvas Dark",
+        "canonical": "#080B10",
+        "tonalRamp": [
+          "#080B10",
+          "#111722",
+          "#1E2736",
+          "#313E52",
+          "#4E5E75",
+          "#76869E",
+          "#A9B5C7",
+          "#E4E9F0"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Surface Dark",
+        "canonical": "#111722",
+        "tonalRamp": [
+          "#080B10",
+          "#111722",
+          "#1E2838",
+          "#324056",
+          "#50617A",
+          "#7889A3",
+          "#ACB8CA",
+          "#E7ECF2"
+        ]
+      },
+      "surface-elevated-dark": {
+        "role": "neutral",
+        "displayName": "Surface Elevated Dark",
+        "canonical": "#161E2C",
+        "tonalRamp": [
+          "#090D14",
+          "#161E2C",
+          "#243044",
+          "#384861",
+          "#576985",
+          "#8192AD",
+          "#B3BFCF",
+          "#E9EEF5"
+        ]
+      },
+      "ink-snow": {
+        "role": "neutral",
+        "displayName": "Ink Snow",
+        "canonical": "#F1F5F9",
+        "tonalRamp": [
+          "#171D24",
+          "#2C3540",
+          "#495463",
+          "#6B788A",
+          "#919FB0",
+          "#BAC5D2",
+          "#DAE1EA",
+          "#F1F5F9"
+        ]
+      },
+      "jade-luminous": {
+        "role": "primary",
+        "displayName": "Jade Luminous",
+        "canonical": "#10B981",
+        "tonalRamp": [
+          "#043324",
+          "#06593E",
+          "#09805A",
+          "#10B981",
+          "#34CC9A",
+          "#6CDDB7",
+          "#ACECD6",
+          "#EBFBF5"
+        ]
+      },
+      "status-cobalt": {
+        "role": "secondary",
+        "displayName": "Status Cobalt",
+        "canonical": "#1D4ED8",
+        "tonalRamp": [
+          "#0E2361",
+          "#163694",
+          "#1D4ED8",
+          "#3B6CE8",
+          "#658FF0",
+          "#95B3F6",
+          "#C5D7FA",
+          "#EFF6FF"
+        ]
+      },
+      "status-amber": {
+        "role": "secondary",
+        "displayName": "Status Amber",
+        "canonical": "#B45309",
+        "tonalRamp": [
+          "#451E04",
+          "#6E3106",
+          "#924208",
+          "#B45309",
+          "#D97716",
+          "#F0A042",
+          "#F8CB8B",
+          "#FEF6E7"
+        ]
+      },
+      "status-mineral-cyan": {
+        "role": "secondary",
+        "displayName": "Status Mineral Cyan",
+        "canonical": "#0E7490",
+        "tonalRamp": [
+          "#073340",
+          "#0A5266",
+          "#0E7490",
+          "#1A93B2",
+          "#41B1CE",
+          "#78CCE2",
+          "#B5E5F1",
+          "#ECFEFF"
+        ]
+      },
+      "status-crimson": {
+        "role": "secondary",
+        "displayName": "Status Crimson",
+        "canonical": "#B91C1C",
+        "tonalRamp": [
+          "#470B0B",
+          "#731212",
+          "#991717",
+          "#B91C1C",
+          "#DC3F3F",
+          "#EE7272",
+          "#F8B1B1",
+          "#FEF2F2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Заголовки экранов на десктопе и крупные суммы в карточках баланса."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Заголовки экранов на смартфоне и шапка публичной витрины мастера."
+      },
+      "head": {
+        "displayName": "Head",
+        "purpose": "Названия позиций, заголовки выдвижных шторок и ключевых блоков."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Описания изделий, заметки CRM, тексты анонсов и поля ввода."
+      },
+      "sub": {
+        "displayName": "Sub",
+        "purpose": "Вторичные строки заказов, параметры предоплаты, подписи настроек."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Статусные бейджи, теги источников QR и вспомогательные счётчики."
+      },
+      "micro": {
+        "displayName": "Micro",
+        "purpose": "Подписи разделов нижней капсулы навигации (нижний порог 11.5px)."
+      }
+    },
+    "shadows": [
+      {
+        "name": "card-ambient",
+        "value": "0 1px 2px rgba(11, 17, 26, 0.035), 0 8px 24px rgba(11, 17, 26, 0.045)",
+        "purpose": "Стандартные карточки заказов, изделий, клиентов и настроек."
+      },
+      {
+        "name": "floating-dock",
+        "value": "0 10px 30px rgba(11, 17, 26, 0.12), 0 1px 3px rgba(11, 17, 26, 0.06)",
+        "purpose": "Парящая мобильная капсула навигации с размытием фона blur(18px)."
+      },
+      {
+        "name": "overlay-sheet",
+        "value": "0 24px 64px rgba(11, 17, 26, 0.22)",
+        "purpose": "Нижние выдвижные шторки и центрированные модальные панели."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.23, 1, 0.32, 1)",
+        "purpose": "Отклик нажатия кнопок (150ms) и переходы интерактивных элементов (200ms)."
+      },
+      {
+        "name": "ease-drawer",
+        "value": "cubic-bezier(0.32, 0.72, 0, 1)",
+        "purpose": "Выезд и скрытие нижних шторок BottomSheet (300ms)."
+      },
+      {
+        "name": "ease-in-out",
+        "value": "cubic-bezier(0.77, 0, 0.175, 1)",
+        "purpose": "Переключение сегментов, тумблеров и плавная смена темы."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "mobile-min",
+        "value": "360px"
+      },
+      {
+        "name": "mobile-ref",
+        "value": "390px"
+      },
+      {
+        "name": "desktop-shell",
+        "value": "960px"
+      },
+      {
+        "name": "wide-grid",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Основное конструктивное действие в глубоком графите с тактильным нажатием.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Добавить позицию</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid transparent; font-family: Onest, sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), background-color 200ms; } .ds-btn-primary { background: #0B111A; color: #FFFFFF; } .ds-btn-primary:hover { background: #1E293B; } .ds-btn-primary:active { transform: scale(0.97); } .ds-btn-primary:focus-visible { outline: 2px solid #047857; outline-offset: 2px; }"
+    },
+    {
+      "name": "Jade Action Button",
+      "kind": "button",
+      "refersTo": "button-jade",
+      "description": "Акцентная нефритовая кнопка для подтверждения оплаты, баллов и отправки заявки.",
+      "html": "<button class=\"ds-btn-jade\">Подтвердить оплату 4 850,42 ₽</button>",
+      "css": ".ds-btn-jade { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 12px; border: none; background: #047857; color: #FFFFFF; font-family: Onest, sans-serif; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), background-color 200ms; } .ds-btn-jade:hover { background: #065F46; } .ds-btn-jade:active { transform: scale(0.97); } .ds-btn-jade:focus-visible { outline: 2px solid #0B111A; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Вторичное действие на мягкой тональной подложке.",
+      "html": "<button class=\"ds-btn-sec\">Экспорт CSV</button>",
+      "css": ".ds-btn-sec { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid rgba(11, 17, 26, 0.08); background: #F0F4F8; color: #0B111A; font-family: Onest, sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), background-color 200ms; } .ds-btn-sec:hover { background: #E2E8F0; } .ds-btn-sec:active { transform: scale(0.97); } .ds-btn-sec:focus-visible { outline: 2px solid #047857; outline-offset: 2px; }"
+    },
+    {
+      "name": "Dual-Cue Status Badge",
+      "kind": "chip",
+      "refersTo": "badge-status",
+      "description": "Статусная пилюля с двойным кодированием: цвет плюс геометрический символ.",
+      "html": "<span class=\"ds-badge ds-badge-warn\"><span class=\"ds-diamond\"></span>Ожидает проверки</span>",
+      "css": ".ds-badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; font-family: Onest, sans-serif; font-size: 12px; font-weight: 600; line-height: 1.2; } .ds-badge-warn { background: #FEF6E7; color: #B45309; } .ds-diamond { width: 7px; height: 7px; background: currentColor; transform: rotate(45deg); border-radius: 1px; }"
+    },
+    {
+      "name": "Text Input Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Поле ввода с минимальной высотой 44px и чётким нефритовым фокусом.",
+      "html": "<input class=\"ds-input\" type=\"text\" value=\"+7 (921) 555-01-42\" aria-label=\"Телефон СБП\" />",
+      "css": ".ds-input { width: 100%; min-height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid rgba(11, 17, 26, 0.14); background: #F0F4F8; color: #0B111A; font-family: Onest, sans-serif; font-size: 15px; transition: border-color 180ms, background-color 180ms; } .ds-input:focus { outline: none; border-color: #047857; background: #FFFFFF; box-shadow: 0 0 0 3px rgba(4, 120, 87, 0.14); }"
+    },
+    {
+      "name": "Order Stepper",
+      "kind": "custom",
+      "refersTo": "card-surface",
+      "description": "Четырёхсегментная шкала этапов заказа без лишнего визуального шума.",
+      "html": "<div class=\"ds-stepper\" role=\"progressbar\" aria-valuenow=\"3\" aria-valuemax=\"4\"><span class=\"ds-seg ds-done\"></span><span class=\"ds-seg ds-done\"></span><span class=\"ds-seg ds-now\"></span><span class=\"ds-seg\"></span></div>",
+      "css": ".ds-stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: 100%; } .ds-seg { height: 4px; border-radius: 999px; background: rgba(11, 17, 26, 0.14); } .ds-seg.ds-done { background: #047857; } .ds-seg.ds-now { background: #0B111A; }"
+    },
+    {
+      "name": "QR Pass Card",
+      "kind": "card",
+      "refersTo": "card-surface",
+      "description": "Фирменная интерактивная карточка активного QR-события в шапке заказов мастера.",
+      "html": "<div class=\"ds-qr-pass\"><div class=\"ds-qr-top\"><span class=\"ds-live\"><span class=\"ds-dot\"></span>Активный QR</span><span class=\"ds-meta\">Ярмарка 18 мая</span></div><div class=\"ds-qr-row\"><strong class=\"ds-num\">24 скана · 16 в CRM</strong><button class=\"ds-qr-btn\">Открыть QR</button></div></div>",
+      "css": ".ds-qr-pass { background: linear-gradient(135deg, #0B111A 0%, #132232 100%); color: #F1F5F9; border-radius: 22px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; font-family: Onest, sans-serif; box-shadow: 0 12px 28px rgba(11, 17, 26, 0.16); } .ds-qr-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #94A3B8; } .ds-live { display: inline-flex; align-items: center; gap: 6px; color: #6EE7B7; font-weight: 600; } .ds-dot { width: 7px; height: 7px; border-radius: 999px; background: #10B981; } .ds-qr-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .ds-num { font-family: Geologica, sans-serif; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; } .ds-qr-btn { min-height: 38px; padding: 0 14px; border-radius: 10px; border: none; background: #10B981; color: #04130D; font-weight: 700; font-size: 13px; cursor: pointer; } .ds-qr-btn:hover { background: #34D399; }"
+    },
+    {
+      "name": "Floating Mobile Dock",
+      "kind": "nav",
+      "refersTo": "nav-dock",
+      "description": "Парящая нижняя навигация из 5 разделов на смартфоне без склейки разных сущностей.",
+      "html": "<nav class=\"ds-dock\"><button class=\"ds-tab ds-active\">Заказы</button><button class=\"ds-tab\">Витрина</button><button class=\"ds-tab\">Клиенты</button><button class=\"ds-tab\">Анонсы</button><button class=\"ds-tab\">QR</button></nav>",
+      "css": ".ds-dock { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; padding: 6px; border-radius: 28px; background: rgba(255, 255, 255, 0.92); border: 1px solid rgba(11, 17, 26, 0.08); box-shadow: 0 10px 30px rgba(11, 17, 26, 0.12); backdrop-filter: blur(18px); } .ds-tab { min-height: 44px; border: none; border-radius: 22px; background: transparent; color: #4B5565; font-family: Onest, sans-serif; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: background-color 180ms, color 180ms; } .ds-tab.ds-active { background: #E6F7F0; color: #065F46; } .ds-tab:focus-visible { outline: 2px solid #047857; outline-offset: -2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Хрусталь и Нефрит (Jade Studio)",
+    "overview": "Дизайн-система соединяет студийную точность технологичного инструмента, лёгкий воздух чистых белых поверхностей и живой нефритовый акцент для ключевых финансовых и QR-действий. Вместо шаблонной «ремесленной бумаги» интерфейс выступает тихой стеклянно-графитовой рамкой, в которой главную роль играют живые фотографии авторских изделий, понятные статусы заказов и осязаемая скорость работы одной рукой на ярмарке.\n\nСистема осознанно отвергает песочно-кремовые и бежевые фоны, терракотовые акценты, шрифты с засечками, фиолетовые ИИ-градиенты и тяжёлые серые B2B-таблицы. Обе темы — светлая «Студийный день» и тёмная «Ночная студия» — построены на одной системе семантических переменных в `app/src/ui/tokens.css`, сохраняют строгую читаемость на 4G-смартфоне и плавно раскрываются в 2–3-колоночную модульную сетку на компьютере.",
+    "keyCharacteristics": [
+      "Холодно-белый фон с тонкими 1px микро-гранями, мягкой рассеянной тенью и полноценной обсидиановой тёмной темой.",
+      "Двухролевая система акцентов: глубокий графит для основных конструктивных действий и нефрит для денег, бонусных баллов, подтверждений и QR-сигнала.",
+      "Кириллическая пара `Geologica` + `Onest` с табличными цифрами (`tabular-nums`) и жёстким нижним порогом читаемости 11.5px.",
+      "Двойное кодирование статусов (цвет + геометрическая фигура маркера) и живая, предсказуемая кинетика переходов без лишних декоративных задержек."
+    ],
+    "rules": [
+      {
+        "name": "The Jade Means Money & Momentum Rule",
+        "body": "Нефритовый цвет (`#047857` / `#10B981`) применяется строго к финансовым подтверждениям, бонусным баллам, активному QR-импульсу и завершённым этапам; конструктивные кнопки создания и навигации удерживаются в глубоком графите (`#0B111A`).",
+        "section": "colors"
+      },
+      {
+        "name": "The Zero-Purple Craft Rule",
+        "body": "Фиолетовые и неоновые акценты полностью исключены из палитры; четвертая категория витрины («Обучение») маркируется минеральным цианом (`#0E7490`).",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Numbers Rule",
+        "body": "Все цены в рублях (`₽`), копеечные суммы СБП, счётчики сканирований и балансы баллов всегда используют `font-variant-numeric: tabular-nums`, чтобы столбцы и живые счётчики не дёргались при обновлении.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-Inside-Card Rule",
+        "body": "Карточка всегда остаётся однослойным контейнером: внутри допускаются только тональные вставки (`--surface-muted`) и горизонтальные разделители 1px, но не вложенные рамки с собственными тенями.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do использовать только CSS-переменные из `app/src/ui/tokens.css`, чтобы светлая и тёмная темы переключались без визуальных артефактов.",
+      "Do оформлять статусы через `StatusBadge.vue` с двойным кодированием (цвет + фигура) и числа через `tabular-nums`.",
+      "Do обеспечивать минимальную зону нажатия 44×44px и поддерживать быстрый доступ к экрану «Профиль и настройки» с любого мобильного и десктопного экрана через аватар.",
+      "Do применять реальные чистые студийные фотографии изделий без наложения цветных фильтров и плотных текстовых плашек поверх центра кадра.",
+      "Do соблюдать точную терминологию: «бонусный баланс» и «бонусные баллы мастера [Имя]», «ручное подтверждение оплаты», «карточка в упаковку».",
+      "Do уважать `prefers-reduced-motion: reduce`, отключая некритичные анимации и переходы."
+    ],
+    "donts": [
+      "Don't использовать песочные, бежевые, кремовые фоны, терракотовые акценты, фиолетовые ИИ-градиенты или шрифты с засечками.",
+      "Don't опускать размер функционального текста и подписей навигации ниже `11.5px` или снижать контраст основного текста ниже WCAG AA (`4.5:1`).",
+      "Don't размещать карточки с рамкой и тенью внутри других карточек.",
+      "Don't использовать эмодзи вместо системных векторных иконок `AppIcon.vue`.",
+      "Don't показывать экран согласия 152-ФЗ при анонимном просмотре публичной витрины или открывать кабинет клиента сразу с чужой витрины минуя раздел «Мои мастера»."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "2c2fbbfc41922e47b247a2f46d7f8178cf997dc0f50711a0162131f0b95fa263"
+  }
+}

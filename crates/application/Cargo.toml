@@ -1,0 +1,9 @@
+[package]
+name = "master-platform-application"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+master-platform-domain = { path = "../domain" }
+thiserror.workspace = true

@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: master_platform
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: master_platform
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run architectural gates (храповики)
+        run: bash scripts/check-arch-gates.sh
+
+      - name: Setup pnpm and Node 22
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Frontend install, typecheck, unit tests, and build
+        working-directory: web
+        run: |
+          pnpm install
+          pnpm typecheck
+          pnpm test
+          pnpm build
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo builds
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust workspace unit & integration tests
+        env:
+          DATABASE_URL: postgres://master_platform:test_password@127.0.0.1:5432/master_platform
+        run: cargo test --workspace
+
+      - name: Build server binary and run Playwright E2E + visual screenshots
+        env:
+          DATABASE_URL: postgres://master_platform:test_password@127.0.0.1:5432/master_platform
+          APP_BIND_ADDR: 127.0.0.1:8085
+          APP_PUBLIC_URL: http://127.0.0.1:8085
+          DEV_SANDBOX: "1"
+        run: |
+          cargo build --bin master-platform-server
+          ./target/debug/master-platform-server > /tmp/server.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8085/healthz; then
+              echo ""
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:8085/api/v1/openapi.json > /tmp/openapi.json
+          grep -q '"/healthz"' /tmp/openapi.json
+
+          cd web
+          pnpm exec playwright install --with-deps chromium
+          E2E_BASE_URL=http://127.0.0.1:8085 pnpm e2e
+
+      - name: Upload Playwright screenshots artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-screenshots
+          path: web/e2e-screenshots/
+          if-no-files-found: warn

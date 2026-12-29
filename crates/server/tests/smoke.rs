@@ -1,0 +1,81 @@
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use master_platform_application::health::CheckHealth;
+use master_platform_infrastructure::postgres::NoopHealthChecker;
+use master_platform_server::http::{build_router, AppState};
+use std::sync::Arc;
+use tower::ServiceExt;
+
+fn test_router() -> axum::Router {
+    let state = AppState {
+        check_health: Arc::new(CheckHealth::new(Arc::new(NoopHealthChecker))),
+        public_url: "https://example.test".to_string(),
+        dev_sandbox: true,
+    };
+    build_router(state)
+}
+
+#[tokio::test]
+async fn healthz_returns_ok_json() {
+    let app = test_router();
+    let res = app
+        .oneshot(Request::builder().uri("/healthz").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["status"], "ok");
+    assert_eq!(json["database"], "not_configured");
+}
+
+#[tokio::test]
+async fn openapi_endpoint_returns_valid_spec() {
+    let app = test_router();
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/openapi.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(json["paths"]["/healthz"].is_object());
+}
+
+#[tokio::test]
+async fn metrics_endpoint_returns_prometheus_text() {
+    let app = test_router();
+    let res = app
+        .oneshot(Request::builder().uri("/metrics").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(text.contains("master_platform_up 1"));
+}
+
+#[tokio::test]
+async fn public_storefront_route_injects_og_meta() {
+    let app = test_router();
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/@anna-ceramics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains("@anna-ceramics"));
+    assert!(html.contains("og:title"));
+}
