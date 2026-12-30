@@ -62,21 +62,6 @@ async fn resolve_principal(
     {
         if let Some(bearer) = auth_val.strip_prefix("Bearer ").map(str::trim) {
             if let Some(principal) = identity.authenticate_api_token(bearer).await? {
-                if let (Some(token_id), Some(op)) = (principal.api_token_id, &state.operator) {
-                    let method = parts.method.as_str();
-                    if matches!(method, "POST" | "PUT" | "PATCH" | "DELETE") {
-                        // 152-ФЗ: записываем только метод и путь без query-параметров и тела.
-                        let path = parts.uri.path();
-                        op.record_agent_api_call(
-                            principal.user.id,
-                            token_id,
-                            method,
-                            path,
-                            "success",
-                        )
-                        .await;
-                    }
-                }
                 return Ok(Some(principal));
             }
         }

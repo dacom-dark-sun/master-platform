@@ -2143,6 +2143,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     let audit_text = String::from_utf8_lossy(&audit_bytes);
     assert!(audit_text.contains("pdn.user_anonymized"));
     assert!(audit_text.contains("api_token.created"));
+    assert!(audit_text.contains("\"outcome\":\"denied\""));
     assert!(!audit_text.contains("Иван Петров"));
 
     let jobs_res = app

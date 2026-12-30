@@ -208,6 +208,24 @@ impl OperatorRepoPort for PgOperatorRepo {
             .await
             .map_err(|_| DomainError::Internal("resolve report tx begin failed".into()))?;
 
+        let existing_status: Option<String> = sqlx::query_scalar(
+            "SELECT status FROM abuse_reports WHERE id = $1 FOR UPDATE",
+        )
+        .bind(report_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("lock abuse report failed".into()))?;
+
+        match existing_status.as_deref() {
+            None => return Err(DomainError::NotFound("Жалоба не найдена".into())),
+            Some("open") => {}
+            Some(_) => {
+                return Err(DomainError::Conflict(
+                    "Жалоба уже рассмотрена оператором".into(),
+                ));
+            }
+        }
+
         let target_master_id: Option<Uuid> = sqlx::query_scalar(
             r#"
             UPDATE abuse_reports
@@ -215,7 +233,7 @@ impl OperatorRepoPort for PgOperatorRepo {
                 resolution_note = $3,
                 resolved_by_user_id = $4,
                 resolved_at = now()
-            WHERE id = $1
+            WHERE id = $1 AND status = 'open'
             RETURNING target_master_id
             "#,
         )
@@ -228,7 +246,9 @@ impl OperatorRepoPort for PgOperatorRepo {
         .map_err(|_| DomainError::Internal("update abuse report failed".into()))?;
 
         let Some(master_id) = target_master_id else {
-            return Err(DomainError::NotFound("Жалоба не найдена".into()));
+            return Err(DomainError::Conflict(
+                "Жалоба уже рассмотрена оператором".into(),
+            ));
         };
 
         if block_storefront || block_broadcasts {
@@ -472,8 +492,44 @@ impl OperatorRepoPort for PgOperatorRepo {
         .await
         .map_err(|_| DomainError::Internal("anonymize users row failed".into()))?;
 
-        // 4. Если у пользователя была витрина мастера — скрываем её и очищаем контактные/платёжные ПДн.
-        sqlx::query(
+        // 3.5. Собираем ссылки на загруженные пользователем медиафайлы (чеки оплаты и фото-референсы)
+        // и удаляем их из media_assets, чтобы GET /api/v1/media/{id} больше не отдавал ПДн.
+        let order_media_rows = sqlx::query(
+            "SELECT reference_photos, payment_receipt_url FROM orders WHERE client_user_id = $1",
+        )
+        .bind(target_user_id.0)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("collect client order media failed".into()))?;
+
+        let mut media_ids_to_delete: Vec<Uuid> = Vec::new();
+        for row in order_media_rows {
+            if let Some(receipt) = row.get::<Option<String>, _>("payment_receipt_url") {
+                if let Some(id) = extract_local_media_uuid(&receipt) {
+                    media_ids_to_delete.push(id);
+                }
+            }
+            let refs: serde_json::Value = row.get("reference_photos");
+            if let Some(arr) = refs.as_array() {
+                for item in arr {
+                    if let Some(url) = item.as_str() {
+                        if let Some(id) = extract_local_media_uuid(url) {
+                            media_ids_to_delete.push(id);
+                        }
+                    }
+                }
+            }
+        }
+        if !media_ids_to_delete.is_empty() {
+            sqlx::query("DELETE FROM media_assets WHERE id = ANY($1)")
+                .bind(&media_ids_to_delete)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("delete client media assets failed".into()))?;
+        }
+
+        // 4. Если у пользователя была витрина мастера — скрываем её, удаляем медиафайлы и очищаем ПДн.
+        let owned_master_id: Option<Uuid> = sqlx::query_scalar(
             r#"
             UPDATE masters
             SET display_name = 'Удалённая мастерская',
@@ -494,14 +550,51 @@ impl OperatorRepoPort for PgOperatorRepo {
                 pickup_contact = '',
                 updated_at = now()
             WHERE user_id = $1
+            RETURNING id
             "#,
         )
         .bind(target_user_id.0)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("anonymize master profile failed".into()))?;
 
-        // 5. Обезличивание CRM-карточек (сохраняем числовую статистику заказов и бонусов).
+        if let Some(mid) = owned_master_id {
+            sqlx::query("DELETE FROM media_assets WHERE master_id = $1")
+                .bind(mid)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("delete master media assets failed".into()))?;
+
+            sqlx::query(
+                r#"
+                UPDATE catalog_items
+                SET is_active = FALSE,
+                    description = '',
+                    photos = '[]'::jsonb,
+                    updated_at = now()
+                WHERE master_id = $1
+                "#,
+            )
+            .bind(mid)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("anonymize master catalog failed".into()))?;
+
+            sqlx::query(
+                r#"
+                UPDATE announcements
+                SET title = 'Удалённый анонс',
+                    body = '[Удалено по запросу 152-ФЗ]'
+                WHERE master_id = $1
+                "#,
+            )
+            .bind(mid)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("anonymize master announcements failed".into()))?;
+        }
+
+        // 5. Обезличивание CRM-карточек (как привязанных по user_id, так и несвязанных офлайн-карточек по прежнему email).
         let anonymized_clients_count = sqlx::query(
             r#"
             UPDATE master_clients
@@ -511,21 +604,26 @@ impl OperatorRepoPort for PgOperatorRepo {
                 notes = '',
                 updated_at = now()
             WHERE user_id = $1
+               OR (user_id IS NULL AND $2::text IS NOT NULL AND lower(email) = lower($2))
             "#,
         )
         .bind(target_user_id.0)
+        .bind(old_email.as_deref())
         .execute(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("anonymize master_clients failed".into()))?
         .rows_affected() as i64;
 
-        // 6. Обезличивание заказов (сохраняем суммы и статусы для учёта мастера).
+        // 6. Обезличивание заказов (очищаем все текстовые поля и медиа, сохраняя суммы и статусы для учёта мастера).
         let anonymized_orders_count = sqlx::query(
             r#"
             UPDATE orders
             SET client_display_name = 'Удалённый клиент',
                 delivery_address = '',
+                delivery_tracking_number = '',
+                pickup_note = '',
                 client_comment = '',
+                handover_note = '',
                 reference_photos = '[]'::jsonb,
                 payment_receipt_url = NULL,
                 updated_at = now()
@@ -537,6 +635,15 @@ impl OperatorRepoPort for PgOperatorRepo {
         .await
         .map_err(|_| DomainError::Internal("anonymize orders failed".into()))?
         .rows_affected() as i64;
+
+        // 6.5. Очищаем свободный текст жалоб, поданных этим пользователем.
+        sqlx::query(
+            "UPDATE abuse_reports SET details = '[Удалено по запросу 152-ФЗ]' WHERE reporter_user_id = $1",
+        )
+        .bind(target_user_id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("anonymize abuse reports failed".into()))?;
 
         // 7. Неизменяемая фиксация в журнале согласий 152-ФЗ и журнале аудита API (без ПДн).
         let entry_point = if is_self_deletion {
@@ -794,6 +901,13 @@ impl OperatorRepoPort for PgOperatorRepo {
             .await
             .map_err(|_| DomainError::Internal("create api token tx begin failed".into()))?;
 
+        // Атомарная сериализация выпуска токенов пользователя для защиты лимита от гонки.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(format!("api_tokens_user:{}", user_id.0))
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("api token advisory lock failed".into()))?;
+
         let active_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM api_tokens WHERE user_id = $1 AND revoked_at IS NULL",
         )
@@ -896,6 +1010,15 @@ impl OperatorRepoPort for PgOperatorRepo {
 
         Ok(updated > 0)
     }
+}
+
+fn extract_local_media_uuid(url: &str) -> Option<Uuid> {
+    let trimmed = url.trim();
+    let suffix = trimmed
+        .strip_prefix("/api/v1/media/")
+        .or_else(|| trimmed.split("/api/v1/media/").nth(1))?;
+    let id_part = suffix.split(['?', '#', '/']).next()?;
+    Uuid::parse_str(id_part).ok()
 }
 
 fn row_to_abuse_report(row: &sqlx::postgres::PgRow) -> Result<AbuseReport, DomainError> {

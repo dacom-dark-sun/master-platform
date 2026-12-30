@@ -278,6 +278,73 @@ async fn api_not_found() -> ApiError {
     ApiError(DomainError::NotFound("Маршрут API не найден".into()))
 }
 
+/// Middleware достоверного аудита мутирующих запросов по Bearer API-токену (`mp_live_...`).
+/// Фиксирует фактический исход ПОСЛЕ выполнения обработчика: `success` (2xx), `denied` (401/403/429), `error` (иные 4xx/5xx).
+async fn agent_api_audit_middleware(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    req: axum::http::Request<axum::body::Body>,
+    next: middleware::Next,
+) -> axum::response::Response {
+    let method = req.method().clone();
+    let is_mutation = matches!(
+        method,
+        axum::http::Method::POST
+            | axum::http::Method::PUT
+            | axum::http::Method::PATCH
+            | axum::http::Method::DELETE
+    );
+    let path = req.uri().path().to_string();
+    let bearer_token = if is_mutation {
+        req.headers()
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .map(str::trim)
+            .filter(|t| t.starts_with("mp_live_"))
+            .map(ToString::to_string)
+    } else {
+        None
+    };
+
+    let principal = if let (Some(raw), Some(identity)) = (&bearer_token, &state.identity) {
+        identity.authenticate_api_token(raw).await.ok().flatten()
+    } else {
+        None
+    };
+
+    let response = next.run(req).await;
+
+    if let (Some(p), Some(op)) = (principal, &state.operator) {
+        if let Some(token_id) = p.api_token_id {
+            let status = response.status();
+            let outcome = if status.is_success() {
+                "success"
+            } else if matches!(
+                status,
+                axum::http::StatusCode::UNAUTHORIZED
+                    | axum::http::StatusCode::FORBIDDEN
+                    | axum::http::StatusCode::TOO_MANY_REQUESTS
+            ) {
+                "denied"
+            } else {
+                "error"
+            };
+            if let Err(err) = op
+                .record_agent_api_call(p.user.id, token_id, method.as_str(), &path, outcome)
+                .await
+            {
+                tracing::error!(
+                    error_code = err.code(),
+                    outcome = outcome,
+                    "failed to append agent api audit log entry"
+                );
+            }
+        }
+    }
+
+    response
+}
+
 pub fn build_router(state: AppState) -> Router {
     let (auth_limit, api_limit, public_limit) = if state.dev_sandbox {
         (60, 600, 1800)
@@ -447,6 +514,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api", any(api_not_found))
         .route("/api/{*rest}", any(api_not_found))
         .fallback(web_embed::static_or_spa)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            agent_api_audit_middleware,
+        ))
         .layer(RequestBodyLimitLayer::new(15 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(
             limiter,

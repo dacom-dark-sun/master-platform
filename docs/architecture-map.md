@@ -108,7 +108,8 @@
 - `20261229231000_orders_attachments.sql` — поля `reference_photos` (FR21), `payment_receipt_url` (FR26) и БД-инварианты `paid_kopeks <= total_kopeks`, `prepay_kopeks <= total_kopeks`.
 - `20261229233000_crm_bonuses.sql` — таблицы `master_clients` (изоляция `master_id`, склейка офлайн-клиентов, бессрочный `source_qr_id`/`source_label`) и `bonus_ledger` (журнал с `idempotency_key UNIQUE`).
 - `20261229235000_messaging_jobs.sql` — таблицы `notification_channels`, `channel_bind_tokens`, `client_unsubscribes`, `announcements`, `announcement_deliveries` и `jobs` (очередь доставки `FOR UPDATE SKIP LOCKED` с `dedup_key UNIQUE`).
-- `20261230001000_operator_api.sql` — поле `masters.is_broadcasts_blocked`, таблицы `abuse_reports` и неизменяемый журнал аудита `api_audit_log` (без ПДн, с cursor-индексами).
+- `20261230001000_operator_api.sql` — поле `masters.is_broadcasts_blocked`, таблицы `abuse_reports` и журнал аудита `api_audit_log` (без ПДн, с cursor-индексами).
+- `20261230002000_audit_immutability.sql` — триггер `trg_api_audit_log_append_only`, гарантирующий неизменяемость `api_audit_log` на уровне PostgreSQL.
 - Ежедневное резервное копирование и проверка восстановления (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) (`03:15 UTC`, хранение 14 дней) и еженедельный restore-drill [deploy/scripts/verify-restore.sh](../deploy/scripts/verify-restore.sh) (`03:45 UTC` по воскресеньям, контроль `RTO <= 4 ч`).
 
 ## 5. События SSE и очереди `jobs`

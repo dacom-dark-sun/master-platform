@@ -117,10 +117,9 @@ impl OperatorService {
         method: &str,
         path: &str,
         outcome: &str,
-    ) {
+    ) -> Result<(), DomainError> {
         let action = format!("agent_api.{method} {path}");
-        let _ = self
-            .repo
+        self.repo
             .append_audit_log(
                 Some(actor_user_id),
                 Some(api_token_id),
@@ -129,7 +128,7 @@ impl OperatorService {
                 None,
                 outcome,
             )
-            .await;
+            .await
     }
 
     pub async fn list_api_tokens(&self, user_id: UserId) -> Result<Vec<ApiTokenMeta>, DomainError> {
