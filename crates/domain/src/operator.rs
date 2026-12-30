@@ -185,6 +185,8 @@ pub struct AnonymizeUserResult {
     pub revoked_sessions_count: i64,
     pub revoked_tokens_count: i64,
     pub completed_at: DateTime<Utc>,
+    #[serde(skip)]
+    pub media_urls_to_purge: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

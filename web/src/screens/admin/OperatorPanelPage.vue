@@ -1,6 +1,8 @@
 <template>
   <AppShell title="Панель оператора" mobile-title="Оператор" mode="master">
-    <section v-if="auth.initialized && auth.user?.role !== 'operator'" class="card empty-card">
+    <div v-if="!auth.initialized" class="card">Проверяем права доступа...</div>
+
+    <section v-else-if="auth.user?.role !== 'operator'" class="card empty-card">
       <div class="empty-icon">
         <AppIcon name="shield" :size="24" />
       </div>

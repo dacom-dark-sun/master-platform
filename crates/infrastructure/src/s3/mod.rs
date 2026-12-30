@@ -210,6 +210,74 @@ impl HybridMediaStorage {
         let public_base = cfg.public_base_url.trim_end_matches('/');
         Ok(format!("{public_base}/{key}"))
     }
+
+    async fn delete_from_s3(&self, cfg: &S3Config, key: &str) -> Result<(), DomainError> {
+        let now = Utc::now();
+        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+        let date_stamp = now.format("%Y%m%d").to_string();
+        let region = "ru-central1";
+        let service = "s3";
+
+        let endpoint = cfg.endpoint.trim_end_matches('/');
+        let host = endpoint
+            .strip_prefix("https://")
+            .or_else(|| endpoint.strip_prefix("http://"))
+            .unwrap_or(endpoint)
+            .split('/')
+            .next()
+            .unwrap_or(endpoint);
+
+        let clean_key = key.trim_start_matches('/');
+        let canonical_uri = format!("/{}/{}", cfg.bucket.trim_matches('/'), clean_key);
+        let empty_payload_hash = hex::encode(Sha256::digest(b""));
+
+        let canonical_headers = format!(
+            "host:{host}\nx-amz-content-sha256:{empty_payload_hash}\nx-amz-date:{amz_date}\n"
+        );
+        let signed_headers = "host;x-amz-content-sha256;x-amz-date";
+        let canonical_request = format!(
+            "DELETE\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{empty_payload_hash}"
+        );
+        let canonical_request_hash = hex::encode(Sha256::digest(canonical_request.as_bytes()));
+        let credential_scope = format!("{date_stamp}/{region}/{service}/aws4_request");
+        let string_to_sign = format!(
+            "AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n{canonical_request_hash}"
+        );
+
+        let k_date = hmac_sha256(format!("AWS4{}", cfg.secret_key).as_bytes(), date_stamp.as_bytes());
+        let k_region = hmac_sha256(&k_date, region.as_bytes());
+        let k_service = hmac_sha256(&k_region, service.as_bytes());
+        let k_signing = hmac_sha256(&k_service, b"aws4_request");
+        let signature = hex::encode(hmac_sha256(&k_signing, string_to_sign.as_bytes()));
+
+        let auth_header = format!(
+            "AWS4-HMAC-SHA256 Credential={}/{}, SignedHeaders={}, Signature={}",
+            cfg.access_key, credential_scope, signed_headers, signature
+        );
+
+        let url = format!("{endpoint}{canonical_uri}");
+        let resp = self
+            .http
+            .delete(&url)
+            .header("x-amz-content-sha256", &empty_payload_hash)
+            .header("x-amz-date", &amz_date)
+            .header("authorization", auth_header)
+            .send()
+            .await
+            .map_err(|_| {
+                tracing::error!("s3 media delete network error");
+                DomainError::ServiceUnavailable("Не удалось удалить медиафайл из S3".into())
+            })?;
+
+        let status = resp.status().as_u16();
+        if resp.status().is_success() || status == 404 {
+            return Ok(());
+        }
+        tracing::error!(status = status, "s3 media delete rejected");
+        Err(DomainError::ServiceUnavailable(
+            "Не удалось удалить медиафайл из S3".into(),
+        ))
+    }
 }
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
@@ -289,6 +357,50 @@ impl MediaStoragePort for HybridMediaStorage {
             content_type,
             bytes,
         }))
+    }
+
+    async fn delete_media_urls(&self, urls: &[String]) -> Result<usize, DomainError> {
+        let mut deleted = 0usize;
+        let mut local_ids: Vec<Uuid> = Vec::new();
+        let s3_prefix = self
+            .s3
+            .as_ref()
+            .map(|c| format!("{}/", c.public_base_url.trim_end_matches('/')));
+
+        for raw in urls {
+            let trimmed = raw.trim();
+            if let Some(suffix) = trimmed
+                .strip_prefix("/api/v1/media/")
+                .or_else(|| trimmed.split("/api/v1/media/").nth(1))
+            {
+                if let Some(id_str) = suffix.split(['?', '#', '/']).next() {
+                    if let Ok(id) = Uuid::parse_str(id_str) {
+                        local_ids.push(id);
+                        continue;
+                    }
+                }
+            }
+            if let (Some(cfg), Some(prefix)) = (&self.s3, &s3_prefix) {
+                if let Some(key) = trimmed.strip_prefix(prefix.as_str()) {
+                    let clean_key = key.split(['?', '#']).next().unwrap_or("");
+                    if clean_key.starts_with("masters/") && !clean_key.contains("..") {
+                        self.delete_from_s3(cfg, clean_key).await?;
+                        deleted += 1;
+                    }
+                }
+            }
+        }
+
+        if !local_ids.is_empty() {
+            let res = sqlx::query("DELETE FROM media_assets WHERE id = ANY($1)")
+                .bind(&local_ids)
+                .execute(&self.pool)
+                .await
+                .map_err(|_| DomainError::Internal("delete local media assets failed".into()))?;
+            deleted += res.rows_affected() as usize;
+        }
+
+        Ok(deleted)
     }
 }
 

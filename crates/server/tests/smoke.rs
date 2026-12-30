@@ -178,10 +178,11 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     ));
 
     let showcase_repo = Arc::new(PgShowcaseRepo::new(pool.clone()));
+    let media_storage = Arc::new(HybridMediaStorage::new(pool.clone(), None));
     let showcase = Arc::new(ShowcaseService::new(
         showcase_repo.clone(),
         Arc::new(NativeImageProcessor),
-        Arc::new(HybridMediaStorage::new(pool.clone(), None)),
+        media_storage.clone(),
     ));
     let qr = Arc::new(QrService::new(
         Arc::new(PgQrRepo::new(pool.clone())),
@@ -238,6 +239,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     let operator = Arc::new(OperatorService::new(
         Arc::new(PgOperatorRepo::new(pool.clone())),
         crypto.clone(),
+        media_storage,
     ));
 
     let state = AppState {

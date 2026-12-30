@@ -286,15 +286,16 @@ async fn agent_api_audit_middleware(
     next: middleware::Next,
 ) -> axum::response::Response {
     let method = req.method().clone();
-    let is_mutation = matches!(
+    let path = req.uri().path().to_string();
+    let is_audited = matches!(
         method,
         axum::http::Method::POST
             | axum::http::Method::PUT
             | axum::http::Method::PATCH
             | axum::http::Method::DELETE
-    );
-    let path = req.uri().path().to_string();
-    let bearer_token = if is_mutation {
+    ) || (method == axum::http::Method::GET
+        && (path.starts_with("/api/v1/master/clients") || path.starts_with("/api/v1/master/orders")));
+    let bearer_token = if is_audited {
         req.headers()
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())

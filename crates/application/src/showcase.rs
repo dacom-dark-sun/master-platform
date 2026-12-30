@@ -436,6 +436,9 @@ mod tests {
         async fn load_media(&self, _media_id: Uuid) -> Result<Option<MediaBlob>, DomainError> {
             Ok(None)
         }
+        async fn delete_media_urls(&self, _urls: &[String]) -> Result<usize, DomainError> {
+            Ok(0)
+        }
     }
 
     #[tokio::test]

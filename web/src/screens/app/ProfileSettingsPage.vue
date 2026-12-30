@@ -966,6 +966,8 @@ async function handleSelfDeleteAccount() {
   try {
     await selfDeleteAccount();
     realtimeStore.disconnect();
+    auth.user = null;
+    auth.consents = [];
     showcase.reset();
     qrStore.reset();
     ordersStore.reset();

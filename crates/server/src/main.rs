@@ -124,7 +124,7 @@ async fn main() {
             let showcase = Arc::new(ShowcaseService::new(
                 showcase_repo.clone(),
                 image_processor,
-                media_storage,
+                media_storage.clone(),
             ));
 
             let qr_repo = Arc::new(PgQrRepo::new(pool.clone()));
@@ -180,6 +180,7 @@ async fn main() {
             let operator = Arc::new(OperatorService::new(
                 Arc::new(PgOperatorRepo::new(pool.clone())),
                 crypto.clone(),
+                media_storage,
             ));
 
             // Фоновый воркер очереди jobs (FOR UPDATE SKIP LOCKED).

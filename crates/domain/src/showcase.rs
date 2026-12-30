@@ -279,6 +279,9 @@ pub trait MediaStoragePort: Send + Sync {
     ) -> Result<StoredMedia, DomainError>;
 
     async fn load_media(&self, media_id: Uuid) -> Result<Option<MediaBlob>, DomainError>;
+
+    /// Удаляет медиафайлы по списку URL (из S3 РФ и/или локальной таблицы `media_assets`) при 152-ФЗ удалении ПДн.
+    async fn delete_media_urls(&self, urls: &[String]) -> Result<usize, DomainError>;
 }
 
 #[cfg(test)]

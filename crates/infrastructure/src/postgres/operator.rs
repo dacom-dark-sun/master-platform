@@ -396,7 +396,7 @@ impl OperatorRepoPort for PgOperatorRepo {
             .map_err(|_| DomainError::Internal("pdn anonymize tx begin failed".into()))?;
 
         let user_row = sqlx::query(
-            "SELECT id, email, role FROM users WHERE id = $1 FOR UPDATE",
+            "SELECT id, email, phone, role FROM users WHERE id = $1 FOR UPDATE",
         )
         .bind(target_user_id.0)
         .fetch_optional(&mut *tx)
@@ -409,6 +409,7 @@ impl OperatorRepoPort for PgOperatorRepo {
 
         let role: String = u.get("role");
         let old_email: Option<String> = u.get("email");
+        let old_phone: Option<String> = u.get("phone");
         if role == "operator" {
             return Err(DomainError::Forbidden(
                 "Учётная запись оператора не может быть удалена через веб-интерфейс".into(),
@@ -492,8 +493,7 @@ impl OperatorRepoPort for PgOperatorRepo {
         .await
         .map_err(|_| DomainError::Internal("anonymize users row failed".into()))?;
 
-        // 3.5. Собираем ссылки на загруженные пользователем медиафайлы (чеки оплаты и фото-референсы)
-        // и удаляем их из media_assets, чтобы GET /api/v1/media/{id} больше не отдавал ПДн.
+        // 3.5. Собираем ВСЕ ссылки на загруженные пользователем медиафайлы (как локальные /api/v1/media/{id}, так и S3-объекты).
         let order_media_rows = sqlx::query(
             "SELECT reference_photos, payment_receipt_url FROM orders WHERE client_user_id = $1",
         )
@@ -503,10 +503,13 @@ impl OperatorRepoPort for PgOperatorRepo {
         .map_err(|_| DomainError::Internal("collect client order media failed".into()))?;
 
         let mut media_ids_to_delete: Vec<Uuid> = Vec::new();
+        let mut media_urls_to_purge: Vec<String> = Vec::new();
         for row in order_media_rows {
             if let Some(receipt) = row.get::<Option<String>, _>("payment_receipt_url") {
                 if let Some(id) = extract_local_media_uuid(&receipt) {
                     media_ids_to_delete.push(id);
+                } else if !receipt.trim().is_empty() {
+                    media_urls_to_purge.push(receipt);
                 }
             }
             let refs: serde_json::Value = row.get("reference_photos");
@@ -515,6 +518,8 @@ impl OperatorRepoPort for PgOperatorRepo {
                     if let Some(url) = item.as_str() {
                         if let Some(id) = extract_local_media_uuid(url) {
                             media_ids_to_delete.push(id);
+                        } else if !url.trim().is_empty() {
+                            media_urls_to_purge.push(url.to_string());
                         }
                     }
                 }
@@ -526,6 +531,44 @@ impl OperatorRepoPort for PgOperatorRepo {
                 .execute(&mut *tx)
                 .await
                 .map_err(|_| DomainError::Internal("delete client media assets failed".into()))?;
+        }
+
+        // Собираем S3-URL аватара, QR-оплаты и фото каталога, если у пользователя есть профиль мастера.
+        let master_media_row = sqlx::query(
+            "SELECT id, avatar_url, payment_qr_url FROM masters WHERE user_id = $1 FOR UPDATE",
+        )
+        .bind(target_user_id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("collect master media failed".into()))?;
+
+        if let Some(m_row) = &master_media_row {
+            let mid: Uuid = m_row.get("id");
+            for col in ["avatar_url", "payment_qr_url"] {
+                if let Some(url) = m_row.get::<Option<String>, _>(col) {
+                    if extract_local_media_uuid(&url).is_none() && !url.trim().is_empty() {
+                        media_urls_to_purge.push(url);
+                    }
+                }
+            }
+            let item_photo_rows =
+                sqlx::query("SELECT photos FROM catalog_items WHERE master_id = $1")
+                    .bind(mid)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(|_| DomainError::Internal("collect catalog photos failed".into()))?;
+            for pr in item_photo_rows {
+                let photos: serde_json::Value = pr.get("photos");
+                if let Some(arr) = photos.as_array() {
+                    for item in arr {
+                        if let Some(url) = item.as_str() {
+                            if extract_local_media_uuid(url).is_none() && !url.trim().is_empty() {
+                                media_urls_to_purge.push(url.to_string());
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // 4. Если у пользователя была витрина мастера — скрываем её, удаляем медиафайлы и очищаем ПДн.
@@ -594,7 +637,7 @@ impl OperatorRepoPort for PgOperatorRepo {
             .map_err(|_| DomainError::Internal("anonymize master announcements failed".into()))?;
         }
 
-        // 5. Обезличивание CRM-карточек (как привязанных по user_id, так и несвязанных офлайн-карточек по прежнему email).
+        // 5. Обезличивание CRM-карточек (привязанных по user_id и несвязанных офлайн-карточек по прежнему email/телефону).
         let anonymized_clients_count = sqlx::query(
             r#"
             UPDATE master_clients
@@ -605,10 +648,12 @@ impl OperatorRepoPort for PgOperatorRepo {
                 updated_at = now()
             WHERE user_id = $1
                OR (user_id IS NULL AND $2::text IS NOT NULL AND lower(email) = lower($2))
+               OR (user_id IS NULL AND $3::text IS NOT NULL AND phone = $3)
             "#,
         )
         .bind(target_user_id.0)
         .bind(old_email.as_deref())
+        .bind(old_phone.as_deref())
         .execute(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("anonymize master_clients failed".into()))?
@@ -701,6 +746,7 @@ impl OperatorRepoPort for PgOperatorRepo {
             revoked_sessions_count,
             revoked_tokens_count,
             completed_at: Utc::now(),
+            media_urls_to_purge,
         })
     }
 

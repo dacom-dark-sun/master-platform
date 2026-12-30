@@ -7,6 +7,7 @@ use master_platform_domain::operator::{
     ModerateMasterInput, ModeratedMasterSummary, OperatorCursor, OperatorRepoPort,
     ResolveAbuseReportInput,
 };
+use master_platform_domain::showcase::MediaStoragePort;
 use master_platform_domain::{DomainError, MasterId, UserId};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -14,11 +15,20 @@ use uuid::Uuid;
 pub struct OperatorService {
     repo: Arc<dyn OperatorRepoPort>,
     crypto: Arc<dyn CryptoPort>,
+    media_storage: Arc<dyn MediaStoragePort>,
 }
 
 impl OperatorService {
-    pub fn new(repo: Arc<dyn OperatorRepoPort>, crypto: Arc<dyn CryptoPort>) -> Self {
-        Self { repo, crypto }
+    pub fn new(
+        repo: Arc<dyn OperatorRepoPort>,
+        crypto: Arc<dyn CryptoPort>,
+        media_storage: Arc<dyn MediaStoragePort>,
+    ) -> Self {
+        Self {
+            repo,
+            crypto,
+            media_storage,
+        }
     }
 
     pub async fn submit_abuse_report(
@@ -85,16 +95,23 @@ impl OperatorService {
             .await
     }
 
-    /// Транзакционное удаление и обезличивание ПДн по 152-ФЗ РФ (`<= 60 сек`) с аудит-логом.
+    /// Транзакционное удаление и обезличивание ПДн по 152-ФЗ РФ (`<= 60 сек`) с очисткой медиа в S3 и аудит-логом.
     pub async fn anonymize_user_pdn(
         &self,
         target_user_id: UserId,
         actor_user_id: UserId,
         is_self_deletion: bool,
     ) -> Result<AnonymizeUserResult, DomainError> {
-        self.repo
+        let result = self
+            .repo
             .anonymize_user_pdn_152fz(target_user_id, actor_user_id, is_self_deletion)
-            .await
+            .await?;
+        if !result.media_urls_to_purge.is_empty() {
+            self.media_storage
+                .delete_media_urls(&result.media_urls_to_purge)
+                .await?;
+        }
+        Ok(result)
     }
 
     pub async fn get_jobs_health(&self) -> Result<JobsHealthSummary, DomainError> {
