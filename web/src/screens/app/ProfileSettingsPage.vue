@@ -324,6 +324,7 @@
             v-model.trim="newEmail"
             type="email"
             required
+            aria-label="Новый адрес электронной почты"
             placeholder="new-email@example.ru"
             class="input"
           />
@@ -334,6 +335,7 @@
             inputmode="numeric"
             maxlength="6"
             required
+            aria-label="6-значный код подтверждения почты"
             placeholder="6-значный код"
             class="input num"
           />

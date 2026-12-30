@@ -170,6 +170,7 @@
             data-testid="anonymize-user-id-input"
             type="text"
             required
+            aria-label="UUID пользователя для обезличивания ПДн"
             placeholder="UUID пользователя (например, 019c...)"
             class="input num"
           />
