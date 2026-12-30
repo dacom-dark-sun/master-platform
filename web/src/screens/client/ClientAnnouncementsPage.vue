@@ -296,10 +296,15 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 700;
-  color: var(--jade-ink);
+  color: var(--ink);
   text-decoration: none;
+}
+
+.master-name-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .feed-date {
@@ -337,6 +342,9 @@ onUnmounted(() => {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
+  }
+  .unsub-btn {
+    margin-right: -12px;
   }
 }
 

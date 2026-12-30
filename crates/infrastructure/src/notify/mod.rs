@@ -4,7 +4,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use chrono::Utc;
 use master_platform_domain::messaging::{
-    ChannelType, ClaimedDeliveryJob, NotificationDispatcherPort,
+    ChannelType, ClaimedDeliveryJob, NotificationDispatcherPort, WebPushSubscriptionInput,
 };
 use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
@@ -15,6 +15,7 @@ use std::time::Duration;
 #[derive(Clone)]
 pub struct MultiChannelDispatcher {
     http: reqwest::Client,
+    push_http: reqwest::Client,
     email_sender: Arc<ConfiguredEmailSender>,
     telegram_bot_token: Option<String>,
     vk_bot_token: Option<String>,
@@ -42,6 +43,11 @@ impl MultiChannelDispatcher {
                 .timeout(Duration::from_secs(10))
                 .build()
                 .expect("reqwest notify client"),
+            push_http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("reqwest push client"),
             email_sender,
             telegram_bot_token,
             vk_bot_token,
@@ -255,6 +261,9 @@ impl NotificationDispatcherPort for MultiChannelDispatcher {
                 ) else {
                     return Err("VAPID_NOT_CONFIGURED".to_string());
                 };
+                // Повторная защита от SSRF перед отправкой + запрет HTTP-редиректов.
+                WebPushSubscriptionInput::validate_endpoint(endpoint)
+                    .map_err(|_| "WEB_PUSH_ENDPOINT_FORBIDDEN".to_string())?;
                 let auth_header = build_vapid_authorization_header(
                     endpoint,
                     pub_key,
@@ -263,7 +272,7 @@ impl NotificationDispatcherPort for MultiChannelDispatcher {
                 )?;
                 // RFC 8030 + RFC 8292: VAPID-авторизованный tickle-push (без ПДн в полезной нагрузке).
                 let resp = self
-                    .http
+                    .push_http
                     .post(endpoint)
                     .header("Authorization", auth_header)
                     .header("TTL", "86400")
@@ -286,15 +295,8 @@ impl NotificationDispatcherPort for MultiChannelDispatcher {
 }
 
 fn extract_origin(endpoint: &str) -> Result<String, String> {
-    let rest = endpoint
-        .strip_prefix("https://")
-        .ok_or_else(|| "WEB_PUSH_INVALID_ENDPOINT".to_string())?;
-    let authority = rest
-        .split('/')
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "WEB_PUSH_INVALID_ENDPOINT".to_string())?;
-    Ok(format!("https://{authority}"))
+    WebPushSubscriptionInput::validate_endpoint(endpoint)
+        .map_err(|_| "WEB_PUSH_INVALID_ENDPOINT".to_string())
 }
 
 fn decode_vapid_pkcs8(priv_key_str: &str, pub_key_b64url: &str) -> Result<Vec<u8>, String> {

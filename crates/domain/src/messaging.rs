@@ -85,26 +85,56 @@ pub struct WebPushSubscriptionInput {
 }
 
 impl WebPushSubscriptionInput {
-    pub fn validate(&self) -> Result<(), DomainError> {
-        let endpoint = self.endpoint.trim();
+    /// Строгая проверка URL подписки Web Push с защитой от SSRF (запрещены userinfo `@`, `\`, не-443 порты, редиректы).
+    pub fn validate_endpoint(raw: &str) -> Result<String, DomainError> {
+        let endpoint = raw.trim();
         let Some(rest) = endpoint.strip_prefix("https://") else {
             return Err(DomainError::Validation(
                 "Адрес Web Push подписки должен начинаться с https://".into(),
             ));
         };
-        if endpoint.len() > 1024 {
+        if endpoint.len() > 1024 || endpoint.chars().any(|c| c.is_control() || c.is_whitespace()) {
             return Err(DomainError::Validation(
-                "Адрес Web Push подписки слишком длинный".into(),
+                "Некорректный адрес Web Push подписки".into(),
             ));
         }
-        let host = rest
-            .split('/')
-            .next()
-            .unwrap_or("")
-            .split(':')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let authority = rest.split('/').next().unwrap_or("");
+        if authority.is_empty()
+            || authority.contains('@')
+            || authority.contains('\\')
+            || authority.contains('?')
+            || authority.contains('#')
+            || authority.contains('[')
+            || authority.contains(']')
+        {
+            return Err(DomainError::Validation(
+                "Некорректный хост Web Push подписки".into(),
+            ));
+        }
+        let (host_raw, port_opt) = match authority.split_once(':') {
+            Some((h, p)) => {
+                if p.contains(':') || p != "443" {
+                    return Err(DomainError::Validation(
+                        "Разрешён только стандартный HTTPS-порт 443 для Web Push".into(),
+                    ));
+                }
+                (h, Some(p))
+            }
+            None => (authority, None),
+        };
+        let host = host_raw.to_ascii_lowercase();
+        if host.is_empty()
+            || host.starts_with('.')
+            || host.ends_with('.')
+            || host.contains("..")
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        {
+            return Err(DomainError::Validation(
+                "Некорректное доменное имя Web Push сервиса".into(),
+            ));
+        }
         let allowed_suffixes = [
             "fcm.googleapis.com",
             "updates.push.services.mozilla.com",
@@ -122,6 +152,15 @@ impl WebPushSubscriptionInput {
                 "Неподдерживаемый домен Web Push сервиса".into(),
             ));
         }
+        let origin = match port_opt {
+            Some(p) => format!("https://{host}:{p}"),
+            None => format!("https://{host}"),
+        };
+        Ok(origin)
+    }
+
+    pub fn validate(&self) -> Result<(), DomainError> {
+        Self::validate_endpoint(&self.endpoint)?;
         if self.p256dh.trim().len() < 16 || self.p256dh.len() > 512 {
             return Err(DomainError::Validation(
                 "Некорректный ключ шифрования p256dh".into(),
@@ -201,6 +240,11 @@ impl CreateAnnouncementInput {
         if title.chars().count() < 3 || title.chars().count() > 120 {
             return Err(DomainError::Validation(
                 "Заголовок анонса должен содержать от 3 до 120 символов".into(),
+            ));
+        }
+        if title.chars().any(|c| c.is_control()) {
+            return Err(DomainError::Validation(
+                "Заголовок анонса не должен содержать переводы строк и управляющие символы".into(),
             ));
         }
         if body.chars().count() < 5 || body.chars().count() > 2000 {
@@ -380,5 +424,28 @@ mod tests {
             auth: "12345678".into(),
         };
         assert!(bad_push.validate().is_err());
+
+        // Защита от SSRF-обхода через userinfo (@), бэкслеш и нестандартный порт.
+        for ssrf_url in [
+            "https://fcm.googleapis.com:443@evil.com/push",
+            "https://fcm.googleapis.com@127.0.0.1/push",
+            "https://fcm.googleapis.com\\evil.com/push",
+            "https://fcm.googleapis.com:8443/push",
+            "https://evil-fcm.googleapis.com.attacker.test/push",
+        ] {
+            let candidate = WebPushSubscriptionInput {
+                endpoint: ssrf_url.into(),
+                p256dh: "1234567890123456".into(),
+                auth: "12345678".into(),
+            };
+            assert!(candidate.validate().is_err(), "SSRF URL must fail: {ssrf_url}");
+        }
+
+        let valid_push = WebPushSubscriptionInput {
+            endpoint: "https://fcm.googleapis.com/fcm/send/token-123".into(),
+            p256dh: "1234567890123456".into(),
+            auth: "12345678".into(),
+        };
+        assert!(valid_push.validate().is_ok());
     }
 }

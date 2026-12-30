@@ -187,13 +187,13 @@
                 <span class="ch-name">{{ ch.label }}</span>
                 <StatusBadge
                   :tone="ch.is_enabled ? 'jade' : ch.is_connected ? 'neutral' : 'warn'"
-                  :shape="ch.is_enabled ? 'check' : 'dot'"
+                  :shape="ch.is_enabled ? 'check' : ch.is_connected ? 'ring' : 'dot'"
                 >
                   {{
                     ch.is_enabled
                       ? 'Включён'
                       : ch.is_connected
-                        ? 'Подключён'
+                        ? 'Выключен'
                         : 'Не подключён'
                   }}
                 </StatusBadge>
@@ -1016,12 +1016,21 @@ onMounted(async () => {
 
 .consent-item {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 0;
   border-top: 1px solid var(--border);
   font-size: 13.5px;
+}
+
+@media (min-width: 480px) {
+  .consent-item {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
 }
 
 .ci-meta {
@@ -1148,10 +1157,25 @@ onMounted(async () => {
   line-height: 1.4;
 }
 
+.channel-row :deep(.badge.tone-neutral) {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
 .ch-actions {
   display: flex;
   align-items: center;
   flex-shrink: 0;
+}
+
+.ch-actions .switch-btn {
+  padding-left: 0;
+}
+
+@media (min-width: 560px) {
+  .ch-actions .switch-btn {
+    padding-left: 10px;
+  }
 }
 
 .ch-action-note {

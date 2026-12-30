@@ -481,7 +481,8 @@ onMounted(async () => {
 .metric-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  justify-content: space-between;
+  gap: 4px;
   min-width: 0;
 }
 
