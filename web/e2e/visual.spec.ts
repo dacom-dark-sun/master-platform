@@ -83,6 +83,73 @@ async function toggleThemeForViewport(page: Page, width: number) {
   await page.locator('.theme-btn').click();
 }
 
+async function assertA11yAndLayout(page: Page, label: string, width: number) {
+  const report = await page.evaluate(() => {
+    const lang = document.documentElement.lang;
+    const overflowPx = document.documentElement.scrollWidth - window.innerWidth;
+    const isVisible = (el: Element) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+        return false;
+      }
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    const visibleH1s = Array.from(document.querySelectorAll('h1')).filter(isVisible).length;
+    const missingAlt = Array.from(document.querySelectorAll('img'))
+      .filter(isVisible)
+      .filter((img) => !img.hasAttribute('alt')).length;
+    const unnamedButtons = Array.from(document.querySelectorAll('button'))
+      .filter(isVisible)
+      .filter((btn) => {
+        const text = (btn.textContent || '').trim();
+        const aria = (btn.getAttribute('aria-label') || '').trim();
+        const title = (btn.getAttribute('title') || '').trim();
+        return !text && !aria && !title;
+      }).length;
+    const bodyText = (document.body.innerText || '').toLowerCase();
+    const forbiddenHits = ['кэшбэк', 'атрибуци', '30 дней'].filter((w) => bodyText.includes(w));
+    return { lang, overflowPx, visibleH1s, missingAlt, unnamedButtons, forbiddenHits };
+  });
+
+  expect(report.lang, `${label} (${width}px): html[lang]`).toBe('ru');
+  expect(report.overflowPx, `${label} (${width}px): horizontal overflow`).toBeLessThanOrEqual(1);
+  expect(report.visibleH1s, `${label} (${width}px): single visible h1`).toBe(1);
+  expect(report.missingAlt, `${label} (${width}px): img alt`).toBe(0);
+  expect(report.unnamedButtons, `${label} (${width}px): button accessible name`).toBe(0);
+  expect(report.forbiddenHits, `${label} (${width}px): forbidden terms`).toEqual([]);
+}
+
+async function measureMobileLcpMs(page: Page, targetPath: string): Promise<number> {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    (window as unknown as { __mpLcp?: number }).__mpLcp = 0;
+    try {
+      const obs = new PerformanceObserver((list) => {
+        const entries = list.getEntries();
+        const last = entries[entries.length - 1];
+        if (last) {
+          (window as unknown as { __mpLcp?: number }).__mpLcp = last.startTime;
+        }
+      });
+      obs.observe({ type: 'largest-contentful-paint', buffered: true });
+    } catch {
+      // Fallback handled below via navigation timing.
+    }
+  });
+  await page.goto(targetPath, { waitUntil: 'networkidle' });
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  const lcpMs = await page.evaluate(() => {
+    const measured = (window as unknown as { __mpLcp?: number }).__mpLcp || 0;
+    if (measured > 0) return measured;
+    const nav = performance.getEntriesByType('navigation')[0] as
+      | PerformanceNavigationTiming
+      | undefined;
+    return nav ? nav.domContentLoadedEventEnd : 0;
+  });
+  return Math.round(lcpMs);
+}
+
 async function captureLightDark(page: Page, prefix: string, width: number, height: number) {
   await page.setViewportSize({ width, height });
   await page.evaluate(() => {
@@ -97,6 +164,7 @@ async function captureLightDark(page: Page, prefix: string, width: number, heigh
     });
   }
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await assertA11yAndLayout(page, `${prefix}-light`, width);
   await page.screenshot({
     path: path.join(SHOTS_DIR, `${prefix}-${width === 390 ? 'mobile-390' : 'desktop-1280'}-light.png`),
     fullPage: true,
@@ -105,6 +173,7 @@ async function captureLightDark(page: Page, prefix: string, width: number, heigh
 
   await toggleThemeForViewport(page, width);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await assertA11yAndLayout(page, `${prefix}-dark`, width);
   await page.screenshot({
     path: path.join(SHOTS_DIR, `${prefix}-${width === 390 ? 'mobile-390' : 'desktop-1280'}-dark.png`),
     fullPage: true,
@@ -132,8 +201,8 @@ test('E01 landing page health, OG meta and light/dark screenshots (390px + 1280p
   const missingBody = await missingApi.json();
   expect(missingBody.error.code).toBe('NOT_FOUND');
 
-  await page.goto('/', { waitUntil: 'networkidle' });
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  const landingLcp = await measureMobileLcpMs(page, '/');
+  expect(landingLcp, 'E09 NFR2 mobile LCP on /').toBeLessThanOrEqual(2000);
   await captureLightDark(page, 'landing', 390, 844);
   await captureLightDark(page, 'landing', 1280, 860);
 });
@@ -290,6 +359,12 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
 
   await captureLightDark(anonPage, 'storefront', 390, 844);
   await captureLightDark(anonPage, 'storefront', 1280, 860);
+
+  // E09 NFR2: замер мобильного LCP публичной витрины /@slug (<= 2000 мс)
+  const storefrontPerfPage = await anonContext.newPage();
+  const storefrontLcp = await measureMobileLcpMs(storefrontPerfPage, `/@${slug}`);
+  expect(storefrontLcp, 'E09 NFR2 mobile LCP on /@slug').toBeLessThanOrEqual(2000);
+  await storefrontPerfPage.close();
   await anonContext.close();
 
   // Обновляем экран QR мастера — видим счётчик переходов = 1 и снимаем скриншоты QR
@@ -448,11 +523,28 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await expect(clientPage.getByText('Жалоба отправлена оператору платформы')).toBeVisible();
   await clientContext.close();
 
-  // E08: Переходим в профиль, проверяем каналы уведомлений, экспорт CSV/XLSX и выпускаем API-токен для ИИ-агента
+  // E08/E09: Переходим в профиль, проверяем каналы уведомлений, реальный экспорт CSV/XLSX и API-токен для ИИ-агента
   await page.goto('/app/profile', { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('notification-channels-card')).toBeVisible();
   await expect(page.getByTestId('export-csv-link')).toBeVisible();
   await expect(page.getByTestId('export-xlsx-link')).toBeVisible();
+
+  const csvRes = await page.request.get('/api/v1/master/clients/export?format=csv');
+  expect(csvRes.status()).toBe(200);
+  expect(csvRes.headers()['content-type']).toContain('text/csv');
+  const csvBody = (await csvRes.body()).toString('utf8');
+  expect(csvBody.startsWith('\uFEFF')).toBe(true);
+  expect(csvBody).toContain('Иван Петров');
+  expect(csvBody).toContain('Мария Ковалёва');
+
+  const xlsxRes = await page.request.get('/api/v1/master/clients/export?format=xlsx');
+  expect(xlsxRes.status()).toBe(200);
+  expect(xlsxRes.headers()['content-type']).toContain(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
+  const xlsxBuf = await xlsxRes.body();
+  expect(xlsxBuf.subarray(0, 2).toString('ascii')).toBe('PK');
+
   await expect(page.getByTestId('api-tokens-card')).toBeVisible();
   await page.getByTestId('create-api-token-btn').click();
   await page.getByTestId('api-token-name-input').fill('ИИ-помощник мастерской');
@@ -462,6 +554,29 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await captureLightDark(page, 'profile', 1280, 860);
   await page.getByRole('button', { name: 'Выйти из аккаунта' }).click();
   await expect(page).toHaveURL(/\/login$/);
+
+  // E09 152-ФЗ: самостоятельное удаление ПДн нового пользователя (<= 60 сек + отзыв сессии)
+  const delContext = await browser.newContext();
+  const delPage = await delContext.newPage();
+  await delPage.goto('/login', { waitUntil: 'networkidle' });
+  await delPage.evaluate(async (s) => {
+    const res = await fetch('/api/v1/auth/sandbox-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: `del-e2e-${s}@example.ru`,
+        display_name: 'Тест Удаления ПДн',
+      }),
+    });
+    if (!res.ok) throw new Error(`Delete-test login failed: ${res.status}`);
+  }, suffix);
+  const startedAt = Date.now();
+  const delRes = await delPage.request.post('/api/v1/auth/delete-account');
+  expect(delRes.status()).toBe(200);
+  expect(Date.now() - startedAt).toBeLessThanOrEqual(60_000);
+  const meAfterDel = await delPage.request.get('/api/v1/auth/me');
+  expect(meAfterDel.status()).toBe(401);
+  await delContext.close();
 
   // E08: Оператор платформы входит в /admin, проверяет очередь jobs, жалобу и журнал аудита + скриншоты
   const opContext = await browser.newContext();
