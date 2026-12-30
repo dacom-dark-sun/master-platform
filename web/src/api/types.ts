@@ -37,79 +37,16 @@ export type CreateMasterClientRequest = components['schemas']['CreateMasterClien
 export type UpdateMasterClientRequest = components['schemas']['UpdateMasterClientRequest'];
 export type AdjustBonusRequest = components['schemas']['AdjustBonusRequest'];
 
-export interface NotificationChannelDto {
-  channel_type: 'email' | 'telegram' | 'vk' | 'max' | 'web_push' | string;
-  is_connected: boolean;
-  is_enabled: boolean;
-  verified_at?: string | null;
-  updated_at?: string | null;
-}
-
-export interface NotificationChannelsResponse {
-  channels: NotificationChannelDto[];
-  vapid_public_key?: string | null;
-}
-
-export interface StartBindChannelResponse {
-  channel_type: string;
-  deep_link: string;
-  bot_handle: string;
-  expires_at: string;
-  sandbox_token?: string | null;
-}
-
-export interface ToggleChannelRequest {
-  is_enabled: boolean;
-}
-
-export interface WebPushSubscribeRequest {
-  endpoint: string;
-  p256dh: string;
-  auth: string;
-}
-
-export interface AnnouncementQuotaDto {
-  used_this_week: number;
-  weekly_limit: number;
-  remaining_this_week: number;
-}
-
-export interface AnnouncementDto {
-  id: string;
-  master_id: string;
-  title: string;
-  body: string;
-  target_qr_id?: string | null;
-  target_qr_label?: string | null;
-  recipients_count: number;
-  delivered_count: number;
-  created_at: string;
-}
-
-export interface MasterAnnouncementListResponse {
-  items: AnnouncementDto[];
-  next_cursor?: string | null;
-  quota: AnnouncementQuotaDto;
-}
-
-export interface ClientAnnouncementDto {
-  id: string;
-  master_id: string;
-  master_slug: string;
-  master_name: string;
-  title: string;
-  body: string;
-  created_at: string;
-}
-
-export interface ClientAnnouncementListResponse {
-  items: ClientAnnouncementDto[];
-  next_cursor?: string | null;
-}
-
-export interface CreateAnnouncementRequest {
-  title: string;
-  body: string;
-  target_qr_id?: string | null;
-  idempotency_key?: string | null;
-}
+export type NotificationChannelDto = components['schemas']['NotificationChannelDto'];
+export type NotificationChannelsResponse = components['schemas']['NotificationChannelsResponse'];
+export type StartBindChannelResponse = components['schemas']['StartBindChannelResponse'];
+export type ToggleChannelRequest = components['schemas']['ToggleChannelRequest'];
+export type WebPushSubscribeRequest = components['schemas']['WebPushSubscribeRequest'];
+export type AnnouncementQuotaDto = components['schemas']['AnnouncementQuotaDto'];
+export type AnnouncementDto = components['schemas']['AnnouncementDto'];
+export type MasterAnnouncementListResponse =
+  components['schemas']['MasterAnnouncementListResponse'];
+export type ClientAnnouncementDto = components['schemas']['ClientAnnouncementDto'];
+export type ClientAnnouncementListResponse =
+  components['schemas']['ClientAnnouncementListResponse'];
+export type CreateAnnouncementRequest = components['schemas']['CreateAnnouncementRequest'];

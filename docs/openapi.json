@@ -542,6 +542,36 @@
         }
       }
     },
+    "/api/v1/client/announcements": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "list_client_announcements",
+        "responses": {
+          "200": {
+            "description": "Лента анонсов от мастеров клиента",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientAnnouncementListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/client/masters": {
       "get": {
         "tags": [
@@ -580,6 +610,76 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ClientMasterListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/client/masters/{master_id}/resubscribe": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "resubscribe_to_master",
+        "parameters": [
+          {
+            "name": "master_id",
+            "in": "path",
+            "description": "Идентификатор мастера",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Подписка на анонсы мастера возобновлена"
+          },
+          "401": {
+            "description": "Не авторизован",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/client/masters/{master_id}/unsubscribe": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "unsubscribe_from_master",
+        "parameters": [
+          {
+            "name": "master_id",
+            "in": "path",
+            "description": "Идентификатор мастера",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Клиент отписан от анонсов мастера"
+          },
+          "401": {
+            "description": "Не авторизован",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -801,6 +901,84 @@
           },
           "401": {
             "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/master/announcements": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "list_master_announcements",
+        "responses": {
+          "200": {
+            "description": "История анонсов мастера и недельный лимит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterAnnouncementListResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет профиля мастера",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "create_master_announcement",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAnnouncementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Анонс поставлен в очередь доставки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недоступно для API-токена или чужой QR-код",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Достигнут недельный антиспам-лимит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1978,6 +2156,168 @@
         }
       }
     },
+    "/api/v1/notifications/channels": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "list_notification_channels",
+        "responses": {
+          "200": {
+            "description": "Состояние каналов уведомлений пользователя",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationChannelsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/channels/web-push": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "subscribe_web_push",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebPushSubscribeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Подписка PWA Push сохранена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationChannelDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректная подписка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/channels/{channel}/start-bind": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "start_bind_notification_channel",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "description": "Канал: telegram | vk | max",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ссылка подключения бота",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartBindChannelResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный канал",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/channels/{channel}/toggle": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "toggle_notification_channel",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "description": "Канал: email | telegram | vk | max | web_push",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToggleChannelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Обновлённое состояние канала",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationChannelDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Канал не подключён или почта не подтверждена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "tags": [
@@ -2021,6 +2361,126 @@
           },
           "404": {
             "description": "Витрина не найдена или скрыта",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/max": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "max_bot_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaxWebhookUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Обновление бота MAX обработано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotWebhookResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Неверный секрет вебхука",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/telegram": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "telegram_bot_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramWebhookUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Обновление Telegram-бота обработано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotWebhookResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Неверный секрет вебхука",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/vk": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "operationId": "vk_bot_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VkWebhookUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Обновление бота ВКонтакте обработано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotWebhookResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Неверный секрет вебхука",
             "content": {
               "application/json": {
                 "schema": {
@@ -2078,6 +2538,81 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "AnnouncementDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "master_id",
+          "title",
+          "body",
+          "recipients_count",
+          "delivered_count",
+          "created_at"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "delivered_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "master_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipients_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "target_qr_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target_qr_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "AnnouncementQuotaDto": {
+        "type": "object",
+        "required": [
+          "used_this_week",
+          "weekly_limit",
+          "remaining_this_week"
+        ],
+        "properties": {
+          "remaining_this_week": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "used_this_week": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "weekly_limit": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -2245,6 +2780,21 @@
           }
         }
       },
+      "BotWebhookResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "bound"
+        ],
+        "properties": {
+          "bound": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
       "CatalogItemDto": {
         "type": "object",
         "required": [
@@ -2315,6 +2865,64 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ClientAnnouncementDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "master_id",
+          "master_slug",
+          "master_name",
+          "title",
+          "body",
+          "created_at"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "master_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "master_name": {
+            "type": "string"
+          },
+          "master_slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ClientAnnouncementListResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientAnnouncementDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -2479,6 +3087,34 @@
           }
         }
       },
+      "CreateAnnouncementRequest": {
+        "type": "object",
+        "required": [
+          "title",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_qr_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "CreateMasterClientRequest": {
         "type": "object",
         "required": [
@@ -2605,6 +3241,30 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "MasterAnnouncementListResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "quota"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnouncementDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quota": {
+            "$ref": "#/components/schemas/AnnouncementQuotaDto"
           }
         }
       },
@@ -2861,6 +3521,82 @@
               {
                 "$ref": "#/components/schemas/MasterProfileDto"
               }
+            ]
+          }
+        }
+      },
+      "MaxWebhookUpdate": {
+        "type": "object",
+        "properties": {
+          "chat_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payload": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "NotificationChannelDto": {
+        "type": "object",
+        "required": [
+          "channel_type",
+          "is_connected",
+          "is_enabled"
+        ],
+        "properties": {
+          "channel_type": {
+            "type": "string"
+          },
+          "is_connected": {
+            "type": "boolean"
+          },
+          "is_enabled": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "NotificationChannelsResponse": {
+        "type": "object",
+        "required": [
+          "channels"
+        ],
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationChannelDto"
+            }
+          },
+          "vapid_public_key": {
+            "type": [
+              "string",
+              "null"
             ]
           }
         }
@@ -3391,6 +4127,36 @@
           }
         }
       },
+      "StartBindChannelResponse": {
+        "type": "object",
+        "required": [
+          "channel_type",
+          "deep_link",
+          "bot_handle",
+          "expires_at"
+        ],
+        "properties": {
+          "bot_handle": {
+            "type": "string"
+          },
+          "channel_type": {
+            "type": "string"
+          },
+          "deep_link": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sandbox_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "TelegramLoginRequest": {
         "type": "object",
         "required": [
@@ -3437,6 +4203,61 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "TelegramWebhookChat": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TelegramWebhookMessage": {
+        "type": "object",
+        "required": [
+          "chat"
+        ],
+        "properties": {
+          "chat": {
+            "$ref": "#/components/schemas/TelegramWebhookChat"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TelegramWebhookUpdate": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TelegramWebhookMessage"
+              }
+            ]
+          }
+        }
+      },
+      "ToggleChannelRequest": {
+        "type": "object",
+        "required": [
+          "is_enabled"
+        ],
+        "properties": {
+          "is_enabled": {
+            "type": "boolean"
           }
         }
       },
@@ -3663,6 +4484,98 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "VkWebhookMessage": {
+        "type": "object",
+        "properties": {
+          "from_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "peer_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "VkWebhookObject": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/VkWebhookMessage"
+              }
+            ]
+          }
+        }
+      },
+      "VkWebhookUpdate": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/VkWebhookObject"
+              }
+            ]
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "WebPushSubscribeRequest": {
+        "type": "object",
+        "required": [
+          "endpoint",
+          "p256dh",
+          "auth"
+        ],
+        "properties": {
+          "auth": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "p256dh": {
+            "type": "string"
           }
         }
       }

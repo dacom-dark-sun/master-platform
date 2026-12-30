@@ -164,6 +164,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/client/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_client_announcements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/client/masters": {
         parameters: {
             query?: never;
@@ -174,6 +190,38 @@ export interface paths {
         get: operations["list_client_masters"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client/masters/{master_id}/resubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resubscribe_to_master"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client/masters/{master_id}/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["unsubscribe_from_master"];
         delete?: never;
         options?: never;
         head?: never;
@@ -254,6 +302,22 @@ export interface paths {
         get: operations["events_stream"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_master_announcements"];
+        put?: never;
+        post: operations["create_master_announcement"];
         delete?: never;
         options?: never;
         head?: never;
@@ -564,6 +628,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_notification_channels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/channels/web-push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["subscribe_web_push"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/channels/{channel}/start-bind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_bind_notification_channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/channels/{channel}/toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["toggle_notification_channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/openapi.json": {
         parameters: {
             query?: never;
@@ -596,6 +724,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/webhooks/max": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["max_bot_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhooks/telegram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["telegram_bot_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhooks/vk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["vk_bot_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -620,6 +796,31 @@ export interface components {
             /** Format: int32 */
             delta_points: number;
             reason: string;
+        };
+        AnnouncementDto: {
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            delivered_count: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            master_id: string;
+            /** Format: int32 */
+            recipients_count: number;
+            /** Format: uuid */
+            target_qr_id?: string | null;
+            target_qr_label?: string | null;
+            title: string;
+        };
+        AnnouncementQuotaDto: {
+            /** Format: int32 */
+            remaining_this_week: number;
+            /** Format: int32 */
+            used_this_week: number;
+            /** Format: int32 */
+            weekly_limit: number;
         };
         ApiErrorBody: {
             code: string;
@@ -667,6 +868,10 @@ export interface components {
             items: components["schemas"]["BonusEntryDto"][];
             next_cursor?: string | null;
         };
+        BotWebhookResponse: {
+            bound: boolean;
+            ok: boolean;
+        };
         CatalogItemDto: {
             category: string;
             /** Format: date-time */
@@ -689,6 +894,22 @@ export interface components {
             title: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        ClientAnnouncementDto: {
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            master_id: string;
+            master_name: string;
+            master_slug: string;
+            title: string;
+        };
+        ClientAnnouncementListResponse: {
+            items: components["schemas"]["ClientAnnouncementDto"][];
+            next_cursor?: string | null;
         };
         ClientMasterListResponse: {
             items: components["schemas"]["ClientMasterSummaryDto"][];
@@ -743,6 +964,13 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        CreateAnnouncementRequest: {
+            body: string;
+            idempotency_key?: string | null;
+            /** Format: uuid */
+            target_qr_id?: string | null;
+            title: string;
+        };
         CreateMasterClientRequest: {
             display_name: string;
             email?: string | null;
@@ -777,6 +1005,11 @@ export interface components {
         };
         MarkPaidRequest: {
             receipt_url?: string | null;
+        };
+        MasterAnnouncementListResponse: {
+            items: components["schemas"]["AnnouncementDto"][];
+            next_cursor?: string | null;
+            quota: components["schemas"]["AnnouncementQuotaDto"];
         };
         MasterClientDto: {
             /** Format: int32 */
@@ -847,6 +1080,24 @@ export interface components {
         };
         MasterProfileEnvelope: {
             profile?: null | components["schemas"]["MasterProfileDto"];
+        };
+        MaxWebhookUpdate: {
+            chat_id?: string | null;
+            payload?: string | null;
+            text?: string | null;
+        };
+        NotificationChannelDto: {
+            channel_type: string;
+            is_connected: boolean;
+            is_enabled: boolean;
+            /** Format: date-time */
+            updated_at?: string | null;
+            /** Format: date-time */
+            verified_at?: string | null;
+        };
+        NotificationChannelsResponse: {
+            channels: components["schemas"]["NotificationChannelDto"][];
+            vapid_public_key?: string | null;
         };
         NotifyHandoverRequest: {
             handover_note?: string;
@@ -991,6 +1242,14 @@ export interface components {
             display_name?: string | null;
             email: string;
         };
+        StartBindChannelResponse: {
+            bot_handle: string;
+            channel_type: string;
+            deep_link: string;
+            /** Format: date-time */
+            expires_at: string;
+            sandbox_token?: string | null;
+        };
         TelegramLoginRequest: {
             /** Format: int64 */
             auth_date: number;
@@ -1003,6 +1262,20 @@ export interface components {
             last_name?: string | null;
             photo_url?: string | null;
             username?: string | null;
+        };
+        TelegramWebhookChat: {
+            /** Format: int64 */
+            id: number;
+        };
+        TelegramWebhookMessage: {
+            chat: components["schemas"]["TelegramWebhookChat"];
+            text?: string | null;
+        };
+        TelegramWebhookUpdate: {
+            message?: null | components["schemas"]["TelegramWebhookMessage"];
+        };
+        ToggleChannelRequest: {
+            is_enabled: boolean;
         };
         UpdateMasterClientRequest: {
             display_name: string;
@@ -1069,6 +1342,27 @@ export interface components {
             display_name?: string | null;
             email: string;
             entry_point?: string | null;
+        };
+        VkWebhookMessage: {
+            /** Format: int64 */
+            from_id?: number | null;
+            /** Format: int64 */
+            peer_id?: number | null;
+            ref?: string | null;
+            text?: string | null;
+        };
+        VkWebhookObject: {
+            message?: null | components["schemas"]["VkWebhookMessage"];
+        };
+        VkWebhookUpdate: {
+            object?: null | components["schemas"]["VkWebhookObject"];
+            secret?: string | null;
+            type?: string | null;
+        };
+        WebPushSubscribeRequest: {
+            auth: string;
+            endpoint: string;
+            p256dh: string;
         };
     };
     responses: never;
@@ -1515,6 +1809,35 @@ export interface operations {
             };
         };
     };
+    list_client_announcements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Лента анонсов от мастеров клиента */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientAnnouncementListResponse"];
+                };
+            };
+            /** @description Не авторизован */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
     list_client_masters: {
         parameters: {
             query?: {
@@ -1534,6 +1857,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClientMasterListResponse"];
+                };
+            };
+        };
+    };
+    resubscribe_to_master: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор мастера */
+                master_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Подписка на анонсы мастера возобновлена */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Не авторизован */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    unsubscribe_from_master: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор мастера */
+                master_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Клиент отписан от анонсов мастера */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Не авторизован */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
         };
@@ -1717,6 +2100,77 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_master_announcements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description История анонсов мастера и недельный лимит */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterAnnouncementListResponse"];
+                };
+            };
+            /** @description Нет профиля мастера */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    create_master_announcement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAnnouncementRequest"];
+            };
+        };
+        responses: {
+            /** @description Анонс поставлен в очередь доставки */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementDto"];
+                };
+            };
+            /** @description Недоступно для API-токена или чужой QR-код */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Достигнут недельный антиспам-лимит */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
             };
         };
     };
@@ -2581,6 +3035,136 @@ export interface operations {
             };
         };
     };
+    list_notification_channels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Состояние каналов уведомлений пользователя */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationChannelsResponse"];
+                };
+            };
+            /** @description Не авторизован */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    subscribe_web_push: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebPushSubscribeRequest"];
+            };
+        };
+        responses: {
+            /** @description Подписка PWA Push сохранена */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationChannelDto"];
+                };
+            };
+            /** @description Некорректная подписка */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    start_bind_notification_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Канал: telegram | vk | max */
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ссылка подключения бота */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartBindChannelResponse"];
+                };
+            };
+            /** @description Некорректный канал */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    toggle_notification_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Канал: email | telegram | vk | max | web_push */
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToggleChannelRequest"];
+            };
+        };
+        responses: {
+            /** @description Обновлённое состояние канала */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationChannelDto"];
+                };
+            };
+            /** @description Канал не подключён или почта не подтверждена */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
     openapi_json: {
         parameters: {
             query?: never;
@@ -2622,6 +3206,105 @@ export interface operations {
             };
             /** @description Витрина не найдена или скрыта */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    max_bot_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaxWebhookUpdate"];
+            };
+        };
+        responses: {
+            /** @description Обновление бота MAX обработано */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotWebhookResponse"];
+                };
+            };
+            /** @description Неверный секрет вебхука */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    telegram_bot_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramWebhookUpdate"];
+            };
+        };
+        responses: {
+            /** @description Обновление Telegram-бота обработано */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotWebhookResponse"];
+                };
+            };
+            /** @description Неверный секрет вебхука */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    vk_bot_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VkWebhookUpdate"];
+            };
+        };
+        responses: {
+            /** @description Обновление бота ВКонтакте обработано */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotWebhookResponse"];
+                };
+            };
+            /** @description Неверный секрет вебхука */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
