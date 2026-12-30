@@ -1451,7 +1451,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
                     serde_json::json!({
                         "title": "Чужой сегмент",
                         "body": "Попытка таргета на чужой QR-код.",
-                        "target_qr_id": qr1_id
+                        "target_qr_id": qr_id
                     })
                     .to_string(),
                 ))
@@ -1475,7 +1475,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
                     serde_json::json!({
                         "title": "Свежий обжиг после ярмарки",
                         "body": "В субботу в 12:00 достаём из печи новую серию кружек.",
-                        "target_qr_id": qr1_id
+                        "target_qr_id": qr_id
                     })
                     .to_string(),
                 ))
