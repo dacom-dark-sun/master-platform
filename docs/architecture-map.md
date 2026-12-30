@@ -6,10 +6,10 @@
 
 | Крейт | Слой | Допустимые зависимости | Текущий статус |
 | :--- | :--- | :--- | :--- |
-| `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E08` |
-| `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E08` |
-| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, WebP/JPEG, QR, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `image 0.25`, `qrcode 0.14`, `csv`, `rust_xlsxwriter`, `reqwest`, `ring`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex`, `tokio`, `chrono`, `serde`, `serde_json`, `uuid` | `E01–E08` |
-| `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8` (`multipart`), `axum-extra`, `utoipa 5`, `rust-embed 8`, `tokio-stream`, `tower-http 0.6`, `chrono`, `uuid` | `E01–E08` |
+| `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E09 (v0.1.0)` |
+| `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E09 (v0.1.0)` |
+| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, WebP/JPEG, QR, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `image 0.25`, `qrcode 0.14`, `csv`, `rust_xlsxwriter`, `reqwest`, `ring`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex`, `tokio`, `chrono`, `serde`, `serde_json`, `uuid` | `E01–E09 (v0.1.0)` |
+| `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8` (`multipart`), `axum-extra`, `utoipa 5`, `rust-embed 8`, `tokio-stream`, `tower-http 0.6`, `chrono`, `uuid` | `E01–E09 (v0.1.0)` |
 
 ## 2. Вертикальные срезы
 
