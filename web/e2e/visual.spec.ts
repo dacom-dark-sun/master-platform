@@ -83,70 +83,213 @@ async function toggleThemeForViewport(page: Page, width: number) {
   await page.locator('.theme-btn').click();
 }
 
-async function assertA11yAndLayout(page: Page, label: string, width: number) {
+async function assertA11yAndLayout(page: Page, label: string, width: number, checkKeyboard = false) {
   const report = await page.evaluate(() => {
     const lang = document.documentElement.lang;
     const overflowPx = document.documentElement.scrollWidth - window.innerWidth;
     const isVisible = (el: Element) => {
       const style = window.getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+      if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) {
         return false;
       }
       const rect = el.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0;
     };
+
+    const hasMainLandmark = Array.from(document.querySelectorAll('main, [role="main"]')).some(isVisible);
     const visibleH1s = Array.from(document.querySelectorAll('h1')).filter(isVisible).length;
     const missingAlt = Array.from(document.querySelectorAll('img'))
       .filter(isVisible)
       .filter((img) => !img.hasAttribute('alt')).length;
+
+    const getAriaLabelledByText = (el: Element) => {
+      const ids = (el.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+      return ids
+        .map((id) => (document.getElementById(id)?.textContent || '').trim())
+        .filter(Boolean)
+        .join(' ');
+    };
+
     const unnamedButtons = Array.from(document.querySelectorAll('button'))
       .filter(isVisible)
       .filter((btn) => {
         const text = (btn.textContent || '').trim();
         const aria = (btn.getAttribute('aria-label') || '').trim();
+        const labelled = getAriaLabelledByText(btn);
         const title = (btn.getAttribute('title') || '').trim();
-        return !text && !aria && !title;
+        const imgAlt = Array.from(btn.querySelectorAll('img[alt]'))
+          .map((img) => (img.getAttribute('alt') || '').trim())
+          .filter(Boolean)
+          .join(' ');
+        return !text && !aria && !labelled && !title && !imgAlt;
       }).length;
+
+    const unlabeledControls = Array.from(document.querySelectorAll('input, select, textarea'))
+      .filter(isVisible)
+      .filter((ctrl) => {
+        if (ctrl instanceof HTMLInputElement && ['hidden', 'submit', 'button'].includes(ctrl.type)) {
+          return false;
+        }
+        const aria = (ctrl.getAttribute('aria-label') || '').trim();
+        const labelled = getAriaLabelledByText(ctrl);
+        if (aria || labelled) return false;
+        if (ctrl.closest('label')) return false;
+        const id = ctrl.getAttribute('id');
+        if (id && document.querySelector(`label[for="${CSS.escape(id)}"]`)) return false;
+        return true;
+      })
+      .map((ctrl) => `${ctrl.tagName.toLowerCase()}[name="${ctrl.getAttribute('name') || ''}"]`);
+
+    // WCAG 2.1 AA 1.4.3: расчёт контрастности для видимых текстовых элементов с учётом композитинга альфа-фонов.
+    const parseRgba = (raw: string): [number, number, number, number] | null => {
+      const m = raw.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/);
+      if (!m) return null;
+      return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+    };
+    const composite = (
+      fg: [number, number, number, number],
+      bg: [number, number, number]
+    ): [number, number, number] => {
+      const a = fg[3];
+      return [
+        fg[0] * a + bg[0] * (1 - a),
+        fg[1] * a + bg[1] * (1 - a),
+        fg[2] * a + bg[2] * (1 - a),
+      ];
+    };
+    const luminance = ([r, g, b]: [number, number, number]) => {
+      const toLin = (c: number) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+    };
+    const contrastRatio = (c1: [number, number, number], c2: [number, number, number]) => {
+      const l1 = luminance(c1);
+      const l2 = luminance(c2);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const rootBg: [number, number, number] = isDark ? [8, 11, 16] : [246, 248, 250];
+    const effectiveBg = (el: Element): [number, number, number] => {
+      const layers: [number, number, number, number][] = [];
+      let cur: Element | null = el;
+      while (cur) {
+        const rgba = parseRgba(window.getComputedStyle(cur).backgroundColor);
+        if (rgba && rgba[3] > 0) {
+          layers.push(rgba);
+          if (rgba[3] >= 0.999) break;
+        }
+        cur = cur.parentElement;
+      }
+      let out = rootBg;
+      for (let i = layers.length - 1; i >= 0; i--) {
+        out = composite(layers[i], out);
+      }
+      return out;
+    };
+
+    const lowContrast: string[] = [];
+    for (const el of Array.from(document.querySelectorAll('body *'))) {
+      if (!isVisible(el)) continue;
+      if (el.closest('[aria-hidden="true"], .sr-only')) continue;
+      if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      const directText = Array.from(el.childNodes)
+        .filter((n) => n.nodeType === Node.TEXT_NODE)
+        .map((n) => (n.textContent || '').trim())
+        .join(' ')
+        .trim();
+      if (!directText) continue;
+      const style = window.getComputedStyle(el);
+      if (parseFloat(style.opacity) < 0.95) continue;
+      const fgRgba = parseRgba(style.color);
+      if (!fgRgba) continue;
+      const bg = effectiveBg(el);
+      const fg = composite(fgRgba, bg);
+      const ratio = contrastRatio(fg, bg);
+      const fontSize = parseFloat(style.fontSize) || 14;
+      const fontWeight = parseInt(style.fontWeight, 10) || 400;
+      const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+      const minRatio = isLarge ? 3.0 : 4.5;
+      if (ratio + 0.05 < minRatio) {
+        lowContrast.push(
+          `${el.tagName.toLowerCase()}.${String(el.className || '').slice(0, 24)} "${directText.slice(0, 28)}" ratio=${ratio.toFixed(2)} (min ${minRatio})`
+        );
+      }
+    }
+
     const bodyText = (document.body.innerText || '').toLowerCase();
     const forbiddenHits = ['кэшбэк', 'атрибуци', '30 дней'].filter((w) => bodyText.includes(w));
-    return { lang, overflowPx, visibleH1s, missingAlt, unnamedButtons, forbiddenHits };
+    return {
+      lang,
+      overflowPx,
+      hasMainLandmark,
+      visibleH1s,
+      missingAlt,
+      unnamedButtons,
+      unlabeledControls,
+      lowContrast,
+      forbiddenHits,
+    };
   });
 
   expect(report.lang, `${label} (${width}px): html[lang]`).toBe('ru');
+  expect(report.hasMainLandmark, `${label} (${width}px): <main> landmark`).toBe(true);
   expect(report.overflowPx, `${label} (${width}px): horizontal overflow`).toBeLessThanOrEqual(1);
   expect(report.visibleH1s, `${label} (${width}px): single visible h1`).toBe(1);
   expect(report.missingAlt, `${label} (${width}px): img alt`).toBe(0);
   expect(report.unnamedButtons, `${label} (${width}px): button accessible name`).toBe(0);
+  expect(report.unlabeledControls, `${label} (${width}px): form control labels`).toEqual([]);
+  expect(report.lowContrast, `${label} (${width}px): WCAG 1.4.3 AA contrast`).toEqual([]);
   expect(report.forbiddenHits, `${label} (${width}px): forbidden terms`).toEqual([]);
+
+  // WCAG 2.1.1 / 2.4.7: клавиатурный переход Tab и видимый индикатор focus-visible.
+  if (checkKeyboard) {
+    await page.keyboard.press('Tab');
+    const focusInfo = await page.evaluate(() => {
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || active === document.body || active === document.documentElement) {
+        return { focused: false, hasFocusIndicator: false };
+      }
+      const style = window.getComputedStyle(active);
+      const outlineVisible = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 1;
+      const shadowVisible = style.boxShadow !== 'none';
+      active.blur();
+      return { focused: true, hasFocusIndicator: outlineVisible || shadowVisible };
+    });
+    expect(focusInfo.focused, `${label} (${width}px): keyboard Tab focusable`).toBe(true);
+    expect(focusInfo.hasFocusIndicator, `${label} (${width}px): visible focus-visible ring`).toBe(
+      true
+    );
+  }
 }
 
 async function measureMobileLcpMs(page: Page, targetPath: string): Promise<number> {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
     (window as unknown as { __mpLcp?: number }).__mpLcp = 0;
-    try {
-      const obs = new PerformanceObserver((list) => {
-        const entries = list.getEntries();
-        const last = entries[entries.length - 1];
-        if (last) {
-          (window as unknown as { __mpLcp?: number }).__mpLcp = last.startTime;
-        }
-      });
-      obs.observe({ type: 'largest-contentful-paint', buffered: true });
-    } catch {
-      // Fallback handled below via navigation timing.
-    }
+    const obs = new PerformanceObserver((list) => {
+      const entries = list.getEntries();
+      const last = entries[entries.length - 1];
+      if (last) {
+        (window as unknown as { __mpLcp?: number }).__mpLcp = last.startTime;
+      }
+    });
+    obs.observe({ type: 'largest-contentful-paint', buffered: true });
   });
   await page.goto(targetPath, { waitUntil: 'networkidle' });
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  // Два кадра анимации после отрисовки контента гарантируют фиксацию LCP PerformanceObserver.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  );
   const lcpMs = await page.evaluate(() => {
-    const measured = (window as unknown as { __mpLcp?: number }).__mpLcp || 0;
-    if (measured > 0) return measured;
-    const nav = performance.getEntriesByType('navigation')[0] as
-      | PerformanceNavigationTiming
-      | undefined;
-    return nav ? nav.domContentLoadedEventEnd : 0;
+    return (window as unknown as { __mpLcp?: number }).__mpLcp || 0;
   });
+  expect(lcpMs, `E09 NFR2: real largest-contentful-paint entry on ${targetPath}`).toBeGreaterThan(0);
   return Math.round(lcpMs);
 }
 
@@ -164,7 +307,7 @@ async function captureLightDark(page: Page, prefix: string, width: number, heigh
     });
   }
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await assertA11yAndLayout(page, `${prefix}-light`, width);
+  await assertA11yAndLayout(page, `${prefix}-light`, width, width === 1280);
   await page.screenshot({
     path: path.join(SHOTS_DIR, `${prefix}-${width === 390 ? 'mobile-390' : 'desktop-1280'}-light.png`),
     fullPage: true,
@@ -173,7 +316,7 @@ async function captureLightDark(page: Page, prefix: string, width: number, heigh
 
   await toggleThemeForViewport(page, width);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await assertA11yAndLayout(page, `${prefix}-dark`, width);
+  await assertA11yAndLayout(page, `${prefix}-dark`, width, false);
   await page.screenshot({
     path: path.join(SHOTS_DIR, `${prefix}-${width === 390 ? 'mobile-390' : 'desktop-1280'}-dark.png`),
     fullPage: true,
