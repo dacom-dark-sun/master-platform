@@ -110,6 +110,7 @@
 - `20261229235000_messaging_jobs.sql` — таблицы `notification_channels`, `channel_bind_tokens`, `client_unsubscribes`, `announcements`, `announcement_deliveries` и `jobs` (очередь доставки `FOR UPDATE SKIP LOCKED` с `dedup_key UNIQUE`).
 - `20261230001000_operator_api.sql` — поле `masters.is_broadcasts_blocked`, таблицы `abuse_reports` и журнал аудита `api_audit_log` (без ПДн, с cursor-индексами).
 - `20261230002000_audit_immutability.sql` — триггер `trg_api_audit_log_append_only`, гарантирующий неизменяемость `api_audit_log` на уровне PostgreSQL.
+- `20261230003000_jobs_purge_and_audit_fk.sql` — тип задачи `purge_media` в `jobs` для транзакционного outbox-удаления S3-медиа по 152-ФЗ и снятие `ON DELETE SET NULL` FK с append-only `api_audit_log`.
 - Ежедневное резервное копирование и проверка восстановления (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) (`03:15 UTC`, хранение 14 дней) и еженедельный restore-drill [deploy/scripts/verify-restore.sh](../deploy/scripts/verify-restore.sh) (`03:45 UTC` по воскресеньям, контроль `RTO <= 4 ч`).
 
 ## 5. События SSE и очереди `jobs`

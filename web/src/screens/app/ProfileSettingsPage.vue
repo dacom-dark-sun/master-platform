@@ -913,6 +913,7 @@ async function handleEmailStep() {
 
 function openTokenSheet() {
   tokenFormError.value = '';
+  newlyIssuedToken.value = '';
   tokenForm.name = '';
   tokenForm.scopes = ['showcase:read', 'orders:read', 'crm:read'];
   tokenSheetOpen.value = true;

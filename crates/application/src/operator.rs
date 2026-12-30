@@ -95,7 +95,9 @@ impl OperatorService {
             .await
     }
 
-    /// Транзакционное удаление и обезличивание ПДн по 152-ФЗ РФ (`<= 60 сек`) с очисткой медиа в S3 и аудит-логом.
+    /// Транзакционное удаление и обезличивание ПДн по 152-ФЗ РФ (`<= 60 сек`).
+    /// Внешние S3-URL записываются в долговечную outbox-очередь `jobs` (`purge_media`) в той же транзакции,
+    /// после чего сразу запускается немедленный проход очистки (при сбое S3 воркер повторит с backoff).
     pub async fn anonymize_user_pdn(
         &self,
         target_user_id: UserId,
@@ -107,11 +109,35 @@ impl OperatorService {
             .anonymize_user_pdn_152fz(target_user_id, actor_user_id, is_self_deletion)
             .await?;
         if !result.media_urls_to_purge.is_empty() {
-            self.media_storage
-                .delete_media_urls(&result.media_urls_to_purge)
-                .await?;
+            let _ = self.process_purge_media_jobs_once(50).await;
         }
         Ok(result)
+    }
+
+    /// Выполняет один шаг фоновой очистки S3-медиа по 152-ФЗ (`FOR UPDATE SKIP LOCKED`, backoff).
+    pub async fn process_purge_media_jobs_once(&self, limit: i64) -> Result<usize, DomainError> {
+        let jobs = self.repo.claim_purge_media_jobs(limit.clamp(1, 50)).await?;
+        let mut succeeded = 0usize;
+        for job in jobs {
+            match self.media_storage.delete_media_urls(&[job.url]).await {
+                Ok(_) => {
+                    self.repo.mark_purge_media_job_succeeded(job.job_id).await?;
+                    succeeded += 1;
+                }
+                Err(err) => {
+                    let _ = self
+                        .repo
+                        .mark_purge_media_job_failed(
+                            job.job_id,
+                            job.attempts,
+                            job.max_attempts,
+                            err.code(),
+                        )
+                        .await;
+                }
+            }
+        }
+        Ok(succeeded)
     }
 
     pub async fn get_jobs_health(&self) -> Result<JobsHealthSummary, DomainError> {

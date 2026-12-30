@@ -183,11 +183,12 @@ async fn main() {
                 media_storage,
             ));
 
-            // Фоновый воркер очереди jobs (FOR UPDATE SKIP LOCKED).
+            // Фоновый воркер очереди jobs (FOR UPDATE SKIP LOCKED): доставка и 152-ФЗ purge_media.
             let worker_messaging = messaging.clone();
+            let worker_operator = operator.clone();
             let worker_shutdown = shutdown_rx.clone();
             tokio::spawn(async move {
-                run_jobs_worker(worker_messaging, worker_shutdown).await;
+                run_jobs_worker(worker_messaging, worker_operator, worker_shutdown).await;
             });
 
             // Периодическая очистка SSE-буфера старше 24 часов.

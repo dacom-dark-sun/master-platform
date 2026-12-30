@@ -3,8 +3,8 @@ use chrono::Utc;
 use master_platform_domain::identity::ConsentType;
 use master_platform_domain::operator::{
     AbuseReason, AbuseReport, AbuseReportPage, AbuseReportStatus, AnonymizeUserResult,
-    ApiTokenMeta, AuditLogEntry, AuditLogPage, FailedJobSummary, JobsHealthSummary,
-    ModeratedMasterSummary, OperatorCursor, OperatorRepoPort,
+    ApiTokenMeta, AuditLogEntry, AuditLogPage, ClaimedPurgeMediaJob, FailedJobSummary,
+    JobsHealthSummary, ModeratedMasterSummary, OperatorCursor, OperatorRepoPort,
 };
 use master_platform_domain::{DomainError, MasterId, UserId};
 use serde_json::json;
@@ -427,7 +427,7 @@ impl OperatorRepoPort for PgOperatorRepo {
         .rows_affected() as i64;
 
         let revoked_tokens_count = sqlx::query(
-            "UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+            "UPDATE api_tokens SET name = 'Удалённый токен', revoked_at = COALESCE(revoked_at, now()) WHERE user_id = $1",
         )
         .bind(target_user_id.0)
         .execute(&mut *tx)
@@ -571,35 +571,44 @@ impl OperatorRepoPort for PgOperatorRepo {
             }
         }
 
-        // 4. Если у пользователя была витрина мастера — скрываем её, удаляем медиафайлы и очищаем ПДн.
-        let owned_master_id: Option<Uuid> = sqlx::query_scalar(
-            r#"
-            UPDATE masters
-            SET display_name = 'Удалённая мастерская',
-                bio = '',
-                city = '',
-                avatar_url = NULL,
-                is_published = FALSE,
-                is_indexed = FALSE,
-                is_blocked = TRUE,
-                is_broadcasts_blocked = TRUE,
-                payment_sbp_phone = NULL,
-                payment_card_hint = NULL,
-                payment_qr_url = NULL,
-                payment_link = NULL,
-                payment_note = '',
-                pickup_address = '',
-                pickup_schedule = '',
-                pickup_contact = '',
-                updated_at = now()
-            WHERE user_id = $1
-            RETURNING id
-            "#,
-        )
-        .bind(target_user_id.0)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|_| DomainError::Internal("anonymize master profile failed".into()))?;
+        // 4. Если у пользователя была витрина мастера — скрываем её, заменяем slug, удаляем медиафайлы и очищаем ПДн.
+        let owned_master_id: Option<Uuid> = if let Some(m_row) = &master_media_row {
+            let mid: Uuid = m_row.get("id");
+            let deleted_slug = format!("deleted-{}", &mid.simple().to_string()[..12]);
+            sqlx::query(
+                r#"
+                UPDATE masters
+                SET slug = $2,
+                    display_name = 'Удалённая мастерская',
+                    specialty = '',
+                    bio = '',
+                    city = '',
+                    avatar_url = NULL,
+                    is_published = FALSE,
+                    is_indexed = FALSE,
+                    is_blocked = TRUE,
+                    is_broadcasts_blocked = TRUE,
+                    payment_sbp_phone = NULL,
+                    payment_card_hint = NULL,
+                    payment_qr_url = NULL,
+                    payment_link = NULL,
+                    payment_note = '',
+                    pickup_address = '',
+                    pickup_schedule = '',
+                    pickup_contact = '',
+                    updated_at = now()
+                WHERE id = $1
+                "#,
+            )
+            .bind(mid)
+            .bind(&deleted_slug)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("anonymize master profile failed".into()))?;
+            Some(mid)
+        } else {
+            None
+        };
 
         if let Some(mid) = owned_master_id {
             sqlx::query("DELETE FROM media_assets WHERE master_id = $1")
@@ -611,8 +620,10 @@ impl OperatorRepoPort for PgOperatorRepo {
             sqlx::query(
                 r#"
                 UPDATE catalog_items
-                SET is_active = FALSE,
+                SET title = 'Удалённая позиция',
+                    is_active = FALSE,
                     description = '',
+                    duration_label = '',
                     photos = '[]'::jsonb,
                     updated_at = now()
                 WHERE master_id = $1
@@ -624,10 +635,19 @@ impl OperatorRepoPort for PgOperatorRepo {
             .map_err(|_| DomainError::Internal("anonymize master catalog failed".into()))?;
 
             sqlx::query(
+                "UPDATE qr_codes SET label = 'Удалённый QR' WHERE master_id = $1",
+            )
+            .bind(mid)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("anonymize master qr_codes failed".into()))?;
+
+            sqlx::query(
                 r#"
                 UPDATE announcements
                 SET title = 'Удалённый анонс',
-                    body = '[Удалено по запросу 152-ФЗ]'
+                    body = '[Удалено по запросу 152-ФЗ]',
+                    target_qr_label = NULL
                 WHERE master_id = $1
                 "#,
             )
@@ -637,27 +657,40 @@ impl OperatorRepoPort for PgOperatorRepo {
             .map_err(|_| DomainError::Internal("anonymize master announcements failed".into()))?;
         }
 
-        // 5. Обезличивание CRM-карточек (привязанных по user_id и несвязанных офлайн-карточек по прежнему email/телефону).
-        let anonymized_clients_count = sqlx::query(
+        // 5. Обезличивание CRM-карточек (привязанных по user_id и несвязанных офлайн-карточек по прежнему email/телефону)
+        // и текстовых причин в bonus_ledger (числовые балансы и транзакции сохраняются).
+        let anonymized_client_ids: Vec<Uuid> = sqlx::query_scalar(
             r#"
             UPDATE master_clients
             SET display_name = 'Удалённый клиент',
                 email = NULL,
                 phone = NULL,
                 notes = '',
+                source_label = NULL,
                 updated_at = now()
             WHERE user_id = $1
                OR (user_id IS NULL AND $2::text IS NOT NULL AND lower(email) = lower($2))
                OR (user_id IS NULL AND $3::text IS NOT NULL AND phone = $3)
+            RETURNING id
             "#,
         )
         .bind(target_user_id.0)
         .bind(old_email.as_deref())
         .bind(old_phone.as_deref())
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await
-        .map_err(|_| DomainError::Internal("anonymize master_clients failed".into()))?
-        .rows_affected() as i64;
+        .map_err(|_| DomainError::Internal("anonymize master_clients failed".into()))?;
+        let anonymized_clients_count = anonymized_client_ids.len() as i64;
+
+        if !anonymized_client_ids.is_empty() {
+            sqlx::query(
+                "UPDATE bonus_ledger SET reason = '[Удалено по запросу 152-ФЗ]' WHERE client_id = ANY($1)",
+            )
+            .bind(&anonymized_client_ids)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("anonymize bonus_ledger reasons failed".into()))?;
+        }
 
         // 6. Обезличивание заказов (очищаем все текстовые поля и медиа, сохраняя суммы и статусы для учёта мастера).
         let anonymized_orders_count = sqlx::query(
@@ -681,14 +714,40 @@ impl OperatorRepoPort for PgOperatorRepo {
         .map_err(|_| DomainError::Internal("anonymize orders failed".into()))?
         .rows_affected() as i64;
 
-        // 6.5. Очищаем свободный текст жалоб, поданных этим пользователем.
+        // 6.5. Очищаем свободный текст жалоб, где пользователь выступал автором или целевым мастером.
         sqlx::query(
-            "UPDATE abuse_reports SET details = '[Удалено по запросу 152-ФЗ]' WHERE reporter_user_id = $1",
+            r#"
+            UPDATE abuse_reports
+            SET details = '[Удалено по запросу 152-ФЗ]',
+                resolution_note = ''
+            WHERE reporter_user_id = $1
+               OR ($2::uuid IS NOT NULL AND target_master_id = $2)
+            "#,
         )
         .bind(target_user_id.0)
+        .bind(owned_master_id)
         .execute(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("anonymize abuse reports failed".into()))?;
+
+        // 6.6. Помещаем внешние S3-URL в долговечную outbox-очередь jobs (purge_media) В ТОЙ ЖЕ ТРАНЗАКЦИИ,
+        // чтобы гарантировать удаление файлов из S3 даже при временном сетевом сбое.
+        for (idx, url) in media_urls_to_purge.iter().enumerate() {
+            let dedup_key = format!("purge_media:{}:{idx}:{}", target_user_id.0, Uuid::now_v7());
+            sqlx::query(
+                r#"
+                INSERT INTO jobs (id, job_type, status, run_at, max_attempts, dedup_key, payload)
+                VALUES ($1, 'purge_media', 'pending', now(), 10, $2, $3)
+                ON CONFLICT (dedup_key) DO NOTHING
+                "#,
+            )
+            .bind(Uuid::now_v7())
+            .bind(&dedup_key)
+            .bind(json!({ "url": url }))
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("enqueue purge_media job failed".into()))?;
+        }
 
         // 7. Неизменяемая фиксация в журнале согласий 152-ФЗ и журнале аудита API (без ПДн).
         let entry_point = if is_self_deletion {
@@ -1055,6 +1114,112 @@ impl OperatorRepoPort for PgOperatorRepo {
             .map_err(|_| DomainError::Internal("revoke api token tx commit failed".into()))?;
 
         Ok(updated > 0)
+    }
+
+    async fn claim_purge_media_jobs(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<ClaimedPurgeMediaJob>, DomainError> {
+        let rows = sqlx::query(
+            r#"
+            WITH next_jobs AS (
+                SELECT id
+                FROM jobs
+                WHERE status = 'pending'
+                  AND job_type = 'purge_media'
+                  AND run_at <= now()
+                ORDER BY run_at ASC, created_at ASC
+                LIMIT $1
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE jobs j
+            SET status = 'processing',
+                attempts = j.attempts + 1,
+                updated_at = now()
+            FROM next_jobs
+            WHERE j.id = next_jobs.id
+            RETURNING j.id, j.attempts, j.max_attempts, j.payload
+            "#,
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| DomainError::Internal("claim purge_media jobs failed".into()))?;
+
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let job_id: Uuid = row.get("id");
+            let attempts: i32 = row.get("attempts");
+            let max_attempts: i32 = row.get("max_attempts");
+            let payload: serde_json::Value = row.get("payload");
+            if let Some(url) = payload.get("url").and_then(|v| v.as_str()) {
+                out.push(ClaimedPurgeMediaJob {
+                    job_id,
+                    attempts,
+                    max_attempts,
+                    url: url.to_string(),
+                });
+            } else {
+                let _ = sqlx::query(
+                    "UPDATE jobs SET status = 'done', updated_at = now() WHERE id = $1",
+                )
+                .bind(job_id)
+                .execute(&self.pool)
+                .await;
+            }
+        }
+        Ok(out)
+    }
+
+    async fn mark_purge_media_job_succeeded(&self, job_id: Uuid) -> Result<(), DomainError> {
+        sqlx::query(
+            "UPDATE jobs SET status = 'done', last_error_code = NULL, updated_at = now() WHERE id = $1",
+        )
+        .bind(job_id)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| DomainError::Internal("mark purge_media job done failed".into()))?;
+        Ok(())
+    }
+
+    async fn mark_purge_media_job_failed(
+        &self,
+        job_id: Uuid,
+        attempts: i32,
+        max_attempts: i32,
+        error_code: &str,
+    ) -> Result<bool, DomainError> {
+        let will_retry = attempts < max_attempts;
+        if will_retry {
+            let exp = u32::try_from((attempts - 1).max(0)).unwrap_or(0).min(8);
+            let delay_secs = 30i64.saturating_mul(1i64 << exp);
+            sqlx::query(
+                r#"
+                UPDATE jobs
+                SET status = 'pending',
+                    run_at = now() + ($2::bigint * interval '1 second'),
+                    last_error_code = $3,
+                    updated_at = now()
+                WHERE id = $1
+                "#,
+            )
+            .bind(job_id)
+            .bind(delay_secs)
+            .bind(error_code)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| DomainError::Internal("reschedule purge_media job failed".into()))?;
+        } else {
+            sqlx::query(
+                "UPDATE jobs SET status = 'failed', last_error_code = $2, updated_at = now() WHERE id = $1",
+            )
+            .bind(job_id)
+            .bind(error_code)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| DomainError::Internal("mark purge_media job failed".into()))?;
+        }
+        Ok(will_retry)
     }
 }
 

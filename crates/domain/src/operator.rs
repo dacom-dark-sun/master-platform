@@ -134,6 +134,13 @@ impl ResolveAbuseReportInput {
                 "Укажите итоговый статус жалобы: resolved или dismissed".into(),
             ));
         }
+        if self.status == AbuseReportStatus::Dismissed
+            && (self.block_storefront || self.block_broadcasts)
+        {
+            return Err(DomainError::Validation(
+                "При отклонении жалобы нельзя применять блокировки витрины или рассылок".into(),
+            ));
+        }
         let note = self.resolution_note.trim();
         if note.chars().count() > 500 {
             return Err(DomainError::Validation(
@@ -298,6 +305,14 @@ pub struct AuditLogPage {
     pub next_cursor: Option<OperatorCursor>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ClaimedPurgeMediaJob {
+    pub job_id: Uuid,
+    pub attempts: i32,
+    pub max_attempts: i32,
+    pub url: String,
+}
+
 #[async_trait]
 pub trait OperatorRepoPort: Send + Sync {
     async fn create_abuse_report(
@@ -375,6 +390,21 @@ pub trait OperatorRepoPort: Send + Sync {
         &self,
         user_id: UserId,
         token_id: Uuid,
+    ) -> Result<bool, DomainError>;
+
+    async fn claim_purge_media_jobs(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<ClaimedPurgeMediaJob>, DomainError>;
+
+    async fn mark_purge_media_job_succeeded(&self, job_id: Uuid) -> Result<(), DomainError>;
+
+    async fn mark_purge_media_job_failed(
+        &self,
+        job_id: Uuid,
+        attempts: i32,
+        max_attempts: i32,
+        error_code: &str,
     ) -> Result<bool, DomainError>;
 }
 
