@@ -334,6 +334,7 @@ impl IdentityService {
         Ok(Some(AuthenticatedPrincipal {
             user,
             session_id: Some(session_id),
+            api_token_id: None,
             api_token_scopes: None,
         }))
     }
@@ -346,7 +347,7 @@ impl IdentityService {
             return Ok(None);
         }
         let token_hash = self.crypto.hash_secret(raw_token);
-        let Some((user, scopes)) = self.repo.find_api_token_user(&token_hash).await? else {
+        let Some((token_id, user, scopes)) = self.repo.find_api_token_user(&token_hash).await? else {
             return Ok(None);
         };
         if user.is_blocked {
@@ -357,8 +358,19 @@ impl IdentityService {
         Ok(Some(AuthenticatedPrincipal {
             user,
             session_id: None,
+            api_token_id: Some(token_id),
             api_token_scopes: Some(scopes),
         }))
+    }
+
+    /// Назначает роль оператора строго в тестовом режиме DEV_SANDBOX=1 (для CI и E2E).
+    pub async fn promote_sandbox_operator(&self, user_id: UserId) -> Result<User, DomainError> {
+        if !self.dev_sandbox {
+            return Err(DomainError::Forbidden(
+                "Недостаточно прав для смены роли".into(),
+            ));
+        }
+        self.repo.set_user_role(user_id, UserRole::Operator).await
     }
 
     pub async fn logout(&self, session_id: Uuid) -> Result<(), DomainError> {
@@ -596,8 +608,14 @@ mod tests {
         async fn find_api_token_user(
             &self,
             _token_hash: &str,
-        ) -> Result<Option<(User, Vec<String>)>, DomainError> {
+        ) -> Result<Option<(Uuid, User, Vec<String>)>, DomainError> {
             Ok(None)
+        }
+        async fn set_user_role(&self, user_id: UserId, role: UserRole) -> Result<User, DomainError> {
+            let mut users = self.users.lock().unwrap();
+            let u = users.iter_mut().find(|u| u.id == user_id).unwrap();
+            u.role = role;
+            Ok(u.clone())
         }
         async fn create_email_otp_rate_limited(
             &self,

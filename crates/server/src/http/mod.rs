@@ -31,6 +31,15 @@ use crate::http::routes::messaging::{
     TelegramWebhookChat, TelegramWebhookMessage, TelegramWebhookUpdate, ToggleChannelRequest,
     VkWebhookMessage, VkWebhookObject, VkWebhookUpdate, WebPushSubscribeRequest,
 };
+use crate::http::routes::operator::{
+    admin_anonymize_user, admin_jobs_health, admin_list_audit_log, admin_list_reports,
+    admin_moderate_master, admin_resolve_report, create_abuse_report, create_master_api_token,
+    list_master_api_tokens, revoke_master_api_token, self_delete_account, AbuseReportDto,
+    AbuseReportListResponse, AnonymizeUserResponse, ApiTokenDto, ApiTokenListResponse,
+    AuditLogEntryDto, AuditLogListResponse, CreateAbuseReportRequest, CreateApiTokenRequest,
+    CreatedApiTokenResponse, FailedJobDto, JobsHealthResponse, ModerateMasterRequest,
+    ModeratedMasterDto, ResolveAbuseReportRequest,
+};
 use crate::http::routes::orders::{
     cancel_client_order, cancel_master_order, complete_master_order, confirm_master_order_payment,
     create_client_order, list_client_orders, list_master_orders, mark_client_order_paid,
@@ -58,6 +67,7 @@ use master_platform_application::crm::CrmService;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
 use master_platform_application::messaging::MessagingService;
+use master_platform_application::operator::OperatorService;
 use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
@@ -82,6 +92,7 @@ pub struct AppState {
     pub orders: Option<Arc<OrderService>>,
     pub crm: Option<Arc<CrmService>>,
     pub messaging: Option<Arc<MessagingService>>,
+    pub operator: Option<Arc<OperatorService>>,
     pub realtime: Option<Arc<PgRealtimeEventBus>>,
     pub master_lookup: Option<Arc<dyn MasterLookupPort>>,
     pub crypto: Arc<AppCrypto>,
@@ -159,6 +170,17 @@ pub struct AppState {
         routes::messaging::list_client_announcements,
         routes::messaging::unsubscribe_from_master,
         routes::messaging::resubscribe_to_master,
+        routes::operator::create_abuse_report,
+        routes::operator::self_delete_account,
+        routes::operator::list_master_api_tokens,
+        routes::operator::create_master_api_token,
+        routes::operator::revoke_master_api_token,
+        routes::operator::admin_list_reports,
+        routes::operator::admin_resolve_report,
+        routes::operator::admin_moderate_master,
+        routes::operator::admin_anonymize_user,
+        routes::operator::admin_jobs_health,
+        routes::operator::admin_list_audit_log,
         routes::sse::events_stream
     ),
     components(schemas(
@@ -220,7 +242,22 @@ pub struct AppState {
         VkWebhookUpdate,
         VkWebhookObject,
         VkWebhookMessage,
-        MaxWebhookUpdate
+        MaxWebhookUpdate,
+        CreateAbuseReportRequest,
+        AbuseReportDto,
+        AbuseReportListResponse,
+        ResolveAbuseReportRequest,
+        ModerateMasterRequest,
+        ModeratedMasterDto,
+        AnonymizeUserResponse,
+        ApiTokenDto,
+        ApiTokenListResponse,
+        CreateApiTokenRequest,
+        CreatedApiTokenResponse,
+        FailedJobDto,
+        JobsHealthResponse,
+        AuditLogEntryDto,
+        AuditLogListResponse
     ))
 )]
 pub struct ApiDoc;
@@ -377,6 +414,31 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/client/masters/{master_id}/resubscribe",
             post(resubscribe_to_master),
         )
+        .route("/api/v1/client/reports", post(create_abuse_report))
+        .route("/api/v1/auth/delete-account", post(self_delete_account))
+        .route(
+            "/api/v1/master/api-tokens",
+            get(list_master_api_tokens).post(create_master_api_token),
+        )
+        .route(
+            "/api/v1/master/api-tokens/{id}",
+            axum::routing::delete(revoke_master_api_token),
+        )
+        .route("/api/v1/admin/reports", get(admin_list_reports))
+        .route(
+            "/api/v1/admin/reports/{id}/resolve",
+            post(admin_resolve_report),
+        )
+        .route(
+            "/api/v1/admin/masters/{id}/moderate",
+            post(admin_moderate_master),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/anonymize",
+            post(admin_anonymize_user),
+        )
+        .route("/api/v1/admin/jobs", get(admin_jobs_health))
+        .route("/api/v1/admin/audit-log", get(admin_list_audit_log))
         .route(
             "/unsubscribe/{token}",
             get(public_unsubscribe_preview).post(public_unsubscribe_confirm),

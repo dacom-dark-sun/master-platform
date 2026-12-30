@@ -431,22 +431,61 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await captureLightDark(page, 'master-announcements', 390, 844);
   await captureLightDark(page, 'master-announcements', 1280, 860);
 
-  // E07: Клиент открывает /app/client/announcements — видит анонс мастера и снимает скриншоты
+  // E07: Клиент открывает /app/client/announcements — видит анонс мастера, снимает скриншоты и отправляет жалобу оператору (E08)
   await clientPage.goto('/app/client/announcements', { waitUntil: 'domcontentloaded' });
   await expect(clientPage.getByText('Свежий обжиг: кружки и чайники')).toBeVisible({
     timeout: 10000,
   });
   await captureLightDark(clientPage, 'client-announcements', 390, 844);
   await captureLightDark(clientPage, 'client-announcements', 1280, 860);
+
+  // E08: Клиент отправляет жалобу на анонс оператору платформы
+  await clientPage.getByTestId('client-report-btn').first().click();
+  await clientPage
+    .getByTestId('report-details-input')
+    .fill('Проверка работы формы жалобы оператору платформы.');
+  await clientPage.getByTestId('report-submit-btn').click();
+  await expect(clientPage.getByText('Жалоба отправлена оператору платформы')).toBeVisible();
   await clientContext.close();
 
-  // Переходим в профиль, проверяем каналы уведомлений + кнопки экспорта CSV/XLSX и выходим из аккаунта
+  // E08: Переходим в профиль, проверяем каналы уведомлений, экспорт CSV/XLSX и выпускаем API-токен для ИИ-агента
   await page.goto('/app/profile', { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('notification-channels-card')).toBeVisible();
   await expect(page.getByTestId('export-csv-link')).toBeVisible();
   await expect(page.getByTestId('export-xlsx-link')).toBeVisible();
+  await expect(page.getByTestId('api-tokens-card')).toBeVisible();
+  await page.getByTestId('create-api-token-btn').click();
+  await page.getByTestId('api-token-name-input').fill('ИИ-помощник мастерской');
+  await page.getByTestId('api-token-submit-btn').click();
+  await expect(page.getByTestId('new-api-token-reveal')).toBeVisible();
   await captureLightDark(page, 'profile', 390, 844);
   await captureLightDark(page, 'profile', 1280, 860);
   await page.getByRole('button', { name: 'Выйти из аккаунта' }).click();
   await expect(page).toHaveURL(/\/login$/);
+
+  // E08: Оператор платформы входит в /admin, проверяет очередь jobs, жалобу и журнал аудита + скриншоты
+  const opContext = await browser.newContext();
+  const opPage = await opContext.newPage();
+  await opPage.goto('/login', { waitUntil: 'networkidle' });
+  await opPage.evaluate(async (s) => {
+    const res = await fetch('/api/v1/auth/sandbox-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: `op-e2e-${s}@example.ru`,
+        display_name: 'Оператор Платформы',
+        role: 'operator',
+      }),
+    });
+    if (!res.ok) throw new Error(`Operator sandbox login failed: ${res.status}`);
+  }, suffix);
+  await opPage.goto('/admin', { waitUntil: 'domcontentloaded' });
+  await expect(opPage.getByTestId('operator-reports-card')).toBeVisible();
+  await expect(
+    opPage.getByText('Проверка работы формы жалобы оператору платформы.')
+  ).toBeVisible();
+  await expect(opPage.getByTestId('operator-audit-card')).toBeVisible();
+  await captureLightDark(opPage, 'operator-panel', 390, 844);
+  await captureLightDark(opPage, 'operator-panel', 1280, 860);
+  await opContext.close();
 });

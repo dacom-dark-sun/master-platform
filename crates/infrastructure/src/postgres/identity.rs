@@ -319,7 +319,7 @@ impl IdentityRepo for PgIdentityRepo {
     async fn find_api_token_user(
         &self,
         token_hash: &str,
-    ) -> Result<Option<(User, Vec<String>)>, DomainError> {
+    ) -> Result<Option<(Uuid, User, Vec<String>)>, DomainError> {
         let row = sqlx::query(
             "SELECT t.id AS token_id, t.scopes, u.id, u.display_name, u.email, u.email_verified_at,
                     u.phone, u.role, u.is_blocked, u.created_at
@@ -342,7 +342,22 @@ impl IdentityRepo for PgIdentityRepo {
             .bind(token_id)
             .execute(&self.pool)
             .await;
-        Ok(Some((user, scopes)))
+        Ok(Some((token_id, user, scopes)))
+    }
+
+    async fn set_user_role(&self, user_id: UserId, role: UserRole) -> Result<User, DomainError> {
+        let row = sqlx::query(
+            "UPDATE users
+             SET role = $2, updated_at = now()
+             WHERE id = $1
+             RETURNING id, display_name, email, email_verified_at, phone, role, is_blocked, created_at",
+        )
+        .bind(user_id.0)
+        .bind(role.as_str())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx_err)?;
+        Self::map_user(&row)
     }
 
     async fn create_email_otp_rate_limited(

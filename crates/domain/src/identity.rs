@@ -224,6 +224,7 @@ pub enum OtpConsumeOutcome {
 pub struct AuthenticatedPrincipal {
     pub user: User,
     pub session_id: Option<Uuid>,
+    pub api_token_id: Option<Uuid>,
     pub api_token_scopes: Option<Vec<String>>,
 }
 
@@ -283,7 +284,9 @@ pub trait IdentityRepo: Send + Sync {
     async fn find_api_token_user(
         &self,
         token_hash: &str,
-    ) -> Result<Option<(User, Vec<String>)>, DomainError>;
+    ) -> Result<Option<(Uuid, User, Vec<String>)>, DomainError>;
+
+    async fn set_user_role(&self, user_id: UserId, role: UserRole) -> Result<User, DomainError>;
 
     /// Атомарно (под блокировкой email) проверяет лимит OTP за окно, инвалидирует прежние активные OTP и создаёт новый.
     #[allow(clippy::too_many_arguments)]

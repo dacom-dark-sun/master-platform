@@ -2,6 +2,7 @@ use master_platform_application::crm::CrmService;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
 use master_platform_application::messaging::{BotHandles, MessagingService};
+use master_platform_application::operator::OperatorService;
 use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
@@ -13,6 +14,7 @@ use master_platform_infrastructure::notify::MultiChannelDispatcher;
 use master_platform_infrastructure::postgres::crm::PgCrmRepo;
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
 use master_platform_infrastructure::postgres::messaging::PgMessagingRepo;
+use master_platform_infrastructure::postgres::operator::PgOperatorRepo;
 use master_platform_infrastructure::postgres::orders::PgOrderRepo;
 use master_platform_infrastructure::postgres::qr::PgQrRepo;
 use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
@@ -84,6 +86,7 @@ async fn main() {
         orders_svc,
         crm_svc,
         messaging_svc,
+        operator_svc,
         realtime_bus,
         master_lookup,
     ): (
@@ -94,6 +97,7 @@ async fn main() {
         Option<Arc<OrderService>>,
         Option<Arc<CrmService>>,
         Option<Arc<MessagingService>>,
+        Option<Arc<OperatorService>>,
         Option<Arc<PgRealtimeEventBus>>,
         Option<Arc<dyn MasterLookupPort>>,
     ) = match &cfg.database_url {
@@ -173,6 +177,11 @@ async fn main() {
                 }),
             ));
 
+            let operator = Arc::new(OperatorService::new(
+                Arc::new(PgOperatorRepo::new(pool.clone())),
+                crypto.clone(),
+            ));
+
             // Фоновый воркер очереди jobs (FOR UPDATE SKIP LOCKED).
             let worker_messaging = messaging.clone();
             let worker_shutdown = shutdown_rx.clone();
@@ -207,6 +216,7 @@ async fn main() {
                 Some(orders),
                 Some(crm),
                 Some(messaging),
+                Some(operator),
                 Some(realtime),
                 Some(showcase_repo),
             )
@@ -218,6 +228,7 @@ async fn main() {
             tracing::warn!("DATABASE_URL is not set; starting in DEV_SANDBOX smoke mode");
             (
                 Arc::new(NoopHealthChecker),
+                None,
                 None,
                 None,
                 None,
@@ -238,6 +249,7 @@ async fn main() {
         orders: orders_svc,
         crm: crm_svc,
         messaging: messaging_svc,
+        operator: operator_svc,
         realtime: realtime_bus,
         master_lookup,
         crypto,

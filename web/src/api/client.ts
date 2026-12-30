@@ -1,8 +1,15 @@
 import type {
+  AbuseReportDto,
+  AbuseReportListResponse,
   AdjustBonusRequest,
   AnnouncementDto,
   AnnouncementQuotaDto,
+  AnonymizeUserResponse,
   ApiErrorResponse,
+  ApiTokenDto,
+  ApiTokenListResponse,
+  AuditLogEntryDto,
+  AuditLogListResponse,
   AuthMeResponse,
   AuthSessionResponse,
   AuthUserDto,
@@ -15,16 +22,23 @@ import type {
   ClientMasterSummaryDto,
   ConfirmPaymentRequest,
   ConsentRecordDto,
+  CreateAbuseReportRequest,
   CreateAnnouncementRequest,
+  CreateApiTokenRequest,
+  CreatedApiTokenResponse,
   CreateMasterClientRequest,
   CreateOrderRequest,
   CreateQrRequest,
+  FailedJobDto,
   HealthResponse,
+  JobsHealthResponse,
   MasterAnnouncementListResponse,
   MasterClientDto,
   MasterClientListResponse,
   MasterProfileDto,
   MasterProfileEnvelope,
+  ModerateMasterRequest,
+  ModeratedMasterDto,
   NotificationChannelDto,
   NotificationChannelsResponse,
   NotifyHandoverRequest,
@@ -34,6 +48,7 @@ import type {
   PublicStorefrontDto,
   QrCodeDto,
   RequestOtpResponse,
+  ResolveAbuseReportRequest,
   StartBindChannelResponse,
   ToggleChannelRequest,
   UpdateMasterClientRequest,
@@ -44,9 +59,16 @@ import type {
 } from './types';
 
 export type {
+  AbuseReportDto,
+  AbuseReportListResponse,
   AdjustBonusRequest,
   AnnouncementDto,
   AnnouncementQuotaDto,
+  AnonymizeUserResponse,
+  ApiTokenDto,
+  ApiTokenListResponse,
+  AuditLogEntryDto,
+  AuditLogListResponse,
   AuthMeResponse,
   AuthSessionResponse,
   AuthUserDto,
@@ -59,15 +81,22 @@ export type {
   ClientMasterSummaryDto,
   ConfirmPaymentRequest,
   ConsentRecordDto,
+  CreateAbuseReportRequest,
   CreateAnnouncementRequest,
+  CreateApiTokenRequest,
+  CreatedApiTokenResponse,
   CreateMasterClientRequest,
   CreateOrderRequest,
   CreateQrRequest,
+  FailedJobDto,
+  JobsHealthResponse,
   MasterAnnouncementListResponse,
   MasterClientDto,
   MasterClientListResponse,
   MasterProfileDto,
   MasterProfileEnvelope,
+  ModerateMasterRequest,
+  ModeratedMasterDto,
   NotificationChannelDto,
   NotificationChannelsResponse,
   NotifyHandoverRequest,
@@ -77,6 +106,7 @@ export type {
   PublicStorefrontDto,
   QrCodeDto,
   RequestOtpResponse,
+  ResolveAbuseReportRequest,
   StartBindChannelResponse,
   ToggleChannelRequest,
   WebPushSubscribeRequest,
@@ -552,4 +582,88 @@ export function resubscribeToMaster(masterId: string): Promise<void> {
   return apiRequest<void>(`/api/v1/client/masters/${encodeURIComponent(masterId)}/resubscribe`, {
     method: 'POST',
   });
+}
+
+// --- E08 Operator Panel, 152-FZ Deletion & Scoped Agent API ---
+
+export function createAbuseReport(payload: CreateAbuseReportRequest): Promise<AbuseReportDto> {
+  return apiRequest<AbuseReportDto>('/api/v1/client/reports', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function selfDeleteAccount(): Promise<AnonymizeUserResponse> {
+  return apiRequest<AnonymizeUserResponse>('/api/v1/auth/delete-account', {
+    method: 'POST',
+  });
+}
+
+export function listMasterApiTokens(): Promise<ApiTokenListResponse> {
+  return apiRequest<ApiTokenListResponse>('/api/v1/master/api-tokens');
+}
+
+export function createMasterApiToken(
+  payload: CreateApiTokenRequest
+): Promise<CreatedApiTokenResponse> {
+  return apiRequest<CreatedApiTokenResponse>('/api/v1/master/api-tokens', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function revokeMasterApiToken(id: string): Promise<void> {
+  return apiRequest<void>(`/api/v1/master/api-tokens/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function adminListReports(options?: {
+  status?: string;
+  cursor?: string;
+  limit?: number;
+}): Promise<AbuseReportListResponse> {
+  const params = new URLSearchParams();
+  if (options?.status && options.status !== 'all') params.set('status', options.status);
+  if (options?.cursor) params.set('cursor', options.cursor);
+  params.set('limit', String(options?.limit ?? 20));
+  return apiRequest<AbuseReportListResponse>(`/api/v1/admin/reports?${params.toString()}`);
+}
+
+export function adminResolveReport(
+  id: string,
+  payload: ResolveAbuseReportRequest
+): Promise<AbuseReportDto> {
+  return apiRequest<AbuseReportDto>(`/api/v1/admin/reports/${encodeURIComponent(id)}/resolve`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminModerateMaster(
+  id: string,
+  payload: ModerateMasterRequest
+): Promise<ModeratedMasterDto> {
+  return apiRequest<ModeratedMasterDto>(`/api/v1/admin/masters/${encodeURIComponent(id)}/moderate`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminAnonymizeUser(userId: string): Promise<AnonymizeUserResponse> {
+  return apiRequest<AnonymizeUserResponse>(
+    `/api/v1/admin/users/${encodeURIComponent(userId)}/anonymize`,
+    { method: 'POST' }
+  );
+}
+
+export function adminGetJobsHealth(): Promise<JobsHealthResponse> {
+  return apiRequest<JobsHealthResponse>('/api/v1/admin/jobs');
+}
+
+export function adminListAuditLog(cursor?: string, limit = 30): Promise<AuditLogListResponse> {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  params.set('limit', String(limit));
+  return apiRequest<AuditLogListResponse>(`/api/v1/admin/audit-log?${params.toString()}`);
 }

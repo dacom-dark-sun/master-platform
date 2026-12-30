@@ -458,14 +458,15 @@ impl MessagingRepoPort for PgMessagingRepo {
             }
         }
 
-        // Проверка блокировки мастера (E08 добавит is_broadcasts_blocked, сейчас проверяем is_blocked).
-        let is_blocked: Option<bool> =
-            sqlx::query_scalar("SELECT is_blocked FROM masters WHERE id = $1")
-                .bind(master_id.0)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|_| DomainError::Internal("master status lookup failed".into()))?;
-        match is_blocked {
+        // Проверка блокировки витрины или рассылок мастера оператором платформы.
+        let blocked: Option<bool> = sqlx::query_scalar(
+            "SELECT (is_blocked OR is_broadcasts_blocked) FROM masters WHERE id = $1",
+        )
+        .bind(master_id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("master status lookup failed".into()))?;
+        match blocked {
             None => {
                 return Err(DomainError::Forbidden(
                     "Профиль мастера не найден".into(),

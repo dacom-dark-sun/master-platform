@@ -5,6 +5,7 @@ use master_platform_application::crm::CrmService;
 use master_platform_application::health::CheckHealth;
 use master_platform_application::identity::IdentityService;
 use master_platform_application::messaging::{BotHandles, MessagingService};
+use master_platform_application::operator::OperatorService;
 use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
@@ -15,6 +16,7 @@ use master_platform_infrastructure::notify::MultiChannelDispatcher;
 use master_platform_infrastructure::postgres::crm::PgCrmRepo;
 use master_platform_infrastructure::postgres::identity::PgIdentityRepo;
 use master_platform_infrastructure::postgres::messaging::PgMessagingRepo;
+use master_platform_infrastructure::postgres::operator::PgOperatorRepo;
 use master_platform_infrastructure::postgres::orders::PgOrderRepo;
 use master_platform_infrastructure::postgres::qr::PgQrRepo;
 use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
@@ -34,6 +36,7 @@ fn test_router(dev_sandbox: bool) -> axum::Router {
         orders: None,
         crm: None,
         messaging: None,
+        operator: None,
         realtime: None,
         master_lookup: None,
         crypto: Arc::new(AppCrypto::new(b"test-secret-key-for-smoke".to_vec())),
@@ -232,6 +235,11 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         }),
     ));
 
+    let operator = Arc::new(OperatorService::new(
+        Arc::new(PgOperatorRepo::new(pool.clone())),
+        crypto.clone(),
+    ));
+
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(
             Arc::new(master_platform_infrastructure::postgres::PgHealthChecker::new(pool)),
@@ -243,6 +251,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         orders: Some(orders),
         crm: Some(crm),
         messaging: Some(messaging.clone()),
+        operator: Some(operator),
         realtime: Some(realtime),
         master_lookup: Some(showcase_repo),
         crypto: crypto.clone(),
@@ -1676,4 +1685,476 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     )
     .unwrap();
     assert_eq!(c1_anns_after_json["items"].as_array().unwrap().len(), 0);
+
+    // 14. E08: Агент-готовое Bearer API (полный цикл мастера исключительно через API без UI),
+    // панель оператора (/api/v1/admin/*), жалобы, блокировка рассылок и 152-ФЗ обезличивание ПДн.
+    let api_master_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/sandbox-login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "email": format!("apimaster-{}@example.ru", uuid::Uuid::now_v7()),
+                        "display_name": "Агентный Мастер"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_master_login.status(), StatusCode::OK);
+    let api_master_cookie = api_master_login
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // Создаём профиль витрины (сессией) чтобы активировать MasterScope, затем выпускаем API-токен.
+    let api_slug = format!("api-master-{}", &uuid::Uuid::now_v7().simple().to_string()[..8]);
+    let init_prof = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/v1/master/profile")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &api_master_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "slug": api_slug,
+                        "display_name": "Мастерская через API",
+                        "specialty": "Столярное дело",
+                        "city": "Казань",
+                        "is_published": true,
+                        "is_indexed": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(init_prof.status(), StatusCode::OK);
+
+    // Попытка выпустить токен с запрещённым scope announcements:send -> 403 FORBIDDEN.
+    let bad_scope = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/api-tokens")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &api_master_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "name": "Опасный агент",
+                        "scopes": ["announcements:send"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_scope.status(), StatusCode::FORBIDDEN);
+
+    // Выпуск валидного scoped-токена для ИИ-агента.
+    let tok_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/api-tokens")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &api_master_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "name": "ИИ-ассистент мастерской",
+                        "scopes": [
+                            "account:read",
+                            "showcase:read",
+                            "showcase:write",
+                            "qr:read",
+                            "qr:write",
+                            "orders:read",
+                            "orders:write",
+                            "crm:read",
+                            "crm:write",
+                            "announcements:read"
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tok_res.status(), StatusCode::CREATED);
+    let tok_json: serde_json::Value =
+        serde_json::from_slice(&tok_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let bearer_raw = tok_json["raw_token"].as_str().unwrap().to_string();
+    let token_id = tok_json["token"]["id"].as_str().unwrap().to_string();
+    assert!(bearer_raw.starts_with("mp_live_"));
+    let bearer_header = format!("Bearer {bearer_raw}");
+
+    // Полный цикл мастера ИСКЛЮЧИТЕЛЬНО через Bearer API (без cookie и без UI):
+    // витрина -> позиция -> QR -> CRM клиент -> заказы.
+    let api_item = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/catalog-items")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer_header)
+                .body(Body::from(
+                    serde_json::json!({
+                        "category": "ready",
+                        "title": "Разделочная доска из дуба",
+                        "price_kopeks": 350000,
+                        "prepay_mode": "none",
+                        "prepay_value": 0
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_item.status(), StatusCode::CREATED);
+
+    let api_qr = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/qr-codes")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer_header)
+                .body(Body::from(
+                    serde_json::json!({
+                        "label": "Выставка столяров",
+                        "welcome_bonus_points": 150,
+                        "is_pinned": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_qr.status(), StatusCode::CREATED);
+
+    let api_crm = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/clients")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer_header)
+                .body(Body::from(
+                    serde_json::json!({
+                        "display_name": "Офлайн Клиент API",
+                        "notes": "Создан через агентный Bearer-токен"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_crm.status(), StatusCode::CREATED);
+
+    let api_orders = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/orders")
+                .header(header::AUTHORIZATION, &bearer_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_orders.status(), StatusCode::OK);
+
+    // Агентный Bearer-токен НЕ может отправлять массовые анонсы (403) или выпускать новые токены (403).
+    let api_ann_blocked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/announcements")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer_header)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Массовая рассылка агента",
+                        "body": "Должна быть запрещена без подтверждения в сессии."
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_ann_blocked.status(), StatusCode::FORBIDDEN);
+
+    let api_mint_blocked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/api-tokens")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer_header)
+                .body(Body::from(
+                    serde_json::json!({ "name": "Вложенный токен", "scopes": ["orders:read"] })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_mint_blocked.status(), StatusCode::FORBIDDEN);
+
+    // Отзыв токена мастером -> немедленный 401 UNAUTHORIZED по старому Bearer.
+    let revoke_tok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/v1/master/api-tokens/{token_id}"))
+                .header(header::COOKIE, &api_master_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoke_tok.status(), StatusCode::NO_CONTENT);
+
+    let after_revoke = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/orders")
+                .header(header::AUTHORIZATION, &bearer_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after_revoke.status(), StatusCode::UNAUTHORIZED);
+
+    // Клиент c1 отправляет жалобу на мастера m1; обычный пользователь получает 403 на /api/v1/admin/*.
+    let report_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/client/reports")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "target_master_id": m1_master_id,
+                        "reason": "spam",
+                        "details": "Тестовая жалоба на частые рассылки."
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(report_res.status(), StatusCode::CREATED);
+    let rep_json: serde_json::Value = serde_json::from_slice(
+        &report_res.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    let report_id = rep_json["id"].as_str().unwrap().to_string();
+
+    let non_op_admin = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/admin/reports")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(non_op_admin.status(), StatusCode::FORBIDDEN);
+
+    // Вход оператора платформы (DEV_SANDBOX=1) -> просмотр жалоб, блокировка рассылок m1, 152-ФЗ обезличивание c1.
+    let op_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/sandbox-login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "email": format!("operator-{}@example.ru", uuid::Uuid::now_v7()),
+                        "display_name": "Оператор Платформы",
+                        "role": "operator"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(op_login.status(), StatusCode::OK);
+    let op_cookie = op_login
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let resolve_rep = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/admin/reports/{report_id}/resolve"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &op_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "status": "resolved",
+                        "resolution_note": "Ограничены рассылки по жалобе",
+                        "block_broadcasts": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resolve_rep.status(), StatusCode::OK);
+
+    // После блокировки рассылок мастер m1 получает 403 при попытке отправить анонс.
+    let m1_ann_blocked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/announcements")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Заблокированная рассылка",
+                        "body": "Оператор ограничил отправку анонсов для этого мастера."
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(m1_ann_blocked.status(), StatusCode::FORBIDDEN);
+
+    // 152-ФЗ удаление и обезличивание ПДн клиента c1 оператором.
+    let anon_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/admin/users/{c1_user_id}/anonymize"))
+                .header(header::COOKIE, &op_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(anon_res.status(), StatusCode::OK);
+    let anon_json: serde_json::Value =
+        serde_json::from_slice(&anon_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(anon_json["anonymized_clients_count"], 1);
+    assert!(anon_json["anonymized_orders_count"].as_i64().unwrap() >= 1);
+
+    // Сессия обезличенного пользователя c1 немедленно отозвана -> 401.
+    let c1_after_anon = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/me")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(c1_after_anon.status(), StatusCode::UNAUTHORIZED);
+
+    // В CRM мастера 1 имя клиента обезличено, а финансовая статистика сохранена.
+    let m1_clients_after = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/clients")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let m1_ca_json: serde_json::Value = serde_json::from_slice(
+        &m1_clients_after.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(m1_ca_json["items"][0]["display_name"], "Удалённый клиент");
+    assert!(m1_ca_json["items"][0]["email"].is_null());
+    assert_eq!(m1_ca_json["items"][0]["total_spent_kopeks"], 280000);
+
+    // Журнал аудита и состояние очереди jobs доступны оператору и не содержат ПДн.
+    let audit_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/admin/audit-log")
+                .header(header::COOKIE, &op_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit_res.status(), StatusCode::OK);
+    let audit_bytes = audit_res.into_body().collect().await.unwrap().to_bytes();
+    let audit_text = String::from_utf8_lossy(&audit_bytes);
+    assert!(audit_text.contains("pdn.user_anonymized"));
+    assert!(audit_text.contains("api_token.created"));
+    assert!(!audit_text.contains("Иван Петров"));
+
+    let jobs_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/admin/jobs")
+                .header(header::COOKIE, &op_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(jobs_res.status(), StatusCode::OK);
 }

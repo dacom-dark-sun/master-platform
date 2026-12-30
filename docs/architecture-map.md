@@ -6,24 +6,24 @@
 
 | Крейт | Слой | Допустимые зависимости | Текущий статус |
 | :--- | :--- | :--- | :--- |
-| `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E07` |
-| `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E07` |
-| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, WebP/JPEG, QR, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `image 0.25`, `qrcode 0.14`, `csv`, `rust_xlsxwriter`, `reqwest`, `ring`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex`, `tokio`, `chrono`, `serde`, `serde_json`, `uuid` | `E01–E07` |
-| `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8` (`multipart`), `axum-extra`, `utoipa 5`, `rust-embed 8`, `tokio-stream`, `tower-http 0.6`, `chrono`, `uuid` | `E01–E07` |
+| `crates/domain` | Ядро предметной области | Только `async-trait`, `chrono`, `serde`, `thiserror`, `uuid` | `E01–E08` |
+| `crates/application` | Сценарии использования (7 срезов) | Только `domain`, `async-trait`, `chrono`, `thiserror`, `uuid` | `E01–E08` |
+| `crates/infrastructure` | Адаптеры (PostgreSQL, S3, WebP/JPEG, QR, OAuth, SMTP, боты, экспорт, SSE) | `domain`, `sqlx 0.8`, `image 0.25`, `qrcode 0.14`, `csv`, `rust_xlsxwriter`, `reqwest`, `ring`, `lettre`, `sha2`, `hmac`, `rand`, `base64`, `hex`, `tokio`, `chrono`, `serde`, `serde_json`, `uuid` | `E01–E08` |
+| `crates/server` | HTTP (`axum 0.8`), `rust-embed 8` (`web/dist`), воркеры, Composition Root | `domain`, `application`, `infrastructure`, `axum 0.8` (`multipart`), `axum-extra`, `utoipa 5`, `rust-embed 8`, `tokio-stream`, `tower-http 0.6`, `chrono`, `uuid` | `E01–E08` |
 
 ## 2. Вертикальные срезы
 
 | Срез | Зона ответственности | Статус реализации |
 | :--- | :--- | :--- |
-| `identity` | Единый аккаунт, сессии, VK/Яндекс/Telegram OAuth, Email OTP, 152-ФЗ согласия, API-токены | Реализовано (`E02`); управление API-токенами — `E08` |
+| `identity` | Единый аккаунт, сессии, VK/Яндекс/Telegram OAuth, Email OTP, 152-ФЗ согласия, API-токены | Реализовано (`E02`, `E08`) |
 | `showcase` | Профиль и настройки мастера, витрина `/@slug`, 4 категории позиций, загрузка и сжатие фото (S3 SigV4 / PostgreSQL `media_assets`), серверный OpenGraph и `noindex` | Реализовано (`E03`) |
 | `qr` | Размеченные QR-коды, бессрочная метка источника (`mp_qr_src`), печатные макеты SVG/PNG/PDF (`qrcode` EcLevel Q) | Реализовано (`E04`) |
 | `orders` | Заявки, циклы `item` и `service`, самовывоз и СДЭК/Почта, ручная предоплата/доплата, передача, SSE | Реализовано (`E05`) |
 | `crm` | Изолированная CRM, склейка офлайн-клиента, бонусный баланс, «Мои мастера», экспорт CSV/XLSX | Реализовано (`E06`) |
 | `messaging` | Каналы уведомлений (Email OTP, боты Telegram/ВК/MAX, PWA Push), очередь `jobs`, анонсы | Реализовано (`E07`) |
-| `operator` | Жалобы, модерация, удаление/обезличивание ПДн по 152-ФЗ, мониторинг очередей | Запланировано (`E08`) |
+| `operator` | Жалобы, модерация витрин и рассылок, транзакционное удаление/обезличивание ПДн по 152-ФЗ, мониторинг очередей и аудит API-токенов | Реализовано (`E08`) |
 
-## 3. Активные маршруты HTTP (`E01–E07`)
+## 3. Активные маршруты HTTP (`E01–E08`)
 
 | Метод и путь | Назначение |
 | :--- | :--- |
@@ -83,6 +83,13 @@
 | `GET /api/v1/client/announcements` | Cursor-лента анонсов от мастеров клиента с учётом согласия 152-ФЗ и отписок (`AuthUser`, только сессия) |
 | `POST /api/v1/client/masters/{master_id}/unsubscribe`, `/resubscribe` | Отписка и возобновление подписки на анонсы конкретного мастера (`AuthUser`, только сессия) |
 | `GET/POST /unsubscribe/{token}` | Подписанный маршрут отписки от анонсов мастера: `GET` — страница подтверждения (защита от почтовых сканеров), `POST` — RFC 8058 One-Click отписка |
+| `POST /api/v1/client/reports` | Отправка жалобы на спам/нарушение оператору платформы (`AuthUser`, только сессия) |
+| `POST /api/v1/auth/delete-account` | Самостоятельное транзакционное удаление и обезличивание ПДн по 152-ФЗ РФ (`AuthUser`, только сессия) |
+| `GET/POST /api/v1/master/api-tokens`, `DELETE /api/v1/master/api-tokens/{id}` | Выпуск (`mp_live_...`, показ 1 раз, SHA-256 в БД), список и отзыв scoped Bearer-токенов ИИ-агента (`MasterScope`, только сессия) |
+| `GET /api/v1/admin/reports`, `POST /api/v1/admin/reports/{id}/resolve` | Cursor-список и разбор жалоб с опциональной блокировкой витрины или рассылок (`OperatorScope`) |
+| `POST /api/v1/admin/masters/{id}/moderate` | Ограничение витрины или рассылок мастера с фиксацией в `api_audit_log` (`OperatorScope`) |
+| `POST /api/v1/admin/users/{id}/anonymize` | Транзакционное удаление и обезличивание ПДн пользователя по 152-ФЗ (`<= 60 сек`) с сохранением финансовой статистики заказов (`OperatorScope`) |
+| `GET /api/v1/admin/jobs`, `GET /api/v1/admin/audit-log` | Состояние очереди `jobs` и cursor-журнал аудита `api_audit_log` без ПДн (`OperatorScope`) |
 | `GET /api/v1/events/stream` | Живой поток SSE (`axum::response::Sse`, heartbeat 20 сек, `Last-Event-ID` за 24 ч, `X-Accel-Buffering: no`, без сжатия) |
 | `ANY /api/*` | Единый JSON `404 NOT_FOUND` (`ApiError`) для неизвестных API-маршрутов |
 | `GET /manifest.webmanifest`, `/sw.js`, `/icon.svg` | PWA-манифест, Service Worker и иконка, вшитые в бинарник |
@@ -101,6 +108,7 @@
 - `20261229231000_orders_attachments.sql` — поля `reference_photos` (FR21), `payment_receipt_url` (FR26) и БД-инварианты `paid_kopeks <= total_kopeks`, `prepay_kopeks <= total_kopeks`.
 - `20261229233000_crm_bonuses.sql` — таблицы `master_clients` (изоляция `master_id`, склейка офлайн-клиентов, бессрочный `source_qr_id`/`source_label`) и `bonus_ledger` (журнал с `idempotency_key UNIQUE`).
 - `20261229235000_messaging_jobs.sql` — таблицы `notification_channels`, `channel_bind_tokens`, `client_unsubscribes`, `announcements`, `announcement_deliveries` и `jobs` (очередь доставки `FOR UPDATE SKIP LOCKED` с `dedup_key UNIQUE`).
+- `20261230001000_operator_api.sql` — поле `masters.is_broadcasts_blocked`, таблицы `abuse_reports` и неизменяемый журнал аудита `api_audit_log` (без ПДн, с cursor-индексами).
 - Ежедневное резервное копирование и проверка восстановления (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) (`03:15 UTC`, хранение 14 дней) и еженедельный restore-drill [deploy/scripts/verify-restore.sh](../deploy/scripts/verify-restore.sh) (`03:45 UTC` по воскресеньям, контроль `RTO <= 4 ч`).
 
 ## 5. События SSE и очереди `jobs`

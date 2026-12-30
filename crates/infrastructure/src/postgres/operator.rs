@@ -1,0 +1,921 @@
+use async_trait::async_trait;
+use chrono::Utc;
+use master_platform_domain::identity::ConsentType;
+use master_platform_domain::operator::{
+    AbuseReason, AbuseReport, AbuseReportPage, AbuseReportStatus, AnonymizeUserResult,
+    ApiTokenMeta, AuditLogEntry, AuditLogPage, FailedJobSummary, JobsHealthSummary,
+    ModeratedMasterSummary, OperatorCursor, OperatorRepoPort,
+};
+use master_platform_domain::{DomainError, MasterId, UserId};
+use serde_json::json;
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct PgOperatorRepo {
+    pool: PgPool,
+}
+
+impl PgOperatorRepo {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+#[async_trait]
+impl OperatorRepoPort for PgOperatorRepo {
+    async fn create_abuse_report(
+        &self,
+        reporter_user_id: UserId,
+        target_master_id: MasterId,
+        announcement_id: Option<Uuid>,
+        reason: AbuseReason,
+        details: &str,
+    ) -> Result<AbuseReport, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("abuse report tx begin failed".into()))?;
+
+        let master_exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM masters WHERE id = $1)")
+                .bind(target_master_id.0)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("master exists check failed".into()))?;
+        if !master_exists {
+            return Err(DomainError::NotFound("Мастер не найден".into()));
+        }
+
+        if let Some(ann_id) = announcement_id {
+            let ann_matches: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM announcements WHERE id = $1 AND master_id = $2)",
+            )
+            .bind(ann_id)
+            .bind(target_master_id.0)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("announcement lookup failed".into()))?;
+            if !ann_matches {
+                return Err(DomainError::Validation(
+                    "Указанный анонс не относится к выбранному мастеру".into(),
+                ));
+            }
+        }
+
+        let report_id = Uuid::now_v7();
+        sqlx::query(
+            r#"
+            INSERT INTO abuse_reports (
+                id, reporter_user_id, target_master_id, announcement_id, reason, details, status
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, 'open')
+            "#,
+        )
+        .bind(report_id)
+        .bind(reporter_user_id.0)
+        .bind(target_master_id.0)
+        .bind(announcement_id)
+        .bind(reason.as_str())
+        .bind(details)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("insert abuse report failed".into()))?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO api_audit_log (id, actor_user_id, action, target_type, target_id, outcome, meta)
+            VALUES ($1, $2, 'abuse_report.created', 'abuse_report', $3, 'success', $4)
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(reporter_user_id.0)
+        .bind(report_id)
+        .bind(json!({ "reason": reason.as_str(), "target_master_id": target_master_id.0 }))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("audit abuse report failed".into()))?;
+
+        let row = sqlx::query(
+            r#"
+            SELECT r.id, r.reporter_user_id, r.target_master_id,
+                   m.slug AS target_master_slug, m.display_name AS target_master_name,
+                   m.is_blocked AS target_master_blocked,
+                   m.is_broadcasts_blocked AS target_master_broadcasts_blocked,
+                   r.announcement_id, r.reason, r.details, r.status,
+                   r.resolution_note, r.resolved_by_user_id, r.created_at, r.resolved_at
+            FROM abuse_reports r
+            JOIN masters m ON m.id = r.target_master_id
+            WHERE r.id = $1
+            "#,
+        )
+        .bind(report_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("fetch created abuse report failed".into()))?;
+
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("abuse report tx commit failed".into()))?;
+
+        row_to_abuse_report(&row)
+    }
+
+    async fn list_abuse_reports(
+        &self,
+        status: Option<AbuseReportStatus>,
+        cursor: Option<OperatorCursor>,
+        limit: i64,
+    ) -> Result<AbuseReportPage, DomainError> {
+        let fetch_limit = limit + 1;
+        let status_str = status.map(|s| s.as_str());
+        let rows = if let Some(cur) = cursor {
+            sqlx::query(
+                r#"
+                SELECT r.id, r.reporter_user_id, r.target_master_id,
+                       m.slug AS target_master_slug, m.display_name AS target_master_name,
+                       m.is_blocked AS target_master_blocked,
+                       m.is_broadcasts_blocked AS target_master_broadcasts_blocked,
+                       r.announcement_id, r.reason, r.details, r.status,
+                       r.resolution_note, r.resolved_by_user_id, r.created_at, r.resolved_at
+                FROM abuse_reports r
+                JOIN masters m ON m.id = r.target_master_id
+                WHERE ($1::text IS NULL OR r.status = $1)
+                  AND (r.created_at, r.id) < ($2, $3)
+                ORDER BY r.created_at DESC, r.id DESC
+                LIMIT $4
+                "#,
+            )
+            .bind(status_str)
+            .bind(cur.created_at)
+            .bind(cur.id)
+            .bind(fetch_limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|_| DomainError::Internal("list abuse reports failed".into()))?
+        } else {
+            sqlx::query(
+                r#"
+                SELECT r.id, r.reporter_user_id, r.target_master_id,
+                       m.slug AS target_master_slug, m.display_name AS target_master_name,
+                       m.is_blocked AS target_master_blocked,
+                       m.is_broadcasts_blocked AS target_master_broadcasts_blocked,
+                       r.announcement_id, r.reason, r.details, r.status,
+                       r.resolution_note, r.resolved_by_user_id, r.created_at, r.resolved_at
+                FROM abuse_reports r
+                JOIN masters m ON m.id = r.target_master_id
+                WHERE ($1::text IS NULL OR r.status = $1)
+                ORDER BY r.created_at DESC, r.id DESC
+                LIMIT $2
+                "#,
+            )
+            .bind(status_str)
+            .bind(fetch_limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|_| DomainError::Internal("list abuse reports failed".into()))?
+        };
+
+        let mut items = Vec::with_capacity(rows.len());
+        for row in &rows {
+            items.push(row_to_abuse_report(row)?);
+        }
+        let next_cursor = if items.len() as i64 > limit {
+            items.truncate(limit as usize);
+            items.last().map(|r| OperatorCursor {
+                created_at: r.created_at,
+                id: r.id,
+            })
+        } else {
+            None
+        };
+        Ok(AbuseReportPage { items, next_cursor })
+    }
+
+    async fn resolve_abuse_report(
+        &self,
+        report_id: Uuid,
+        operator_user_id: UserId,
+        status: AbuseReportStatus,
+        resolution_note: &str,
+        block_storefront: bool,
+        block_broadcasts: bool,
+    ) -> Result<AbuseReport, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("resolve report tx begin failed".into()))?;
+
+        let target_master_id: Option<Uuid> = sqlx::query_scalar(
+            r#"
+            UPDATE abuse_reports
+            SET status = $2,
+                resolution_note = $3,
+                resolved_by_user_id = $4,
+                resolved_at = now()
+            WHERE id = $1
+            RETURNING target_master_id
+            "#,
+        )
+        .bind(report_id)
+        .bind(status.as_str())
+        .bind(resolution_note)
+        .bind(operator_user_id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("update abuse report failed".into()))?;
+
+        let Some(master_id) = target_master_id else {
+            return Err(DomainError::NotFound("Жалоба не найдена".into()));
+        };
+
+        if block_storefront || block_broadcasts {
+            sqlx::query(
+                r#"
+                UPDATE masters
+                SET is_blocked = CASE WHEN $2 THEN TRUE ELSE is_blocked END,
+                    is_published = CASE WHEN $2 THEN FALSE ELSE is_published END,
+                    is_broadcasts_blocked = CASE WHEN $3 THEN TRUE ELSE is_broadcasts_blocked END,
+                    updated_at = now()
+                WHERE id = $1
+                "#,
+            )
+            .bind(master_id)
+            .bind(block_storefront)
+            .bind(block_broadcasts)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("apply report moderation failed".into()))?;
+        }
+
+        sqlx::query(
+            r#"
+            INSERT INTO api_audit_log (id, actor_user_id, action, target_type, target_id, outcome, meta)
+            VALUES ($1, $2, 'operator.report_resolved', 'abuse_report', $3, 'success', $4)
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(operator_user_id.0)
+        .bind(report_id)
+        .bind(json!({
+            "status": status.as_str(),
+            "master_id": master_id,
+            "block_storefront": block_storefront,
+            "block_broadcasts": block_broadcasts
+        }))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("audit resolve report failed".into()))?;
+
+        let row = sqlx::query(
+            r#"
+            SELECT r.id, r.reporter_user_id, r.target_master_id,
+                   m.slug AS target_master_slug, m.display_name AS target_master_name,
+                   m.is_blocked AS target_master_blocked,
+                   m.is_broadcasts_blocked AS target_master_broadcasts_blocked,
+                   r.announcement_id, r.reason, r.details, r.status,
+                   r.resolution_note, r.resolved_by_user_id, r.created_at, r.resolved_at
+            FROM abuse_reports r
+            JOIN masters m ON m.id = r.target_master_id
+            WHERE r.id = $1
+            "#,
+        )
+        .bind(report_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("fetch resolved report failed".into()))?;
+
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("resolve report tx commit failed".into()))?;
+
+        row_to_abuse_report(&row)
+    }
+
+    async fn moderate_master(
+        &self,
+        master_id: MasterId,
+        operator_user_id: UserId,
+        is_blocked: Option<bool>,
+        is_broadcasts_blocked: Option<bool>,
+        note: &str,
+    ) -> Result<ModeratedMasterSummary, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("moderate master tx begin failed".into()))?;
+
+        let row = sqlx::query(
+            r#"
+            UPDATE masters
+            SET is_blocked = COALESCE($2, is_blocked),
+                is_published = CASE WHEN $2 = TRUE THEN FALSE ELSE is_published END,
+                is_broadcasts_blocked = COALESCE($3, is_broadcasts_blocked),
+                updated_at = now()
+            WHERE id = $1
+            RETURNING id, slug, display_name, is_blocked, is_broadcasts_blocked
+            "#,
+        )
+        .bind(master_id.0)
+        .bind(is_blocked)
+        .bind(is_broadcasts_blocked)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("update master moderation failed".into()))?;
+
+        let Some(r) = row else {
+            return Err(DomainError::NotFound("Мастер не найден".into()));
+        };
+
+        let summary = ModeratedMasterSummary {
+            master_id: MasterId(r.get("id")),
+            slug: r.get("slug"),
+            display_name: r.get("display_name"),
+            is_blocked: r.get("is_blocked"),
+            is_broadcasts_blocked: r.get("is_broadcasts_blocked"),
+        };
+
+        sqlx::query(
+            r#"
+            INSERT INTO api_audit_log (id, actor_user_id, action, target_type, target_id, outcome, meta)
+            VALUES ($1, $2, 'operator.master_moderated', 'master', $3, 'success', $4)
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(operator_user_id.0)
+        .bind(master_id.0)
+        .bind(json!({
+            "is_blocked": summary.is_blocked,
+            "is_broadcasts_blocked": summary.is_broadcasts_blocked,
+            "has_note": !note.is_empty()
+        }))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("audit moderate master failed".into()))?;
+
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("moderate master tx commit failed".into()))?;
+
+        Ok(summary)
+    }
+
+    async fn anonymize_user_pdn_152fz(
+        &self,
+        target_user_id: UserId,
+        actor_user_id: UserId,
+        is_self_deletion: bool,
+    ) -> Result<AnonymizeUserResult, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("pdn anonymize tx begin failed".into()))?;
+
+        let user_row = sqlx::query(
+            "SELECT id, email, role FROM users WHERE id = $1 FOR UPDATE",
+        )
+        .bind(target_user_id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("lock user for pdn deletion failed".into()))?;
+
+        let Some(u) = user_row else {
+            return Err(DomainError::NotFound("Пользователь не найден".into()));
+        };
+
+        let role: String = u.get("role");
+        let old_email: Option<String> = u.get("email");
+        if role == "operator" {
+            return Err(DomainError::Forbidden(
+                "Учётная запись оператора не может быть удалена через веб-интерфейс".into(),
+            ));
+        }
+
+        // 1. Отзыв всех сессий и API-токенов.
+        let revoked_sessions_count = sqlx::query(
+            "UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(target_user_id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("revoke user sessions failed".into()))?
+        .rows_affected() as i64;
+
+        let revoked_tokens_count = sqlx::query(
+            "UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(target_user_id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("revoke user api tokens failed".into()))?
+        .rows_affected() as i64;
+
+        // 2. Удаление внешних связок OAuth, одноразовых OTP, каналов уведомлений, токенов привязки и отписок.
+        sqlx::query("DELETE FROM auth_identities WHERE user_id = $1")
+            .bind(target_user_id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("delete auth identities failed".into()))?;
+
+        if let Some(em) = &old_email {
+            sqlx::query("DELETE FROM email_otps WHERE user_id = $1 OR email = $2")
+                .bind(target_user_id.0)
+                .bind(em)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("delete email otps failed".into()))?;
+        } else {
+            sqlx::query("DELETE FROM email_otps WHERE user_id = $1")
+                .bind(target_user_id.0)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("delete email otps failed".into()))?;
+        }
+
+        sqlx::query("DELETE FROM notification_channels WHERE user_id = $1")
+            .bind(target_user_id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("delete notification channels failed".into()))?;
+
+        sqlx::query("DELETE FROM channel_bind_tokens WHERE user_id = $1")
+            .bind(target_user_id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("delete bind tokens failed".into()))?;
+
+        sqlx::query("DELETE FROM client_unsubscribes WHERE user_id = $1")
+            .bind(target_user_id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("delete unsubscribes failed".into()))?;
+
+        // 3. Обезличивание записи пользователя.
+        sqlx::query(
+            r#"
+            UPDATE users
+            SET display_name = 'Удалённый пользователь',
+                email = NULL,
+                email_verified_at = NULL,
+                phone = NULL,
+                is_blocked = TRUE,
+                updated_at = now()
+            WHERE id = $1
+            "#,
+        )
+        .bind(target_user_id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("anonymize users row failed".into()))?;
+
+        // 4. Если у пользователя была витрина мастера — скрываем её и очищаем контактные/платёжные ПДн.
+        sqlx::query(
+            r#"
+            UPDATE masters
+            SET display_name = 'Удалённая мастерская',
+                bio = '',
+                city = '',
+                avatar_url = NULL,
+                is_published = FALSE,
+                is_indexed = FALSE,
+                is_blocked = TRUE,
+                is_broadcasts_blocked = TRUE,
+                payment_sbp_phone = NULL,
+                payment_card_hint = NULL,
+                payment_qr_url = NULL,
+                payment_link = NULL,
+                payment_note = '',
+                pickup_address = '',
+                pickup_schedule = '',
+                pickup_contact = '',
+                updated_at = now()
+            WHERE user_id = $1
+            "#,
+        )
+        .bind(target_user_id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("anonymize master profile failed".into()))?;
+
+        // 5. Обезличивание CRM-карточек (сохраняем числовую статистику заказов и бонусов).
+        let anonymized_clients_count = sqlx::query(
+            r#"
+            UPDATE master_clients
+            SET display_name = 'Удалённый клиент',
+                email = NULL,
+                phone = NULL,
+                notes = '',
+                updated_at = now()
+            WHERE user_id = $1
+            "#,
+        )
+        .bind(target_user_id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("anonymize master_clients failed".into()))?
+        .rows_affected() as i64;
+
+        // 6. Обезличивание заказов (сохраняем суммы и статусы для учёта мастера).
+        let anonymized_orders_count = sqlx::query(
+            r#"
+            UPDATE orders
+            SET client_display_name = 'Удалённый клиент',
+                delivery_address = '',
+                client_comment = '',
+                reference_photos = '[]'::jsonb,
+                payment_receipt_url = NULL,
+                updated_at = now()
+            WHERE client_user_id = $1
+            "#,
+        )
+        .bind(target_user_id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("anonymize orders failed".into()))?
+        .rows_affected() as i64;
+
+        // 7. Неизменяемая фиксация в журнале согласий 152-ФЗ и журнале аудита API (без ПДн).
+        let entry_point = if is_self_deletion {
+            "pdn_152fz_self_deletion"
+        } else {
+            "pdn_152fz_operator_anonymization"
+        };
+        sqlx::query(
+            r#"
+            INSERT INTO consent_audit_log (id, user_id, consent_type, document_version, entry_point, granted)
+            VALUES ($1, $2, $3, '152fz-2026-v1', $4, FALSE)
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(target_user_id.0)
+        .bind(ConsentType::Pdn152Fz.as_str())
+        .bind(entry_point)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("record pdn deletion consent failed".into()))?;
+
+        let action = if is_self_deletion {
+            "pdn.self_deleted"
+        } else {
+            "pdn.user_anonymized"
+        };
+        sqlx::query(
+            r#"
+            INSERT INTO api_audit_log (id, actor_user_id, action, target_type, target_id, outcome, meta)
+            VALUES ($1, $2, $3, 'user', $4, 'success', $5)
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(actor_user_id.0)
+        .bind(action)
+        .bind(target_user_id.0)
+        .bind(json!({
+            "anonymized_clients_count": anonymized_clients_count,
+            "anonymized_orders_count": anonymized_orders_count,
+            "revoked_sessions_count": revoked_sessions_count,
+            "revoked_tokens_count": revoked_tokens_count
+        }))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("audit pdn anonymization failed".into()))?;
+
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("pdn anonymize tx commit failed".into()))?;
+
+        Ok(AnonymizeUserResult {
+            user_id: target_user_id,
+            anonymized_clients_count,
+            anonymized_orders_count,
+            revoked_sessions_count,
+            revoked_tokens_count,
+            completed_at: Utc::now(),
+        })
+    }
+
+    async fn get_jobs_health(&self) -> Result<JobsHealthSummary, DomainError> {
+        let counts = sqlx::query(
+            r#"
+            SELECT status, COUNT(*) AS cnt
+            FROM jobs
+            GROUP BY status
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| DomainError::Internal("jobs count query failed".into()))?;
+
+        let mut pending = 0i64;
+        let mut processing = 0i64;
+        let mut done = 0i64;
+        let mut failed = 0i64;
+        for r in counts {
+            let st: String = r.get("status");
+            let cnt: i64 = r.get("cnt");
+            match st.as_str() {
+                "pending" => pending = cnt,
+                "processing" => processing = cnt,
+                "done" => done = cnt,
+                "failed" => failed = cnt,
+                _ => {}
+            }
+        }
+
+        let recent_rows = sqlx::query(
+            r#"
+            SELECT id, job_type, attempts, max_attempts, last_error_code, updated_at
+            FROM jobs
+            WHERE status = 'failed'
+            ORDER BY updated_at DESC, id DESC
+            LIMIT 20
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| DomainError::Internal("recent failed jobs query failed".into()))?;
+
+        let recent_failed = recent_rows
+            .into_iter()
+            .map(|r| FailedJobSummary {
+                id: r.get("id"),
+                job_type: r.get("job_type"),
+                attempts: r.get("attempts"),
+                max_attempts: r.get("max_attempts"),
+                last_error_code: r.get("last_error_code"),
+                updated_at: r.get("updated_at"),
+            })
+            .collect();
+
+        Ok(JobsHealthSummary {
+            pending,
+            processing,
+            done,
+            failed,
+            recent_failed,
+        })
+    }
+
+    async fn list_audit_log(
+        &self,
+        cursor: Option<OperatorCursor>,
+        limit: i64,
+    ) -> Result<AuditLogPage, DomainError> {
+        let fetch_limit = limit + 1;
+        let rows = if let Some(cur) = cursor {
+            sqlx::query(
+                r#"
+                SELECT id, actor_user_id, api_token_id, action, target_type, target_id, outcome, created_at
+                FROM api_audit_log
+                WHERE (created_at, id) < ($1, $2)
+                ORDER BY created_at DESC, id DESC
+                LIMIT $3
+                "#,
+            )
+            .bind(cur.created_at)
+            .bind(cur.id)
+            .bind(fetch_limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|_| DomainError::Internal("list audit log failed".into()))?
+        } else {
+            sqlx::query(
+                r#"
+                SELECT id, actor_user_id, api_token_id, action, target_type, target_id, outcome, created_at
+                FROM api_audit_log
+                ORDER BY created_at DESC, id DESC
+                LIMIT $1
+                "#,
+            )
+            .bind(fetch_limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|_| DomainError::Internal("list audit log failed".into()))?
+        };
+
+        let mut items: Vec<AuditLogEntry> = rows
+            .into_iter()
+            .map(|r| AuditLogEntry {
+                id: r.get("id"),
+                actor_user_id: r.get::<Option<Uuid>, _>("actor_user_id").map(UserId),
+                api_token_id: r.get("api_token_id"),
+                action: r.get("action"),
+                target_type: r.get("target_type"),
+                target_id: r.get("target_id"),
+                outcome: r.get("outcome"),
+                created_at: r.get("created_at"),
+            })
+            .collect();
+
+        let next_cursor = if items.len() as i64 > limit {
+            items.truncate(limit as usize);
+            items.last().map(|e| OperatorCursor {
+                created_at: e.created_at,
+                id: e.id,
+            })
+        } else {
+            None
+        };
+
+        Ok(AuditLogPage { items, next_cursor })
+    }
+
+    async fn append_audit_log(
+        &self,
+        actor_user_id: Option<UserId>,
+        api_token_id: Option<Uuid>,
+        action: &str,
+        target_type: &str,
+        target_id: Option<Uuid>,
+        outcome: &str,
+    ) -> Result<(), DomainError> {
+        sqlx::query(
+            r#"
+            INSERT INTO api_audit_log (id, actor_user_id, api_token_id, action, target_type, target_id, outcome)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(actor_user_id.map(|u| u.0))
+        .bind(api_token_id)
+        .bind(action)
+        .bind(target_type)
+        .bind(target_id)
+        .bind(outcome)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| DomainError::Internal("append audit log failed".into()))?;
+        Ok(())
+    }
+
+    async fn list_user_api_tokens(&self, user_id: UserId) -> Result<Vec<ApiTokenMeta>, DomainError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT id, name, prefix, scopes, last_used_at, revoked_at, created_at
+            FROM api_tokens
+            WHERE user_id = $1
+            ORDER BY created_at DESC, id DESC
+            LIMIT 50
+            "#,
+        )
+        .bind(user_id.0)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| DomainError::Internal("list api tokens failed".into()))?;
+
+        Ok(rows
+            .into_iter()
+            .map(|r| ApiTokenMeta {
+                id: r.get("id"),
+                name: r.get("name"),
+                prefix: r.get("prefix"),
+                scopes: r.get("scopes"),
+                last_used_at: r.get("last_used_at"),
+                revoked_at: r.get("revoked_at"),
+                created_at: r.get("created_at"),
+            })
+            .collect())
+    }
+
+    async fn create_user_api_token(
+        &self,
+        user_id: UserId,
+        name: &str,
+        prefix: &str,
+        token_hash: &str,
+        scopes: &[String],
+    ) -> Result<ApiTokenMeta, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("create api token tx begin failed".into()))?;
+
+        let active_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM api_tokens WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(user_id.0)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("count active api tokens failed".into()))?;
+        if active_count >= 10 {
+            return Err(DomainError::Validation(
+                "Достигнут лимит активных API-токенов (10). Отзовите неиспользуемый токен".into(),
+            ));
+        }
+
+        let token_id = Uuid::now_v7();
+        let row = sqlx::query(
+            r#"
+            INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            RETURNING id, name, prefix, scopes, last_used_at, revoked_at, created_at
+            "#,
+        )
+        .bind(token_id)
+        .bind(user_id.0)
+        .bind(name)
+        .bind(prefix)
+        .bind(token_hash)
+        .bind(scopes)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("insert api token failed".into()))?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO api_audit_log (id, actor_user_id, api_token_id, action, target_type, target_id, outcome, meta)
+            VALUES ($1, $2, $3, 'api_token.created', 'api_token', $3, 'success', $4)
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(user_id.0)
+        .bind(token_id)
+        .bind(json!({ "scopes_count": scopes.len() }))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("audit create api token failed".into()))?;
+
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("create api token tx commit failed".into()))?;
+
+        Ok(ApiTokenMeta {
+            id: row.get("id"),
+            name: row.get("name"),
+            prefix: row.get("prefix"),
+            scopes: row.get("scopes"),
+            last_used_at: row.get("last_used_at"),
+            revoked_at: row.get("revoked_at"),
+            created_at: row.get("created_at"),
+        })
+    }
+
+    async fn revoke_user_api_token(
+        &self,
+        user_id: UserId,
+        token_id: Uuid,
+    ) -> Result<bool, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("revoke api token tx begin failed".into()))?;
+
+        let updated = sqlx::query(
+            "UPDATE api_tokens SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(token_id)
+        .bind(user_id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("revoke api token failed".into()))?
+        .rows_affected();
+
+        if updated > 0 {
+            sqlx::query(
+                r#"
+                INSERT INTO api_audit_log (id, actor_user_id, api_token_id, action, target_type, target_id, outcome)
+                VALUES ($1, $2, $3, 'api_token.revoked', 'api_token', $3, 'success')
+                "#,
+            )
+            .bind(Uuid::now_v7())
+            .bind(user_id.0)
+            .bind(token_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("audit revoke api token failed".into()))?;
+        }
+
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("revoke api token tx commit failed".into()))?;
+
+        Ok(updated > 0)
+    }
+}
+
+fn row_to_abuse_report(row: &sqlx::postgres::PgRow) -> Result<AbuseReport, DomainError> {
+    let reason_raw: String = row.get("reason");
+    let status_raw: String = row.get("status");
+    Ok(AbuseReport {
+        id: row.get("id"),
+        reporter_user_id: UserId(row.get("reporter_user_id")),
+        target_master_id: MasterId(row.get("target_master_id")),
+        target_master_slug: row.get("target_master_slug"),
+        target_master_name: row.get("target_master_name"),
+        target_master_blocked: row.get("target_master_blocked"),
+        target_master_broadcasts_blocked: row.get("target_master_broadcasts_blocked"),
+        announcement_id: row.get("announcement_id"),
+        reason: AbuseReason::parse(&reason_raw)?,
+        details: row.get("details"),
+        status: AbuseReportStatus::parse(&status_raw)?,
+        resolution_note: row.get("resolution_note"),
+        resolved_by_user_id: row.get::<Option<Uuid>, _>("resolved_by_user_id").map(UserId),
+        created_at: row.get("created_at"),
+        resolved_at: row.get("resolved_at"),
+    })
+}

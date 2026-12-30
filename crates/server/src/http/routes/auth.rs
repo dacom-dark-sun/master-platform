@@ -172,6 +172,8 @@ pub struct SandboxLoginRequest {
     pub email: String,
     #[serde(default)]
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
 }
 
 fn sanitize_entry_point(raw: Option<&str>, default: &'static str) -> &'static str {
@@ -667,7 +669,7 @@ pub async fn sandbox_login(
     let ip_hash = hash_request_ip(&state, &headers);
     let ua_hash = hash_user_agent(&state, &headers);
 
-    let login = identity
+    let mut login = identity
         .login_with_provider(
             AuthProvider::Sandbox,
             email.as_str(),
@@ -682,6 +684,10 @@ pub async fn sandbox_login(
             ua_hash.as_deref(),
         )
         .await?;
+
+    if req.role.as_deref() == Some("operator") {
+        login.user = identity.promote_sandbox_operator(login.user.id).await?;
+    }
 
     let is_https = state.public_url.starts_with("https://");
     let jar = jar.add(build_session_cookie(login.session_token, is_https));

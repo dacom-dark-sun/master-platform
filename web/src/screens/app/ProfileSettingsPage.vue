@@ -33,6 +33,14 @@
         <div class="account-actions">
           <RouterLink to="/app/master/showcase" class="mode-link">Кабинет мастера</RouterLink>
           <RouterLink to="/app/client/masters" class="mode-link">Кабинет клиента</RouterLink>
+          <RouterLink
+            v-if="auth.user.role === 'operator'"
+            to="/admin"
+            class="mode-link"
+            data-testid="operator-panel-link"
+          >
+            Панель оператора
+          </RouterLink>
           <BaseButton variant="secondary" size="sm" @click="handleLogout">
             Выйти из аккаунта
           </BaseButton>
@@ -335,7 +343,167 @@
         </form>
         <p v-if="emailMessage" class="feedback">{{ emailMessage }}</p>
       </section>
+
+      <!-- 6. API-токены для интеграций и ИИ-агента -->
+      <section v-if="showcase.profile" class="card" data-testid="api-tokens-card">
+        <div class="section-row-head">
+          <div class="section-head">
+            <h2 class="section-title">API-токены для интеграций и ИИ-агента</h2>
+            <p class="section-sub">
+              Bearer-токены с выбранными правами для внешних инструментов. Массовые анонсы всегда требуют личного подтверждения мастера.
+            </p>
+          </div>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            data-testid="create-api-token-btn"
+            @click="openTokenSheet"
+          >
+            <AppIcon name="plus" :size="15" />
+            Выпустить токен
+          </BaseButton>
+        </div>
+
+        <div v-if="newlyIssuedToken" class="token-reveal-box" data-testid="new-api-token-reveal">
+          <div class="token-reveal-head">
+            <strong>Новый токен показан один раз — сохраните его сейчас</strong>
+            <BaseButton variant="secondary" size="sm" @click="copyIssuedToken">
+              <AppIcon name="copy" :size="14" />
+              {{ tokenCopied ? 'Скопировано' : 'Копировать' }}
+            </BaseButton>
+          </div>
+          <code class="token-code num">{{ newlyIssuedToken }}</code>
+        </div>
+
+        <p v-if="operatorStore.tokens.length === 0" class="section-sub">
+          Активных API-токенов пока нет.
+        </p>
+
+        <ul v-else class="token-list">
+          <li v-for="tok in operatorStore.tokens" :key="tok.id" class="token-row">
+            <div class="ch-copy">
+              <div class="ch-head">
+                <span class="ch-name">{{ tok.name }}</span>
+                <span class="token-prefix num">{{ tok.prefix }}...</span>
+                <StatusBadge
+                  :tone="tok.revoked_at ? 'neutral' : 'jade'"
+                  :shape="tok.revoked_at ? 'ring' : 'check'"
+                >
+                  {{ tok.revoked_at ? 'Отозван' : 'Активен' }}
+                </StatusBadge>
+              </div>
+              <p class="ch-desc num">{{ tok.scopes.join(', ') }}</p>
+            </div>
+            <BaseButton
+              v-if="!tok.revoked_at"
+              variant="secondary"
+              size="sm"
+              @click="handleRevokeToken(tok.id)"
+            >
+              Отозвать
+            </BaseButton>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 7. Удаление аккаунта и ПДн (152-ФЗ РФ) -->
+      <section v-if="auth.user.role !== 'operator'" class="card">
+        <div class="section-head">
+          <h2 class="section-title">Удаление аккаунта и ПДн <span class="nowrap">(152&#8209;ФЗ&nbsp;РФ)</span></h2>
+          <p class="section-sub">
+            Вы можете немедленно отозвать все сессии и обезличить свои персональные данные. Числовая статистика завершённых заказов сохраняется у мастеров без ваших контактов.
+          </p>
+        </div>
+        <div class="danger-actions">
+          <BaseButton
+            variant="danger"
+            size="sm"
+            data-testid="open-delete-account-btn"
+            @click="deleteAccountOpen = true"
+          >
+            Удалить аккаунт и ПДн
+          </BaseButton>
+        </div>
+      </section>
     </div>
+
+    <!-- Шторка выпуска API-токена -->
+    <BottomSheet :open="tokenSheetOpen" title="Новый API-токен" @close="tokenSheetOpen = false">
+      <form class="form-grid" @submit.prevent="handleIssueToken">
+        <label class="field">
+          <span class="field-label">Название интеграции или агента</span>
+          <input
+            v-model.trim="tokenForm.name"
+            data-testid="api-token-name-input"
+            type="text"
+            minlength="2"
+            maxlength="80"
+            required
+            placeholder="ИИ-ассистент мастерской"
+            class="input"
+          />
+        </label>
+
+        <div class="field">
+          <span class="field-label">Разрешения (scopes)</span>
+          <div class="scope-grid">
+            <label v-for="sc in availableScopes" :key="sc" class="check-row">
+              <input
+                v-model="tokenForm.scopes"
+                type="checkbox"
+                :value="sc"
+                class="check-input"
+              />
+              <span class="check-text num">{{ sc }}</span>
+            </label>
+          </div>
+        </div>
+
+        <p v-if="tokenFormError" class="feedback is-error" role="alert">{{ tokenFormError }}</p>
+
+        <div class="form-actions">
+          <BaseButton variant="secondary" size="md" type="button" @click="tokenSheetOpen = false">
+            Отмена
+          </BaseButton>
+          <BaseButton
+            variant="primary"
+            size="md"
+            type="submit"
+            :disabled="issuingToken"
+            data-testid="api-token-submit-btn"
+          >
+            {{ issuingToken ? 'Выпускаем...' : 'Выпустить токен' }}
+          </BaseButton>
+        </div>
+      </form>
+    </BottomSheet>
+
+    <!-- Шторка подтверждения удаления ПДн по 152-ФЗ -->
+    <BottomSheet
+      :open="deleteAccountOpen"
+      title="Удалить аккаунт и ПДн?"
+      @close="deleteAccountOpen = false"
+    >
+      <div class="bind-sheet">
+        <p class="section-sub">
+          Действие необратимо: все активные сессии, почта, телефон, каналы уведомлений и&nbsp;витрина будут удалены или обезличены по&nbsp;требованиям 152&#8209;ФЗ&nbsp;РФ.
+        </p>
+        <div class="bind-actions">
+          <BaseButton variant="secondary" size="md" @click="deleteAccountOpen = false">
+            Отмена
+          </BaseButton>
+          <BaseButton
+            variant="danger"
+            size="md"
+            :disabled="deletingAccount"
+            data-testid="confirm-delete-account-btn"
+            @click="handleSelfDeleteAccount"
+          >
+            {{ deletingAccount ? 'Удаляем...' : 'Подтвердить удаление' }}
+          </BaseButton>
+        </div>
+      </div>
+    </BottomSheet>
 
     <!-- Шторка подключения бота мессенджера -->
     <BottomSheet
@@ -381,11 +549,13 @@ import { RouterLink, useRouter } from 'vue-router';
 import {
   ApiClientError,
   clientsExportUrl,
+  selfDeleteAccount,
   type StartBindChannelResponse,
 } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
 import { useCrmStore } from '../../stores/crmStore';
 import { useMessagingStore } from '../../stores/messagingStore';
+import { useOperatorStore } from '../../stores/operatorStore';
 import { useOrdersStore } from '../../stores/ordersStore';
 import { useQrStore } from '../../stores/qrStore';
 import { useRealtimeStore } from '../../stores/realtimeStore';
@@ -403,6 +573,7 @@ const qrStore = useQrStore();
 const ordersStore = useOrdersStore();
 const crmStore = useCrmStore();
 const messagingStore = useMessagingStore();
+const operatorStore = useOperatorStore();
 const realtimeStore = useRealtimeStore();
 
 const newEmail = ref('');
@@ -414,6 +585,35 @@ const pageSuccess = ref('');
 const savingSettings = ref(false);
 const bindModal = ref<StartBindChannelResponse | null>(null);
 const bindCopied = ref(false);
+const tokenSheetOpen = ref(false);
+const issuingToken = ref(false);
+const tokenFormError = ref('');
+const newlyIssuedToken = ref('');
+const tokenCopied = ref(false);
+const deleteAccountOpen = ref(false);
+const deletingAccount = ref(false);
+
+const tokenForm = reactive<{ name: string; scopes: string[] }>({
+  name: '',
+  scopes: ['showcase:read', 'orders:read', 'crm:read'],
+});
+
+const DEFAULT_SCOPES = [
+  'account:read',
+  'showcase:read',
+  'showcase:write',
+  'qr:read',
+  'qr:write',
+  'orders:read',
+  'orders:write',
+  'crm:read',
+  'crm:write',
+  'announcements:read',
+];
+
+const availableScopes = computed(() =>
+  operatorStore.allowedScopes.length > 0 ? operatorStore.allowedScopes : DEFAULT_SCOPES
+);
 
 const settingsForm = reactive({
   slug: '',
@@ -711,6 +911,77 @@ async function handleEmailStep() {
   }
 }
 
+function openTokenSheet() {
+  tokenFormError.value = '';
+  tokenForm.name = '';
+  tokenForm.scopes = ['showcase:read', 'orders:read', 'crm:read'];
+  tokenSheetOpen.value = true;
+}
+
+async function handleIssueToken() {
+  tokenFormError.value = '';
+  issuingToken.value = true;
+  try {
+    const res = await operatorStore.issueToken({
+      name: tokenForm.name,
+      scopes: [...tokenForm.scopes],
+    });
+    newlyIssuedToken.value = res.raw_token;
+    tokenCopied.value = false;
+    tokenSheetOpen.value = false;
+    pageSuccess.value = 'API-токен выпущен';
+  } catch (err) {
+    tokenFormError.value =
+      err instanceof ApiClientError ? err.message : 'Не удалось выпустить API-токен';
+  } finally {
+    issuingToken.value = false;
+  }
+}
+
+async function copyIssuedToken() {
+  if (!newlyIssuedToken.value) return;
+  try {
+    await navigator.clipboard.writeText(newlyIssuedToken.value);
+    tokenCopied.value = true;
+  } catch {
+    tokenCopied.value = false;
+  }
+}
+
+async function handleRevokeToken(id: string) {
+  pageError.value = '';
+  pageSuccess.value = '';
+  try {
+    await operatorStore.revokeToken(id);
+    pageSuccess.value = 'API-токен отозван';
+  } catch (err) {
+    pageError.value =
+      err instanceof ApiClientError ? err.message : 'Не удалось отозвать токен';
+  }
+}
+
+async function handleSelfDeleteAccount() {
+  pageError.value = '';
+  deletingAccount.value = true;
+  try {
+    await selfDeleteAccount();
+    realtimeStore.disconnect();
+    showcase.reset();
+    qrStore.reset();
+    ordersStore.reset();
+    crmStore.reset();
+    messagingStore.reset();
+    operatorStore.reset();
+    deleteAccountOpen.value = false;
+    await router.push('/login');
+  } catch (err) {
+    pageError.value =
+      err instanceof ApiClientError ? err.message : 'Не удалось удалить аккаунт';
+  } finally {
+    deletingAccount.value = false;
+  }
+}
+
 async function handleLogout() {
   try {
     realtimeStore.disconnect();
@@ -721,6 +992,7 @@ async function handleLogout() {
     ordersStore.reset();
     crmStore.reset();
     messagingStore.reset();
+    operatorStore.reset();
     await router.push('/login');
   }
 }
@@ -739,6 +1011,9 @@ onMounted(async () => {
       messagingStore.loadChannels().catch(() => undefined),
     ]);
     hydrateSettingsFromStore();
+    if (showcase.profile) {
+      await operatorStore.loadTokens().catch(() => undefined);
+    }
   }
 });
 </script>
@@ -1168,9 +1443,13 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 
+.ch-actions .switch-btn,
+.consent-toggle-row .switch-btn {
+  padding-right: 0;
+}
+
 .ch-actions .switch-btn {
   padding-left: 0;
-  padding-right: 0;
 }
 
 @media (min-width: 560px) {
@@ -1179,6 +1458,102 @@ onMounted(async () => {
     padding-left: 10px;
     padding-right: 0;
   }
+}
+
+.section-row-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+@media (min-width: 560px) {
+  .section-row-head {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+}
+
+.token-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.token-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--surface-muted);
+}
+
+.token-row :deep(.status-badge.tone-neutral) {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+}
+
+@media (min-width: 560px) {
+  .token-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
+.token-prefix {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.token-reveal-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--jade-tint);
+  border: 1px solid var(--jade);
+}
+
+.token-reveal-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--jade-ink);
+}
+
+.token-code {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.scope-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+}
+
+@media (min-width: 480px) {
+  .scope-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.danger-actions {
+  display: flex;
+  align-items: center;
 }
 
 .ch-action-note {

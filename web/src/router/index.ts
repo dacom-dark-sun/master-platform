@@ -11,6 +11,7 @@ import ClientMastersPage from '../screens/client/ClientMastersPage.vue';
 import ClientOrdersPage from '../screens/client/ClientOrdersPage.vue';
 import ClientAnnouncementsPage from '../screens/client/ClientAnnouncementsPage.vue';
 import ProfileSettingsPage from '../screens/app/ProfileSettingsPage.vue';
+import OperatorPanelPage from '../screens/admin/OperatorPanelPage.vue';
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -36,6 +37,7 @@ export const router = createRouter({
       name: 'client-announcements',
       component: ClientAnnouncementsPage,
     },
+    { path: '/admin', name: 'operator-panel', component: OperatorPanelPage },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 });
