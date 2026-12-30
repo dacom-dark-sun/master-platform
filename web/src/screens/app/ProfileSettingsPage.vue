@@ -1157,9 +1157,9 @@ onMounted(async () => {
   line-height: 1.4;
 }
 
-.channel-row :deep(.badge.tone-neutral) {
+.channel-row :deep(.status-badge.tone-neutral) {
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
 }
 
 .ch-actions {
@@ -1170,11 +1170,14 @@ onMounted(async () => {
 
 .ch-actions .switch-btn {
   padding-left: 0;
+  padding-right: 0;
 }
 
 @media (min-width: 560px) {
-  .ch-actions .switch-btn {
+  .ch-actions .switch-btn,
+  .consent-toggle-row .switch-btn {
     padding-left: 10px;
+    padding-right: 0;
   }
 }
 
