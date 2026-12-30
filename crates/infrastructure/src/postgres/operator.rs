@@ -666,7 +666,7 @@ impl OperatorRepoPort for PgOperatorRepo {
                 email = NULL,
                 phone = NULL,
                 notes = '',
-                source_label = NULL,
+                source_label = '',
                 updated_at = now()
             WHERE user_id = $1
                OR (user_id IS NULL AND $2::text IS NOT NULL AND lower(email) = lower($2))
