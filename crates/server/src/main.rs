@@ -144,10 +144,13 @@ async fn main() {
                 cfg.telegram_bot_token.clone(),
                 cfg.vk_bot_token.clone(),
                 cfg.max_bot_token.clone(),
-                cfg.vapid_public_key.is_some() && cfg.vapid_private_key.is_some(),
+                cfg.vapid_public_key.clone(),
+                cfg.vapid_private_key.clone(),
+                format!("mailto:{}", cfg.smtp_from),
                 cfg.dev_sandbox,
             ));
-            let unsub_crypto = crypto.clone();
+            let unsub_sign_crypto = crypto.clone();
+            let unsub_verify_crypto = crypto.clone();
             let messaging = Arc::new(MessagingService::new(
                 Arc::new(PgMessagingRepo::new(pool.clone())),
                 dispatcher,
@@ -161,7 +164,12 @@ async fn main() {
                     dev_sandbox: cfg.dev_sandbox,
                 },
                 Arc::new(move |master_id, user_id| {
-                    unsub_crypto.sign_unsubscribe_token(master_id.0, user_id.0)
+                    unsub_sign_crypto.sign_unsubscribe_token(master_id.0, user_id.0)
+                }),
+                Arc::new(move |raw| {
+                    unsub_verify_crypto
+                        .verify_unsubscribe_token(raw)
+                        .map(|(m, u)| (master_platform_domain::MasterId(m), master_platform_domain::UserId(u)))
                 }),
             ));
 

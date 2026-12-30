@@ -152,6 +152,33 @@ impl MessagingRepoPort for PgMessagingRepo {
         token_hash: &str,
         expires_at: DateTime<Utc>,
     ) -> Result<(), DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("bind token tx begin failed".into()))?;
+
+        // Отзываем предыдущие неиспользованные токены этого канала и чистим устаревшие.
+        sqlx::query(
+            r#"
+            UPDATE channel_bind_tokens
+            SET used_at = now()
+            WHERE user_id = $1 AND channel_type = $2 AND used_at IS NULL
+            "#,
+        )
+        .bind(user_id.0)
+        .bind(channel_type.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("revoke old bind tokens failed".into()))?;
+
+        sqlx::query(
+            "DELETE FROM channel_bind_tokens WHERE expires_at < now() - interval '1 day'",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("prune expired bind tokens failed".into()))?;
+
         sqlx::query(
             r#"
             INSERT INTO channel_bind_tokens (id, user_id, channel_type, token_hash, expires_at)
@@ -163,9 +190,13 @@ impl MessagingRepoPort for PgMessagingRepo {
         .bind(channel_type.as_str())
         .bind(token_hash)
         .bind(expires_at)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("insert channel bind token failed".into()))?;
+
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("bind token tx commit failed".into()))?;
         Ok(())
     }
 

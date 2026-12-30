@@ -16,6 +16,7 @@ master-platform-domain = { path = "../domain" }
 qrcode.workspace = true
 rand.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 rust_xlsxwriter.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -28,9 +28,12 @@ pub struct MessagingService {
     realtime: Arc<dyn EventPublisherPort>,
     bots: BotHandles,
     unsubscribe_signer: Arc<dyn Fn(MasterId, UserId) -> Result<String, DomainError> + Send + Sync>,
+    unsubscribe_verifier:
+        Arc<dyn Fn(&str) -> Result<(MasterId, UserId), DomainError> + Send + Sync>,
 }
 
 impl MessagingService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         repo: Arc<dyn MessagingRepoPort>,
         dispatcher: Arc<dyn NotificationDispatcherPort>,
@@ -40,6 +43,9 @@ impl MessagingService {
         unsubscribe_signer: Arc<
             dyn Fn(MasterId, UserId) -> Result<String, DomainError> + Send + Sync,
         >,
+        unsubscribe_verifier: Arc<
+            dyn Fn(&str) -> Result<(MasterId, UserId), DomainError> + Send + Sync,
+        >,
     ) -> Self {
         Self {
             repo,
@@ -48,7 +54,12 @@ impl MessagingService {
             realtime,
             bots,
             unsubscribe_signer,
+            unsubscribe_verifier,
         }
+    }
+
+    pub fn verify_unsubscribe_token(&self, token: &str) -> Result<(MasterId, UserId), DomainError> {
+        (self.unsubscribe_verifier)(token)
     }
 
     pub async fn list_channels(
@@ -228,7 +239,9 @@ impl MessagingService {
 
     /// Выполняет один шаг фонового воркера доставки (`FOR UPDATE SKIP LOCKED`, backoff, дедупликация).
     pub async fn process_pending_jobs_once(&self, batch_limit: i64) -> Result<JobTickSummary, DomainError> {
-        let _ = self.repo.reclaim_stale_jobs().await;
+        if let Err(err) = self.repo.reclaim_stale_jobs().await {
+            return Err(err);
+        }
         let jobs = self.repo.claim_delivery_jobs(batch_limit.clamp(1, 50)).await?;
         let mut summary = JobTickSummary {
             claimed: jobs.len(),

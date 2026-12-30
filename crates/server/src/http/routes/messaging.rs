@@ -11,7 +11,7 @@ use master_platform_domain::messaging::{
     ClientAnnouncementItem, CreateAnnouncementInput, NotificationChannelState,
     WebPushSubscriptionInput,
 };
-use master_platform_domain::{DomainError, MasterId, UserId};
+use master_platform_domain::{DomainError, MasterId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -175,23 +175,29 @@ pub struct AnnouncementListQuery {
     pub limit: Option<i64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BotWebhookResponse {
+    pub ok: bool,
+    pub bound: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct TelegramWebhookUpdate {
     pub message: Option<TelegramWebhookMessage>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct TelegramWebhookMessage {
     pub chat: TelegramWebhookChat,
     pub text: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct TelegramWebhookChat {
     pub id: i64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct VkWebhookUpdate {
     #[serde(rename = "type")]
     pub event_type: Option<String>,
@@ -199,12 +205,12 @@ pub struct VkWebhookUpdate {
     pub object: Option<VkWebhookObject>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct VkWebhookObject {
     pub message: Option<VkWebhookMessage>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct VkWebhookMessage {
     pub peer_id: Option<i64>,
     pub from_id: Option<i64>,
@@ -213,7 +219,7 @@ pub struct VkWebhookMessage {
     pub ref_param: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct MaxWebhookUpdate {
     pub chat_id: Option<String>,
     pub text: Option<String>,
@@ -393,11 +399,21 @@ pub async fn subscribe_web_push(
     Ok(Json(NotificationChannelDto::from(updated)))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/webhooks/telegram",
+    tag = "messaging",
+    request_body = TelegramWebhookUpdate,
+    responses(
+        (status = 200, description = "Обновление Telegram-бота обработано", body = BotWebhookResponse),
+        (status = 403, description = "Неверный секрет вебхука", body = ApiErrorResponse)
+    )
+)]
 pub async fn telegram_bot_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(update): Json<TelegramWebhookUpdate>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<BotWebhookResponse>, ApiError> {
     let provided = headers
         .get("X-Telegram-Bot-Api-Secret-Token")
         .and_then(|v| v.to_str().ok());
@@ -418,14 +434,24 @@ pub async fn telegram_bot_webhook(
                 .await?;
         }
     }
-    Ok(Json(serde_json::json!({ "ok": true, "bound": bound })))
+    Ok(Json(BotWebhookResponse { ok: true, bound }))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/webhooks/vk",
+    tag = "messaging",
+    request_body = VkWebhookUpdate,
+    responses(
+        (status = 200, description = "Обновление бота ВКонтакте обработано", body = BotWebhookResponse),
+        (status = 403, description = "Неверный секрет вебхука", body = ApiErrorResponse)
+    )
+)]
 pub async fn vk_bot_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(update): Json<VkWebhookUpdate>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<BotWebhookResponse>, ApiError> {
     let header_secret = headers
         .get("X-VK-Webhook-Secret")
         .and_then(|v| v.to_str().ok());
@@ -454,14 +480,24 @@ pub async fn vk_bot_webhook(
             }
         }
     }
-    Ok(Json(serde_json::json!({ "ok": true, "bound": bound })))
+    Ok(Json(BotWebhookResponse { ok: true, bound }))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/webhooks/max",
+    tag = "messaging",
+    request_body = MaxWebhookUpdate,
+    responses(
+        (status = 200, description = "Обновление бота MAX обработано", body = BotWebhookResponse),
+        (status = 403, description = "Неверный секрет вебхука", body = ApiErrorResponse)
+    )
+)]
 pub async fn max_bot_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(update): Json<MaxWebhookUpdate>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<BotWebhookResponse>, ApiError> {
     let provided = headers
         .get("X-Max-Webhook-Secret")
         .and_then(|v| v.to_str().ok());
@@ -483,7 +519,7 @@ pub async fn max_bot_webhook(
     if let (Some(tok), Some(cid)) = (raw_token, update.chat_id.as_deref()) {
         bound = svc.complete_bot_bind(ChannelType::Max, tok, cid).await?;
     }
-    Ok(Json(serde_json::json!({ "ok": true, "bound": bound })))
+    Ok(Json(BotWebhookResponse { ok: true, bound }))
 }
 
 #[utoipa::path(
@@ -647,7 +683,7 @@ pub async fn public_unsubscribe_preview(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Response {
-    if state.messaging.is_none() {
+    let Some(svc) = &state.messaging else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             [(header::CACHE_CONTROL, "no-store")],
@@ -658,9 +694,9 @@ pub async fn public_unsubscribe_preview(
             )),
         )
             .into_response();
-    }
+    };
 
-    match state.crypto.verify_unsubscribe_token(&token) {
+    match svc.verify_unsubscribe_token(&token) {
         Ok(_) => (
             StatusCode::OK,
             [(header::CACHE_CONTROL, "no-store")],
@@ -702,13 +738,10 @@ pub async fn public_unsubscribe_confirm(
             .into_response();
     };
 
-    match state.crypto.verify_unsubscribe_token(&token) {
+    match svc.verify_unsubscribe_token(&token) {
         Ok((master_id, user_id)) => {
-            match svc
-                .set_master_unsubscribe(UserId(user_id), MasterId(master_id), true)
-                .await
-            {
-                Ok(()) => (
+            match svc.set_master_unsubscribe(user_id, master_id, true).await {
+                Ok(()) | Err(DomainError::NotFound(_)) => (
                     StatusCode::OK,
                     [(header::CACHE_CONTROL, "no-store")],
                     Html(render_unsubscribe_html(

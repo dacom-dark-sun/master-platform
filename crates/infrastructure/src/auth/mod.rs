@@ -507,7 +507,7 @@ impl EmailSenderPort for ConfiguredEmailSender {
 }
 
 impl ConfiguredEmailSender {
-    /// Отправляет письмо-уведомление (анонс мастера) со ссылкой отписки в один клик (152-ФЗ: без ПДн в логах).
+    /// Отправляет письмо-уведомление (анонс мастера) с заголовками RFC 8058 One-Click List-Unsubscribe (152-ФЗ: без ПДн в логах).
     pub async fn send_announcement_email(
         &self,
         to_email: &str,
@@ -544,6 +544,8 @@ impl ConfiguredEmailSender {
                 .map_err(|_| "RECIPIENT_INVALID".to_string())?)
             .subject(subject)
             .header(ContentType::TEXT_PLAIN)
+            .header(ListUnsubscribeHeader(format!("<{unsubscribe_url}>")))
+            .header(ListUnsubscribePostHeader)
             .body(text)
             .map_err(|_| "EMAIL_BUILD_ERROR".to_string())?;
 
@@ -562,6 +564,43 @@ impl ConfiguredEmailSender {
             .map_err(|_| "SMTP_SEND_ERROR".to_string())?;
 
         Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct ListUnsubscribeHeader(String);
+
+impl lettre::message::header::Header for ListUnsubscribeHeader {
+    fn name() -> lettre::message::header::HeaderName {
+        lettre::message::header::HeaderName::new_from_ascii_str("List-Unsubscribe")
+    }
+
+    fn parse(s: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self(s.to_string()))
+    }
+
+    fn display(&self) -> lettre::message::header::HeaderValue {
+        lettre::message::header::HeaderValue::new(Self::name(), self.0.clone())
+    }
+}
+
+#[derive(Clone)]
+struct ListUnsubscribePostHeader;
+
+impl lettre::message::header::Header for ListUnsubscribePostHeader {
+    fn name() -> lettre::message::header::HeaderName {
+        lettre::message::header::HeaderName::new_from_ascii_str("List-Unsubscribe-Post")
+    }
+
+    fn parse(_s: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self)
+    }
+
+    fn display(&self) -> lettre::message::header::HeaderValue {
+        lettre::message::header::HeaderValue::new(
+            Self::name(),
+            "List-Unsubscribe=One-Click".to_string(),
+        )
     }
 }
 

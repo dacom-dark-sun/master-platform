@@ -200,10 +200,13 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         None,
         None,
         None,
-        false,
+        None,
+        None,
+        "mailto:no-reply@example.test".to_string(),
         true,
     ));
-    let unsub_crypto = crypto.clone();
+    let unsub_sign_crypto = crypto.clone();
+    let unsub_verify_crypto = crypto.clone();
     let messaging = Arc::new(MessagingService::new(
         Arc::new(PgMessagingRepo::new(pool.clone())),
         dispatcher,
@@ -217,7 +220,15 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
             dev_sandbox: true,
         },
         Arc::new(move |master_id, user_id| {
-            unsub_crypto.sign_unsubscribe_token(master_id.0, user_id.0)
+            unsub_sign_crypto.sign_unsubscribe_token(master_id.0, user_id.0)
+        }),
+        Arc::new(move |raw| {
+            unsub_verify_crypto.verify_unsubscribe_token(raw).map(|(m, u)| {
+                (
+                    master_platform_domain::MasterId(m),
+                    master_platform_domain::UserId(u),
+                )
+            })
         }),
     ));
 

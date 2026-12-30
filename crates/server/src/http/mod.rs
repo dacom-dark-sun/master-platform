@@ -24,11 +24,12 @@ use crate::http::routes::messaging::{
     list_notification_channels, max_bot_webhook, public_unsubscribe_confirm,
     public_unsubscribe_preview, resubscribe_to_master, start_bind_notification_channel,
     subscribe_web_push, telegram_bot_webhook, toggle_notification_channel,
-    unsubscribe_from_master, vk_bot_webhook,
-    AnnouncementDto, AnnouncementQuotaDto, ClientAnnouncementDto, ClientAnnouncementListResponse,
-    CreateAnnouncementRequest, MasterAnnouncementListResponse, NotificationChannelDto,
-    NotificationChannelsResponse, StartBindChannelResponse, ToggleChannelRequest,
-    WebPushSubscribeRequest,
+    unsubscribe_from_master, vk_bot_webhook, AnnouncementDto, AnnouncementQuotaDto,
+    BotWebhookResponse, ClientAnnouncementDto, ClientAnnouncementListResponse,
+    CreateAnnouncementRequest, MasterAnnouncementListResponse, MaxWebhookUpdate,
+    NotificationChannelDto, NotificationChannelsResponse, StartBindChannelResponse,
+    TelegramWebhookChat, TelegramWebhookMessage, TelegramWebhookUpdate, ToggleChannelRequest,
+    VkWebhookMessage, VkWebhookObject, VkWebhookUpdate, WebPushSubscribeRequest,
 };
 use crate::http::routes::orders::{
     cancel_client_order, cancel_master_order, complete_master_order, confirm_master_order_payment,
@@ -150,6 +151,9 @@ pub struct AppState {
         routes::messaging::start_bind_notification_channel,
         routes::messaging::toggle_notification_channel,
         routes::messaging::subscribe_web_push,
+        routes::messaging::telegram_bot_webhook,
+        routes::messaging::vk_bot_webhook,
+        routes::messaging::max_bot_webhook,
         routes::messaging::list_master_announcements,
         routes::messaging::create_master_announcement,
         routes::messaging::list_client_announcements,
@@ -208,7 +212,15 @@ pub struct AppState {
         MasterAnnouncementListResponse,
         ClientAnnouncementDto,
         ClientAnnouncementListResponse,
-        CreateAnnouncementRequest
+        CreateAnnouncementRequest,
+        BotWebhookResponse,
+        TelegramWebhookUpdate,
+        TelegramWebhookMessage,
+        TelegramWebhookChat,
+        VkWebhookUpdate,
+        VkWebhookObject,
+        VkWebhookMessage,
+        MaxWebhookUpdate
     ))
 )]
 pub struct ApiDoc;
