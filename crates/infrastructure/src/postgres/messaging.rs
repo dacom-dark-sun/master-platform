@@ -1005,6 +1005,7 @@ impl MessagingRepoPort for PgMessagingRepo {
                        a.title,
                        a.body,
                        m.display_name AS master_name,
+                       (m.is_blocked OR m.is_broadcasts_blocked) AS master_blocked,
                        u.email AS destination_email,
                        u.email_verified_at IS NOT NULL AS email_verified,
                        u.is_blocked AS user_blocked,
@@ -1056,6 +1057,24 @@ impl MessagingRepoPort for PgMessagingRepo {
             let is_unsubscribed: bool = det.get("is_unsubscribed");
             let has_marketing_consent: bool = det.get("has_marketing_consent");
             let user_blocked: bool = det.get("user_blocked");
+            let master_blocked: bool = det.get("master_blocked");
+            if master_blocked {
+                sqlx::query(
+                    "UPDATE announcement_deliveries SET status = 'failed', error_code = 'MASTER_BLOCKED' WHERE id = $1",
+                )
+                .bind(delivery_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("mark master blocked delivery failed".into()))?;
+                sqlx::query(
+                    "UPDATE jobs SET status = 'done', last_error_code = 'MASTER_BLOCKED', updated_at = now() WHERE id = $1",
+                )
+                .bind(job_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("mark master blocked job done failed".into()))?;
+                continue;
+            }
             if is_unsubscribed || !has_marketing_consent || user_blocked {
                 sqlx::query(
                     "UPDATE announcement_deliveries SET status = 'skipped_unsubscribed' WHERE id = $1",

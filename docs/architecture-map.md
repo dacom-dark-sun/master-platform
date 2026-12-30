@@ -116,7 +116,7 @@
 ## 5. События SSE и очереди `jobs`
 
 - Канал `GET /api/v1/events/stream` (`PgRealtimeEventBus`: `tokio::sync::broadcast` + буфер `realtime_events` на 24 ч с периодической очисткой раз в час). События без ПДн: `order.created`, `order.payment_marked`, `order.payment_confirmed`, `order.in_progress`, `order.handover_notified`, `order.completed`, `order.cancelled`, `bonus.updated`, `announcement.published`.
-- Фоновый воркер `crates/server/src/workers/jobs_worker.rs` забирает пакеты из `jobs` через `FOR UPDATE SKIP LOCKED`, повторно проверяет актуальное согласие 152-ФЗ и отписку перед доставкой, выполняет отправку через `MultiChannelDispatcher` (Email SMTP с заголовками RFC 8058 `List-Unsubscribe` / `List-Unsubscribe-Post`, боты Telegram / ВКонтакте / MAX с проверкой ошибок JSON API, PWA Web Push по RFC 8030/8292 с ES256 VAPID-подписью через `ring` и обработчиком `push` в `sw.js`) с экспоненциальным backoff и мягким завершением по сигналу `watch`.
+- Фоновый воркер `crates/server/src/workers/jobs_worker.rs` забирает пакеты из `jobs` через `FOR UPDATE SKIP LOCKED`, повторно проверяет актуальное согласие 152-ФЗ, отписку и статус блокировки рассылок мастера (`is_blocked OR is_broadcasts_blocked`) перед доставкой, выполняет отправку `deliver_announcement` через `MultiChannelDispatcher` (Email SMTP с заголовками RFC 8058 `List-Unsubscribe` / `List-Unsubscribe-Post`, боты Telegram / ВКонтакте / MAX с проверкой ошибок JSON API, PWA Web Push по RFC 8030/8292 с ES256 VAPID-подписью через `ring` и обработчиком `push` в `sw.js`), а также выполняет гарантированное outbox-удаление S3-медиа по 152-ФЗ (`purge_media`) с возвратом зависших задач, экспоненциальным backoff и мягким завершением по сигналу `watch`.
 
 ## 6. Переменные окружения (`.env.example`)
 

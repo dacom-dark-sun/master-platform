@@ -427,13 +427,19 @@ impl OperatorRepoPort for PgOperatorRepo {
         .rows_affected() as i64;
 
         let revoked_tokens_count = sqlx::query(
-            "UPDATE api_tokens SET name = 'Удалённый токен', revoked_at = COALESCE(revoked_at, now()) WHERE user_id = $1",
+            "UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
         )
         .bind(target_user_id.0)
         .execute(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("revoke user api tokens failed".into()))?
         .rows_affected() as i64;
+
+        sqlx::query("UPDATE api_tokens SET name = 'Удалённый токен' WHERE user_id = $1")
+            .bind(target_user_id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("scrub user api token names failed".into()))?;
 
         // 2. Удаление внешних связок OAuth, одноразовых OTP, каналов уведомлений, токенов привязки и отписок.
         sqlx::query("DELETE FROM auth_identities WHERE user_id = $1")
@@ -493,23 +499,26 @@ impl OperatorRepoPort for PgOperatorRepo {
         .await
         .map_err(|_| DomainError::Internal("anonymize users row failed".into()))?;
 
-        // 3.5. Собираем ВСЕ ссылки на загруженные пользователем медиафайлы (как локальные /api/v1/media/{id}, так и S3-объекты).
+        // 3.5. Собираем ссылки на загруженные пользователем медиафайлы (чеки оплаты и фото-референсы)
+        // со строгой проверкой принадлежности: удаляем/ставим в purge_media только файлы этого мастера
+        // (masters/{master_id}/...), не используемые в каталогах, профилях и чужих заказах.
         let order_media_rows = sqlx::query(
-            "SELECT reference_photos, payment_receipt_url FROM orders WHERE client_user_id = $1",
+            "SELECT master_id, reference_photos, payment_receipt_url FROM orders WHERE client_user_id = $1",
         )
         .bind(target_user_id.0)
         .fetch_all(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("collect client order media failed".into()))?;
 
-        let mut media_ids_to_delete: Vec<Uuid> = Vec::new();
-        let mut media_urls_to_purge: Vec<String> = Vec::new();
+        let mut local_media_pairs: Vec<(Uuid, Uuid)> = Vec::new();
+        let mut candidate_s3_urls: Vec<(Uuid, String)> = Vec::new();
         for row in order_media_rows {
+            let order_master_id: Uuid = row.get("master_id");
             if let Some(receipt) = row.get::<Option<String>, _>("payment_receipt_url") {
                 if let Some(id) = extract_local_media_uuid(&receipt) {
-                    media_ids_to_delete.push(id);
-                } else if !receipt.trim().is_empty() {
-                    media_urls_to_purge.push(receipt);
+                    local_media_pairs.push((id, order_master_id));
+                } else if url_belongs_to_master_s3(&receipt, order_master_id) {
+                    candidate_s3_urls.push((order_master_id, receipt));
                 }
             }
             let refs: serde_json::Value = row.get("reference_photos");
@@ -517,23 +526,78 @@ impl OperatorRepoPort for PgOperatorRepo {
                 for item in arr {
                     if let Some(url) = item.as_str() {
                         if let Some(id) = extract_local_media_uuid(url) {
-                            media_ids_to_delete.push(id);
-                        } else if !url.trim().is_empty() {
-                            media_urls_to_purge.push(url.to_string());
+                            local_media_pairs.push((id, order_master_id));
+                        } else if url_belongs_to_master_s3(url, order_master_id) {
+                            candidate_s3_urls.push((order_master_id, url.to_string()));
                         }
                     }
                 }
             }
         }
-        if !media_ids_to_delete.is_empty() {
-            sqlx::query("DELETE FROM media_assets WHERE id = ANY($1)")
-                .bind(&media_ids_to_delete)
-                .execute(&mut *tx)
-                .await
-                .map_err(|_| DomainError::Internal("delete client media assets failed".into()))?;
+        for (media_id, order_master_id) in local_media_pairs {
+            let id_pattern = format!("%/api/v1/media/{media_id}%");
+            sqlx::query(
+                r#"
+                DELETE FROM media_assets ma
+                WHERE ma.id = $1
+                  AND ma.master_id = $2
+                  AND NOT EXISTS (
+                      SELECT 1 FROM masters m
+                      WHERE m.id = $2 AND (m.avatar_url LIKE $3 OR m.payment_qr_url LIKE $3)
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM catalog_items ci
+                      WHERE ci.master_id = $2 AND ci.photos::text LIKE $3
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM orders o
+                      WHERE o.client_user_id <> $4
+                        AND (o.payment_receipt_url LIKE $3 OR o.reference_photos::text LIKE $3)
+                  )
+                "#,
+            )
+            .bind(media_id)
+            .bind(order_master_id)
+            .bind(&id_pattern)
+            .bind(target_user_id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("delete client media asset failed".into()))?;
         }
 
-        // Собираем S3-URL аватара, QR-оплаты и фото каталога, если у пользователя есть профиль мастера.
+        let mut media_urls_to_purge: Vec<String> = Vec::new();
+        for (order_master_id, url) in candidate_s3_urls {
+            let referenced_elsewhere: bool = sqlx::query_scalar(
+                r#"
+                SELECT (
+                    EXISTS (
+                        SELECT 1 FROM masters m
+                        WHERE m.id = $1 AND (m.avatar_url = $2 OR m.payment_qr_url = $2)
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM catalog_items ci
+                        WHERE ci.master_id = $1 AND ci.photos @> to_jsonb($2::text)
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM orders o
+                        WHERE o.client_user_id <> $3
+                          AND (o.payment_receipt_url = $2 OR o.reference_photos @> to_jsonb($2::text))
+                    )
+                )
+                "#,
+            )
+            .bind(order_master_id)
+            .bind(&url)
+            .bind(target_user_id.0)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("verify s3 media ownership failed".into()))?;
+            if !referenced_elsewhere {
+                media_urls_to_purge.push(url);
+            }
+        }
+
+        // Собираем S3-URL аватара, QR-оплаты и фото каталога, если у пользователя есть собственный профиль мастера.
         let master_media_row = sqlx::query(
             "SELECT id, avatar_url, payment_qr_url FROM masters WHERE user_id = $1 FOR UPDATE",
         )
@@ -546,7 +610,9 @@ impl OperatorRepoPort for PgOperatorRepo {
             let mid: Uuid = m_row.get("id");
             for col in ["avatar_url", "payment_qr_url"] {
                 if let Some(url) = m_row.get::<Option<String>, _>(col) {
-                    if extract_local_media_uuid(&url).is_none() && !url.trim().is_empty() {
+                    if extract_local_media_uuid(&url).is_none()
+                        && url_belongs_to_master_s3(&url, mid)
+                    {
                         media_urls_to_purge.push(url);
                     }
                 }
@@ -562,7 +628,9 @@ impl OperatorRepoPort for PgOperatorRepo {
                 if let Some(arr) = photos.as_array() {
                     for item in arr {
                         if let Some(url) = item.as_str() {
-                            if extract_local_media_uuid(url).is_none() && !url.trim().is_empty() {
+                            if extract_local_media_uuid(url).is_none()
+                                && url_belongs_to_master_s3(url, mid)
+                            {
                                 media_urls_to_purge.push(url.to_string());
                             }
                         }
@@ -1120,6 +1188,23 @@ impl OperatorRepoPort for PgOperatorRepo {
         &self,
         limit: i64,
     ) -> Result<Vec<ClaimedPurgeMediaJob>, DomainError> {
+        // Возвращаем в очередь зависшие в processing (старше 5 минут) задачи purge_media.
+        sqlx::query(
+            r#"
+            UPDATE jobs
+            SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'pending' END,
+                run_at = now(),
+                last_error_code = COALESCE(last_error_code, 'WORKER_TIMEOUT'),
+                updated_at = now()
+            WHERE job_type = 'purge_media'
+              AND status = 'processing'
+              AND updated_at < now() - interval '5 minutes'
+            "#,
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(|_| DomainError::Internal("reclaim stale purge_media jobs failed".into()))?;
+
         let rows = sqlx::query(
             r#"
             WITH next_jobs AS (
@@ -1221,6 +1306,15 @@ impl OperatorRepoPort for PgOperatorRepo {
         }
         Ok(will_retry)
     }
+}
+
+fn url_belongs_to_master_s3(url: &str, master_id: Uuid) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.contains("..") {
+        return false;
+    }
+    let marker = format!("/masters/{master_id}/");
+    trimmed.contains(&marker)
 }
 
 fn extract_local_media_uuid(url: &str) -> Option<Uuid> {

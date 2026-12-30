@@ -96,22 +96,17 @@ impl OperatorService {
     }
 
     /// Транзакционное удаление и обезличивание ПДн по 152-ФЗ РФ (`<= 60 сек`).
-    /// Внешние S3-URL записываются в долговечную outbox-очередь `jobs` (`purge_media`) в той же транзакции,
-    /// после чего сразу запускается немедленный проход очистки (при сбое S3 воркер повторит с backoff).
+    /// Внешние S3-URL записываются в долговечную outbox-очередь `jobs` (`purge_media`) в той же транзакции;
+    /// фоновый воркер `jobs_worker` гарантированно удаляет объекты в S3 с backoff без блокировки HTTP-ответа.
     pub async fn anonymize_user_pdn(
         &self,
         target_user_id: UserId,
         actor_user_id: UserId,
         is_self_deletion: bool,
     ) -> Result<AnonymizeUserResult, DomainError> {
-        let result = self
-            .repo
+        self.repo
             .anonymize_user_pdn_152fz(target_user_id, actor_user_id, is_self_deletion)
-            .await?;
-        if !result.media_urls_to_purge.is_empty() {
-            let _ = self.process_purge_media_jobs_once(50).await;
-        }
-        Ok(result)
+            .await
     }
 
     /// Выполняет один шаг фоновой очистки S3-медиа по 152-ФЗ (`FOR UPDATE SKIP LOCKED`, backoff).
@@ -125,7 +120,7 @@ impl OperatorService {
                     succeeded += 1;
                 }
                 Err(err) => {
-                    let _ = self
+                    if let Err(mark_err) = self
                         .repo
                         .mark_purge_media_job_failed(
                             job.job_id,
@@ -133,7 +128,10 @@ impl OperatorService {
                             job.max_attempts,
                             err.code(),
                         )
-                        .await;
+                        .await
+                    {
+                        return Err(mark_err);
+                    }
                 }
             }
         }
