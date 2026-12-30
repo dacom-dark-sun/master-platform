@@ -543,6 +543,12 @@ pub async fn create_master_announcement(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
+    let body_key = req
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
     let batch = svc
         .create_announcement(
             scope.master_id,
@@ -550,7 +556,7 @@ pub async fn create_master_announcement(
                 title: req.title,
                 body: req.body,
                 target_qr_id: req.target_qr_id,
-                idempotency_key: req.idempotency_key.or(header_key),
+                idempotency_key: header_key.or(body_key),
             },
         )
         .await?;
@@ -636,8 +642,50 @@ pub async fn resubscribe_to_master(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Прямой маршрут отписки в 1 клик по подписанному HMAC-токену из письма или сообщения бота (FR47).
-pub async fn public_one_click_unsubscribe(
+/// GET /unsubscribe/{token}: безопасная страница подтверждения отписки (не меняет состояние при GET-префетче почтовых сканеров).
+pub async fn public_unsubscribe_preview(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Response {
+    if state.messaging.is_none() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CACHE_CONTROL, "no-store")],
+            Html(render_unsubscribe_html(
+                "error",
+                "Сервис временно недоступен. Попробуйте повторить позже.",
+                None,
+            )),
+        )
+            .into_response();
+    }
+
+    match state.crypto.verify_unsubscribe_token(&token) {
+        Ok(_) => (
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, "no-store")],
+            Html(render_unsubscribe_html(
+                "confirm",
+                "Нажмите кнопку ниже, чтобы отписаться от коротких анонсов этого мастера. Уведомления по вашим активным заказам сохраняются.",
+                Some(&token),
+            )),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::BAD_REQUEST,
+            [(header::CACHE_CONTROL, "no-store")],
+            Html(render_unsubscribe_html(
+                "error",
+                "Ссылка отписки недействительна или устарела. Управлять подписками можно в личном кабинете.",
+                None,
+            )),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /unsubscribe/{token}: RFC 8058 One-Click List-Unsubscribe и подтверждение из браузера.
+pub async fn public_unsubscribe_confirm(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Response {
@@ -646,8 +694,9 @@ pub async fn public_one_click_unsubscribe(
             StatusCode::SERVICE_UNAVAILABLE,
             [(header::CACHE_CONTROL, "no-store")],
             Html(render_unsubscribe_html(
-                false,
+                "error",
                 "Сервис временно недоступен. Попробуйте повторить позже.",
+                None,
             )),
         )
             .into_response();
@@ -663,8 +712,9 @@ pub async fn public_one_click_unsubscribe(
                     StatusCode::OK,
                     [(header::CACHE_CONTROL, "no-store")],
                     Html(render_unsubscribe_html(
-                        true,
+                        "done",
                         "Вы отписаны от анонсов этого мастера. Уведомления по вашим активным заказам сохраняются.",
+                        None,
                     )),
                 )
                     .into_response(),
@@ -672,8 +722,9 @@ pub async fn public_one_click_unsubscribe(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     [(header::CACHE_CONTROL, "no-store")],
                     Html(render_unsubscribe_html(
-                        false,
+                        "error",
                         "Не удалось обработать отписку. Попробуйте открыть ссылку повторно.",
+                        None,
                     )),
                 )
                     .into_response(),
@@ -683,21 +734,33 @@ pub async fn public_one_click_unsubscribe(
             StatusCode::BAD_REQUEST,
             [(header::CACHE_CONTROL, "no-store")],
             Html(render_unsubscribe_html(
-                false,
+                "error",
                 "Ссылка отписки недействительна или устарела. Управлять подписками можно в личном кабинете.",
+                None,
             )),
         )
             .into_response(),
     }
 }
 
-fn render_unsubscribe_html(success: bool, message: &str) -> String {
-    let title = if success {
-        "Вы отписаны от анонсов"
-    } else {
-        "Не удалось подтвердить ссылку"
+fn render_unsubscribe_html(mode: &str, message: &str, token: Option<&str>) -> String {
+    let (title, badge) = match mode {
+        "confirm" => ("Отписаться от анонсов?", "Отписка в один клик"),
+        "done" => ("Вы отписаны от анонсов", "Готово"),
+        _ => ("Не удалось подтвердить ссылку", "Ошибка ссылки"),
     };
-    let badge = if success { "Готово" } else { "Ошибка ссылки" };
+    let action_html = if let Some(tok) = token {
+        let escaped: String = tok
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+            .collect();
+        format!(
+            r#"<form method="post" action="/unsubscribe/{escaped}"><button type="submit" class="btn-primary">Подтвердить отписку</button></form>"#
+        )
+    } else {
+        r#"<a href="/app/client/announcements" class="btn-primary">Открыть кабинет клиента</a>"#
+            .to_string()
+    };
     format!(
         r#"<!doctype html>
 <html lang="ru">
@@ -707,12 +770,16 @@ fn render_unsubscribe_html(success: bool, message: &str) -> String {
   <meta name="robots" content="noindex, nofollow" />
   <title>{title} — Платформа мастеров</title>
   <style>
-    body {{ margin:0; font-family:system-ui,-apple-system,sans-serif; background:#F6F8F9; color:#11181C; display:grid; place-items:center; min-height:100vh; padding:24px; }}
-    main {{ max-width:440px; width:100%; background:#FFFFFF; border:1px solid #E2E8EB; border-radius:20px; padding:28px; box-shadow:0 8px 24px rgba(17,24,28,.06); }}
-    .badge {{ display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#E6F7F1; color:#0A6B52; margin-bottom:12px; }}
+    :root {{ --bg:#F5F7FA; --surface:#FFFFFF; --border:#E2E8F0; --ink:#0F172A; --ink2:#475569; --primary:#0F172A; --on-primary:#FFFFFF; --jade-bg:#ECFDF5; --jade-ink:#047857; }}
+    @media (prefers-color-scheme: dark) {{
+      :root {{ --bg:#0B111A; --surface:#111827; --border:#1E293B; --ink:#F8FAFC; --ink2:#94A3B8; --primary:#F8FAFC; --on-primary:#0B111A; --jade-bg:rgba(16,185,129,.16); --jade-ink:#6EE7B7; }}
+    }}
+    body {{ margin:0; font-family:'Onest',system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); display:grid; place-items:center; min-height:100vh; padding:24px; }}
+    main {{ max-width:440px; width:100%; background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:28px; box-shadow:0 8px 24px rgba(15,23,42,.06); }}
+    .badge {{ display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; background:var(--jade-bg); color:var(--jade-ink); margin-bottom:12px; }}
     h1 {{ margin:0 0 10px; font-size:22px; line-height:1.25; }}
-    p {{ margin:0 0 20px; font-size:15px; line-height:1.5; color:#475460; }}
-    a {{ display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:0 18px; border-radius:12px; background:#141C21; color:#FFFFFF; text-decoration:none; font-size:14px; font-weight:600; }}
+    p {{ margin:0 0 20px; font-size:15px; line-height:1.5; color:var(--ink2); }}
+    .btn-primary {{ display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:0 18px; border-radius:12px; border:0; background:var(--primary); color:var(--on-primary); text-decoration:none; font-size:14px; font-weight:600; cursor:pointer; }}
   </style>
 </head>
 <body>
@@ -720,7 +787,7 @@ fn render_unsubscribe_html(success: bool, message: &str) -> String {
     <span class="badge">{badge}</span>
     <h1>{title}</h1>
     <p>{message}</p>
-    <a href="/app/client/announcements">Открыть кабинет клиента</a>
+    {action_html}
   </main>
 </body>
 </html>"#

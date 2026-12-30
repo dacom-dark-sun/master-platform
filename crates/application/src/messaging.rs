@@ -160,7 +160,7 @@ impl MessagingService {
         master_id: MasterId,
         input: CreateAnnouncementInput,
     ) -> Result<CreatedAnnouncementBatch, DomainError> {
-        let (title, body) = input.validate()?;
+        let (title, body, normalized_key) = input.validate()?;
         let batch = self
             .repo
             .create_announcement_and_enqueue(
@@ -168,7 +168,7 @@ impl MessagingService {
                 &title,
                 &body,
                 input.target_qr_id,
-                input.idempotency_key.as_deref(),
+                normalized_key.as_deref(),
             )
             .await?;
 

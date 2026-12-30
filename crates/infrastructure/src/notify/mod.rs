@@ -196,7 +196,7 @@ impl NotificationDispatcherPort for MultiChannelDispatcher {
                 Ok(())
             }
             ChannelType::WebPush => {
-                let Some(endpoint) = job
+                let Some(_endpoint) = job
                     .push_endpoint
                     .as_deref()
                     .map(str::trim)
@@ -215,8 +215,7 @@ impl NotificationDispatcherPort for MultiChannelDispatcher {
                 if !self.vapid_configured {
                     return Err("VAPID_NOT_CONFIGURED".to_string());
                 }
-                let _ = (endpoint, &job.push_p256dh, &job.push_auth);
-                Ok(())
+                Err("WEB_PUSH_VAPID_NOT_IMPLEMENTED".to_string())
             }
         }
     }

@@ -87,9 +87,39 @@ pub struct WebPushSubscriptionInput {
 impl WebPushSubscriptionInput {
     pub fn validate(&self) -> Result<(), DomainError> {
         let endpoint = self.endpoint.trim();
-        if !endpoint.starts_with("https://") || endpoint.len() > 1024 {
+        let Some(rest) = endpoint.strip_prefix("https://") else {
             return Err(DomainError::Validation(
                 "Адрес Web Push подписки должен начинаться с https://".into(),
+            ));
+        };
+        if endpoint.len() > 1024 {
+            return Err(DomainError::Validation(
+                "Адрес Web Push подписки слишком длинный".into(),
+            ));
+        }
+        let host = rest
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let allowed_suffixes = [
+            "fcm.googleapis.com",
+            "updates.push.services.mozilla.com",
+            "push.services.mozilla.com",
+            "notify.windows.com",
+            "push.apple.com",
+            "wpush.yandex.ru",
+            "push.vk.com",
+        ];
+        let host_allowed = allowed_suffixes
+            .iter()
+            .any(|s| host == *s || host.ends_with(&format!(".{s}")));
+        if !host_allowed {
+            return Err(DomainError::Validation(
+                "Неподдерживаемый домен Web Push сервиса".into(),
             ));
         }
         if self.p256dh.trim().len() < 16 || self.p256dh.len() > 512 {
@@ -135,7 +165,6 @@ pub struct ClientAnnouncementItem {
     pub title: String,
     pub body: String,
     pub created_at: DateTime<Utc>,
-    pub is_unsubscribed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -166,7 +195,7 @@ pub struct CreateAnnouncementInput {
 }
 
 impl CreateAnnouncementInput {
-    pub fn validate(&self) -> Result<(String, String), DomainError> {
+    pub fn validate(&self) -> Result<(String, String, Option<String>), DomainError> {
         let title = self.title.trim();
         let body = self.body.trim();
         if title.chars().count() < 3 || title.chars().count() > 120 {
@@ -179,15 +208,19 @@ impl CreateAnnouncementInput {
                 "Текст анонса должен содержать от 5 до 2000 символов".into(),
             ));
         }
-        if let Some(key) = &self.idempotency_key {
-            let trimmed = key.trim();
-            if trimmed.is_empty() || trimmed.len() > 128 {
-                return Err(DomainError::Validation(
-                    "Некорректный ключ идемпотентности".into(),
-                ));
+        let normalized_key = match &self.idempotency_key {
+            Some(key) => {
+                let trimmed = key.trim();
+                if trimmed.is_empty() || trimmed.len() > 128 {
+                    return Err(DomainError::Validation(
+                        "Некорректный ключ идемпотентности".into(),
+                    ));
+                }
+                Some(trimmed.to_string())
             }
-        }
-        Ok((title.to_string(), body.to_string()))
+            None => None,
+        };
+        Ok((title.to_string(), body.to_string(), normalized_key))
     }
 }
 

@@ -82,7 +82,7 @@
 | `POST /api/v1/master/announcements` | Отправка анонса с сегментацией по QR, антиспам-лимитом 2/нед и outbox-задачами в `jobs` (`MasterScope`, только сессия) |
 | `GET /api/v1/client/announcements` | Cursor-лента анонсов от мастеров клиента с учётом согласия 152-ФЗ и отписок (`AuthUser`, только сессия) |
 | `POST /api/v1/client/masters/{master_id}/unsubscribe`, `/resubscribe` | Отписка и возобновление подписки на анонсы конкретного мастера (`AuthUser`, только сессия) |
-| `GET/POST /unsubscribe/{token}` | Прямой маршрут отписки в 1 клик по подписанному HMAC-токену из письма или сообщения бота |
+| `GET/POST /unsubscribe/{token}` | Подписанный маршрут отписки от анонсов мастера: `GET` — страница подтверждения (защита от почтовых сканеров), `POST` — RFC 8058 One-Click отписка |
 | `GET /api/v1/events/stream` | Живой поток SSE (`axum::response::Sse`, heartbeat 20 сек, `Last-Event-ID` за 24 ч, `X-Accel-Buffering: no`, без сжатия) |
 | `ANY /api/*` | Единый JSON `404 NOT_FOUND` (`ApiError`) для неизвестных API-маршрутов |
 | `GET /manifest.webmanifest`, `/sw.js`, `/icon.svg` | PWA-манифест, Service Worker и иконка, вшитые в бинарник |
@@ -106,7 +106,7 @@
 ## 5. События SSE и очереди `jobs`
 
 - Канал `GET /api/v1/events/stream` (`PgRealtimeEventBus`: `tokio::sync::broadcast` + буфер `realtime_events` на 24 ч с периодической очисткой раз в час). События без ПДн: `order.created`, `order.payment_marked`, `order.payment_confirmed`, `order.in_progress`, `order.handover_notified`, `order.completed`, `order.cancelled`, `bonus.updated`, `announcement.published`.
-- Фоновый воркер `crates/server/src/workers/jobs_worker.rs` забирает пакеты из `jobs` через `FOR UPDATE SKIP LOCKED`, выполняет доставку через `MultiChannelDispatcher` (Email SMTP, боты Telegram / ВКонтакте / MAX, PWA Web Push) с экспоненциальным backoff и мягким завершением по сигналу `watch`.
+- Фоновый воркер `crates/server/src/workers/jobs_worker.rs` забирает пакеты из `jobs` через `FOR UPDATE SKIP LOCKED`, повторно проверяет актуальное согласие 152-ФЗ и отписку перед доставкой, выполняет отправку через `MultiChannelDispatcher` (Email SMTP, боты Telegram / ВКонтакте / MAX; подписки PWA Web Push хранятся в БД с sandbox-доставкой, криптографическая отправка RFC 8291/8292 подключается после выпуска VAPID-ключей без ложного статуса `sent`) с экспоненциальным backoff и мягким завершением по сигналу `watch`.
 
 ## 6. Переменные окружения (`.env.example`)
 

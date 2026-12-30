@@ -21,9 +21,10 @@ use crate::http::routes::crm::{
 use crate::http::routes::health::{healthz, metrics, HealthResponse};
 use crate::http::routes::messaging::{
     create_master_announcement, list_client_announcements, list_master_announcements,
-    list_notification_channels, max_bot_webhook, public_one_click_unsubscribe,
-    resubscribe_to_master, start_bind_notification_channel, subscribe_web_push,
-    telegram_bot_webhook, toggle_notification_channel, unsubscribe_from_master, vk_bot_webhook,
+    list_notification_channels, max_bot_webhook, public_unsubscribe_confirm,
+    public_unsubscribe_preview, resubscribe_to_master, start_bind_notification_channel,
+    subscribe_web_push, telegram_bot_webhook, toggle_notification_channel,
+    unsubscribe_from_master, vk_bot_webhook,
     AnnouncementDto, AnnouncementQuotaDto, ClientAnnouncementDto, ClientAnnouncementListResponse,
     CreateAnnouncementRequest, MasterAnnouncementListResponse, NotificationChannelDto,
     NotificationChannelsResponse, StartBindChannelResponse, ToggleChannelRequest,
@@ -366,7 +367,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/unsubscribe/{token}",
-            get(public_one_click_unsubscribe).post(public_one_click_unsubscribe),
+            get(public_unsubscribe_preview).post(public_unsubscribe_confirm),
         )
         .route("/q/{code}", get(redirect_qr_scan))
         .route("/api", any(api_not_found))

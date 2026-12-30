@@ -1601,7 +1601,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         .unwrap();
     assert_eq!(bad_unsub.status(), StatusCode::BAD_REQUEST);
 
-    let ok_unsub = app
+    let preview_unsub = app
         .clone()
         .oneshot(
             Request::builder()
@@ -1611,9 +1611,44 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         )
         .await
         .unwrap();
+    assert_eq!(preview_unsub.status(), StatusCode::OK);
+
+    // GET-префетч почтовых сканеров не отписывает пользователя без POST-подтверждения.
+    let c1_anns_still = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/client/announcements")
+                .header(header::COOKIE, &c1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let c1_anns_still_json: serde_json::Value = serde_json::from_slice(
+        &c1_anns_still.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(c1_anns_still_json["items"].as_array().unwrap().len(), 2);
+
+    let ok_unsub = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/unsubscribe/{unsub_tok}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(ok_unsub.status(), StatusCode::OK);
 
-    // После отписки лента анонсов клиента от мастера 1 пуста.
+    // После POST-подтверждения отписки лента анонсов клиента от мастера 1 пуста,
+    // а отложенные задачи доставки (ann2) пропускаются воркером без отправки.
+    let tick_after_unsub = messaging.process_pending_jobs_once(20).await.unwrap();
+    assert_eq!(tick_after_unsub.claimed, 0);
+
     let c1_anns_after = app
         .clone()
         .oneshot(

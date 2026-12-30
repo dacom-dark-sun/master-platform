@@ -158,7 +158,7 @@ impl MessagingRepoPort for PgMessagingRepo {
             VALUES ($1, $2, $3, $4, $5)
             "#,
         )
-        .bind(Uuid::new_v4())
+        .bind(Uuid::now_v7())
         .bind(user_id.0)
         .bind(channel_type.as_str())
         .bind(token_hash)
@@ -218,7 +218,7 @@ impl MessagingRepoPort for PgMessagingRepo {
                 updated_at = now()
             "#,
         )
-        .bind(Uuid::new_v4())
+        .bind(Uuid::now_v7())
         .bind(uid)
         .bind(channel_type.as_str())
         .bind(external_chat_id)
@@ -260,7 +260,7 @@ impl MessagingRepoPort for PgMessagingRepo {
                 RETURNING is_enabled, verified_at, updated_at
                 "#,
             )
-            .bind(Uuid::new_v4())
+            .bind(Uuid::now_v7())
             .bind(user_id.0)
             .bind(enabled)
             .bind(verified_at)
@@ -360,7 +360,7 @@ impl MessagingRepoPort for PgMessagingRepo {
             RETURNING is_enabled, verified_at, updated_at
             "#,
         )
-        .bind(Uuid::new_v4())
+        .bind(Uuid::now_v7())
         .bind(user_id.0)
         .bind(input.endpoint.trim())
         .bind(input.p256dh.trim())
@@ -508,7 +508,7 @@ impl MessagingRepoPort for PgMessagingRepo {
         .map_err(|_| DomainError::Internal("select announcement recipients failed".into()))?;
 
         let recipients_count = i32::try_from(recipient_rows.len()).unwrap_or(i32::MAX);
-        let announcement_id = Uuid::new_v4();
+        let announcement_id = Uuid::now_v7();
 
         let ann_row = sqlx::query(
             r#"
@@ -566,7 +566,7 @@ impl MessagingRepoPort for PgMessagingRepo {
                     ON CONFLICT (announcement_id, client_id, channel_type) DO NOTHING
                     "#,
                 )
-                .bind(Uuid::new_v4())
+                .bind(Uuid::now_v7())
                 .bind(announcement_id)
                 .bind(master_id.0)
                 .bind(client_id)
@@ -576,7 +576,7 @@ impl MessagingRepoPort for PgMessagingRepo {
                 .map_err(|_| DomainError::Internal("insert in_app delivery failed".into()))?;
             } else {
                 for ch in channels {
-                    let delivery_id = Uuid::new_v4();
+                    let delivery_id = Uuid::now_v7();
                     sqlx::query(
                         r#"
                         INSERT INTO announcement_deliveries (
@@ -612,7 +612,7 @@ impl MessagingRepoPort for PgMessagingRepo {
                         ON CONFLICT (dedup_key) DO NOTHING
                         "#,
                     )
-                    .bind(Uuid::new_v4())
+                    .bind(Uuid::now_v7())
                     .bind(&dedup_key)
                     .bind(payload)
                     .execute(&mut *tx)
@@ -799,7 +799,6 @@ impl MessagingRepoPort for PgMessagingRepo {
                 title: r.get("title"),
                 body: r.get("body"),
                 created_at: r.get("created_at"),
-                is_unsubscribed: false,
             })
             .collect();
 
@@ -822,6 +821,16 @@ impl MessagingRepoPort for PgMessagingRepo {
         master_id: MasterId,
         unsubscribed: bool,
     ) -> Result<(), DomainError> {
+        let master_exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM masters WHERE id = $1)")
+                .bind(master_id.0)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(|_| DomainError::Internal("check master exists failed".into()))?;
+        if !master_exists {
+            return Err(DomainError::NotFound("Мастер не найден".into()));
+        }
+
         if unsubscribed {
             sqlx::query(
                 r#"
@@ -830,7 +839,7 @@ impl MessagingRepoPort for PgMessagingRepo {
                 ON CONFLICT (master_id, user_id) DO NOTHING
                 "#,
             )
-            .bind(Uuid::new_v4())
+            .bind(Uuid::now_v7())
             .bind(master_id.0)
             .bind(user_id.0)
             .execute(&self.pool)
@@ -850,7 +859,13 @@ impl MessagingRepoPort for PgMessagingRepo {
     }
 
     async fn reclaim_stale_jobs(&self) -> Result<u64, DomainError> {
-        let res = sqlx::query(
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("reclaim stale tx begin failed".into()))?;
+
+        let rows = sqlx::query(
             r#"
             UPDATE jobs
             SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'pending' END,
@@ -859,12 +874,38 @@ impl MessagingRepoPort for PgMessagingRepo {
                 updated_at = now()
             WHERE status = 'processing'
               AND updated_at < now() - interval '5 minutes'
+            RETURNING status, payload
             "#,
         )
-        .execute(&self.pool)
+        .fetch_all(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("reclaim stale jobs failed".into()))?;
-        Ok(res.rows_affected())
+
+        let count = rows.len() as u64;
+        for row in rows {
+            let status: String = row.get("status");
+            if status == "failed" {
+                let payload: serde_json::Value = row.get("payload");
+                if let Some(delivery_id) = payload
+                    .get("delivery_id")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                {
+                    sqlx::query(
+                        "UPDATE announcement_deliveries SET status = 'failed', error_code = 'WORKER_TIMEOUT' WHERE id = $1 AND status = 'queued'",
+                    )
+                    .bind(delivery_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|_| DomainError::Internal("mark timed out delivery failed".into()))?;
+                }
+            }
+        }
+
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("reclaim stale tx commit failed".into()))?;
+        Ok(count)
     }
 
     async fn claim_delivery_jobs(&self, limit: i64) -> Result<Vec<ClaimedDeliveryJob>, DomainError> {
@@ -933,6 +974,9 @@ impl MessagingRepoPort for PgMessagingRepo {
                        a.body,
                        m.display_name AS master_name,
                        u.email AS destination_email,
+                       u.email_verified_at IS NOT NULL AS email_verified,
+                       u.is_blocked AS user_blocked,
+                       nc.id IS NOT NULL AS channel_active,
                        nc.external_chat_id,
                        nc.push_endpoint,
                        nc.push_p256dh,
@@ -940,13 +984,24 @@ impl MessagingRepoPort for PgMessagingRepo {
                        EXISTS (
                            SELECT 1 FROM client_unsubscribes cu
                            WHERE cu.master_id = d.master_id AND cu.user_id = d.user_id
-                       ) AS is_unsubscribed
+                       ) AS is_unsubscribed,
+                       COALESCE((
+                           SELECT cal.granted
+                           FROM consent_audit_log cal
+                           WHERE cal.user_id = d.user_id
+                             AND cal.consent_type = 'marketing_announcements'
+                           ORDER BY cal.created_at DESC, cal.id DESC
+                           LIMIT 1
+                       ), FALSE) AS has_marketing_consent
                 FROM announcement_deliveries d
                 JOIN announcements a ON a.id = d.announcement_id
                 JOIN masters m ON m.id = d.master_id
                 JOIN users u ON u.id = d.user_id
                 LEFT JOIN notification_channels nc
-                  ON nc.user_id = d.user_id AND nc.channel_type = d.channel_type AND nc.is_enabled = TRUE
+                  ON nc.user_id = d.user_id
+                 AND nc.channel_type = d.channel_type
+                 AND nc.is_enabled = TRUE
+                 AND nc.verified_at IS NOT NULL
                 WHERE d.id = $1
                 "#,
             )
@@ -967,7 +1022,9 @@ impl MessagingRepoPort for PgMessagingRepo {
             };
 
             let is_unsubscribed: bool = det.get("is_unsubscribed");
-            if is_unsubscribed {
+            let has_marketing_consent: bool = det.get("has_marketing_consent");
+            let user_blocked: bool = det.get("user_blocked");
+            if is_unsubscribed || !has_marketing_consent || user_blocked {
                 sqlx::query(
                     "UPDATE announcement_deliveries SET status = 'skipped_unsubscribed' WHERE id = $1",
                 )
@@ -986,6 +1043,13 @@ impl MessagingRepoPort for PgMessagingRepo {
             let raw_ch: String = det.get("channel_type");
             let Ok(channel_type) = ChannelType::parse(&raw_ch) else {
                 sqlx::query(
+                    "UPDATE announcement_deliveries SET status = 'failed', error_code = 'UNKNOWN_CHANNEL' WHERE id = $1",
+                )
+                .bind(delivery_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("mark unknown channel delivery failed".into()))?;
+                sqlx::query(
                     "UPDATE jobs SET status = 'failed', last_error_code = 'UNKNOWN_CHANNEL', updated_at = now() WHERE id = $1",
                 )
                 .bind(job_id)
@@ -994,6 +1058,26 @@ impl MessagingRepoPort for PgMessagingRepo {
                 .map_err(|_| DomainError::Internal("mark unknown channel job failed".into()))?;
                 continue;
             };
+
+            let channel_active: bool = det.get("channel_active");
+            let email_verified: bool = det.get("email_verified");
+            if !channel_active || (channel_type == ChannelType::Email && !email_verified) {
+                sqlx::query(
+                    "UPDATE announcement_deliveries SET status = 'failed', error_code = 'CHANNEL_DISABLED' WHERE id = $1",
+                )
+                .bind(delivery_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("mark disabled channel delivery failed".into()))?;
+                sqlx::query(
+                    "UPDATE jobs SET status = 'done', last_error_code = 'CHANNEL_DISABLED', updated_at = now() WHERE id = $1",
+                )
+                .bind(job_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("mark disabled channel job done failed".into()))?;
+                continue;
+            }
 
             results.push(ClaimedDeliveryJob {
                 job_id,
