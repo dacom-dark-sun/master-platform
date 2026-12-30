@@ -9,6 +9,272 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/admin/audit-log": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "admin_list_audit_log",
+        "responses": {
+          "200": {
+            "description": "Неизменяемый журнал аудита операций (без ПДн)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogListResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Только для оператора платформы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/jobs": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "admin_jobs_health",
+        "responses": {
+          "200": {
+            "description": "Состояние фоновой очереди доставки jobs (без ПДн)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobsHealthResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Только для оператора платформы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/masters/{id}/moderate": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "admin_moderate_master",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор мастера",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModerateMasterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ограничения мастера обновлены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModeratedMasterDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Только для оператора платформы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Мастер не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reports": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "admin_list_reports",
+        "responses": {
+          "200": {
+            "description": "Список жалоб для оператора платформы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbuseReportListResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Только для оператора платформы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reports/{id}/resolve": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "admin_resolve_report",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор жалобы",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveAbuseReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Решение по жалобе зафиксировано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbuseReportDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Только для оператора платформы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Жалоба не найдена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}/anonymize": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "admin_anonymize_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор пользователя",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Персональные данные удалены и обезличены по 152-ФЗ РФ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnonymizeUserResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Только для оператора платформы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Пользователь не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/consents": {
       "post": {
         "tags": [
@@ -48,6 +314,46 @@
           },
           "422": {
             "description": "Неизвестный тип согласия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/delete-account": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "self_delete_account",
+        "responses": {
+          "200": {
+            "description": "Персональные данные удалены и обезличены по 152-ФЗ РФ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnonymizeUserResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недоступно для оператора или API-токена",
             "content": {
               "application/json": {
                 "schema": {
@@ -886,6 +1192,56 @@
         }
       }
     },
+    "/api/v1/client/reports": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "create_abuse_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAbuseReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Жалоба отправлена оператору",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbuseReportDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Мастер не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка валидации",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events/stream": {
       "get": {
         "tags": [
@@ -972,6 +1328,119 @@
           },
           "429": {
             "description": "Достигнут недельный антиспам-лимит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/api-tokens": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "list_master_api_tokens",
+        "responses": {
+          "200": {
+            "description": "Список API-токенов мастера без секретов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenListResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Доступно только в веб-сессии мастера",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "create_master_api_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "API-токен выпущен (секрет показывается один раз)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiTokenResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Запрещённое разрешение или вызов по API-токену",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка валидации",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/api-tokens/{id}": {
+      "delete": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "revoke_master_api_token",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Идентификатор API-токена",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "API-токен отозван"
+          },
+          "403": {
+            "description": "Чужой токен или вызов по API-токену",
             "content": {
               "application/json": {
                 "schema": {
@@ -2525,6 +2994,106 @@
   },
   "components": {
     "schemas": {
+      "AbuseReportDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "reporter_user_id",
+          "target_master_id",
+          "target_master_slug",
+          "target_master_name",
+          "target_master_blocked",
+          "target_master_broadcasts_blocked",
+          "reason",
+          "details",
+          "status",
+          "resolution_note",
+          "created_at"
+        ],
+        "properties": {
+          "announcement_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "details": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reporter_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "resolution_note": {
+            "type": "string"
+          },
+          "resolved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "resolved_by_user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "target_master_blocked": {
+            "type": "boolean"
+          },
+          "target_master_broadcasts_blocked": {
+            "type": "boolean"
+          },
+          "target_master_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_master_name": {
+            "type": "string"
+          },
+          "target_master_slug": {
+            "type": "string"
+          }
+        }
+      },
+      "AbuseReportListResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AbuseReportDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "AdjustBonusRequest": {
         "type": "object",
         "required": [
@@ -2616,6 +3185,43 @@
           }
         }
       },
+      "AnonymizeUserResponse": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "anonymized_clients_count",
+          "anonymized_orders_count",
+          "revoked_sessions_count",
+          "revoked_tokens_count",
+          "completed_at"
+        ],
+        "properties": {
+          "anonymized_clients_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "anonymized_orders_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revoked_sessions_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revoked_tokens_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "ApiErrorBody": {
         "type": "object",
         "required": [
@@ -2639,6 +3245,143 @@
         "properties": {
           "error": {
             "$ref": "#/components/schemas/ApiErrorBody"
+          }
+        }
+      },
+      "ApiTokenDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "scopes",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ApiTokenListResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "allowed_scopes"
+        ],
+        "properties": {
+          "allowed_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenDto"
+            }
+          }
+        }
+      },
+      "AuditLogEntryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "target_type",
+          "outcome",
+          "created_at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "actor_user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "api_token_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target_type": {
+            "type": "string"
+          }
+        }
+      },
+      "AuditLogListResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditLogEntryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -3087,6 +3830,33 @@
           }
         }
       },
+      "CreateAbuseReportRequest": {
+        "type": "object",
+        "required": [
+          "target_master_id",
+          "reason",
+          "details"
+        ],
+        "properties": {
+          "announcement_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "details": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "target_master_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "CreateAnnouncementRequest": {
         "type": "object",
         "required": [
@@ -3112,6 +3882,24 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "CreateApiTokenRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -3214,6 +4002,58 @@
           }
         }
       },
+      "CreatedApiTokenResponse": {
+        "type": "object",
+        "required": [
+          "token",
+          "raw_token"
+        ],
+        "properties": {
+          "raw_token": {
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/ApiTokenDto"
+          }
+        }
+      },
+      "FailedJobDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "job_type",
+          "attempts",
+          "max_attempts",
+          "updated_at"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "job_type": {
+            "type": "string"
+          },
+          "last_error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "HealthResponse": {
         "type": "object",
         "required": [
@@ -3230,6 +4070,40 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "JobsHealthResponse": {
+        "type": "object",
+        "required": [
+          "pending",
+          "processing",
+          "done",
+          "failed",
+          "recent_failed"
+        ],
+        "properties": {
+          "done": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "processing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "recent_failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailedJobDto"
+            }
           }
         }
       },
@@ -3545,6 +4419,54 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ModerateMasterRequest": {
+        "type": "object",
+        "properties": {
+          "is_blocked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_broadcasts_blocked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "ModeratedMasterDto": {
+        "type": "object",
+        "required": [
+          "master_id",
+          "slug",
+          "display_name",
+          "is_blocked",
+          "is_broadcasts_blocked"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "is_blocked": {
+            "type": "boolean"
+          },
+          "is_broadcasts_blocked": {
+            "type": "boolean"
+          },
+          "master_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
           }
         }
       },
@@ -4110,6 +5032,26 @@
           }
         }
       },
+      "ResolveAbuseReportRequest": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "block_broadcasts": {
+            "type": "boolean"
+          },
+          "block_storefront": {
+            "type": "boolean"
+          },
+          "resolution_note": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
       "SandboxLoginRequest": {
         "type": "object",
         "required": [
@@ -4124,6 +5066,12 @@
           },
           "email": {
             "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

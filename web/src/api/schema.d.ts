@@ -4,6 +4,102 @@
  */
 
 export interface paths {
+    "/api/v1/admin/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["admin_list_audit_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["admin_jobs_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/masters/{id}/moderate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["admin_moderate_master"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["admin_list_reports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reports/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["admin_resolve_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/anonymize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["admin_anonymize_user"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/consents": {
         parameters: {
             query?: never;
@@ -14,6 +110,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["record_consent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/delete-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["self_delete_account"];
         delete?: never;
         options?: never;
         head?: never;
@@ -292,6 +404,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/client/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_abuse_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/stream": {
         parameters: {
             query?: never;
@@ -319,6 +447,38 @@ export interface paths {
         put?: never;
         post: operations["create_master_announcement"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/api-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_master_api_tokens"];
+        put?: never;
+        post: operations["create_master_api_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/api-tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revoke_master_api_token"];
         options?: never;
         head?: never;
         patch?: never;
@@ -792,6 +952,34 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AbuseReportDto: {
+            /** Format: uuid */
+            announcement_id?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            details: string;
+            /** Format: uuid */
+            id: string;
+            reason: string;
+            /** Format: uuid */
+            reporter_user_id: string;
+            resolution_note: string;
+            /** Format: date-time */
+            resolved_at?: string | null;
+            /** Format: uuid */
+            resolved_by_user_id?: string | null;
+            status: string;
+            target_master_blocked: boolean;
+            target_master_broadcasts_blocked: boolean;
+            /** Format: uuid */
+            target_master_id: string;
+            target_master_name: string;
+            target_master_slug: string;
+        };
+        AbuseReportListResponse: {
+            items: components["schemas"]["AbuseReportDto"][];
+            next_cursor?: string | null;
+        };
         AdjustBonusRequest: {
             /** Format: int32 */
             delta_points: number;
@@ -822,12 +1010,62 @@ export interface components {
             /** Format: int32 */
             weekly_limit: number;
         };
+        AnonymizeUserResponse: {
+            /** Format: int64 */
+            anonymized_clients_count: number;
+            /** Format: int64 */
+            anonymized_orders_count: number;
+            /** Format: date-time */
+            completed_at: string;
+            /** Format: int64 */
+            revoked_sessions_count: number;
+            /** Format: int64 */
+            revoked_tokens_count: number;
+            /** Format: uuid */
+            user_id: string;
+        };
         ApiErrorBody: {
             code: string;
             message: string;
         };
         ApiErrorResponse: {
             error: components["schemas"]["ApiErrorBody"];
+        };
+        ApiTokenDto: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            name: string;
+            prefix: string;
+            /** Format: date-time */
+            revoked_at?: string | null;
+            scopes: string[];
+        };
+        ApiTokenListResponse: {
+            allowed_scopes: string[];
+            items: components["schemas"]["ApiTokenDto"][];
+        };
+        AuditLogEntryDto: {
+            action: string;
+            /** Format: uuid */
+            actor_user_id?: string | null;
+            /** Format: uuid */
+            api_token_id?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            outcome: string;
+            /** Format: uuid */
+            target_id?: string | null;
+            target_type: string;
+        };
+        AuditLogListResponse: {
+            items: components["schemas"]["AuditLogEntryDto"][];
+            next_cursor?: string | null;
         };
         AuthMeResponse: {
             consents: components["schemas"]["ConsentRecordDto"][];
@@ -964,12 +1202,24 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        CreateAbuseReportRequest: {
+            /** Format: uuid */
+            announcement_id?: string | null;
+            details: string;
+            reason: string;
+            /** Format: uuid */
+            target_master_id: string;
+        };
         CreateAnnouncementRequest: {
             body: string;
             idempotency_key?: string | null;
             /** Format: uuid */
             target_qr_id?: string | null;
             title: string;
+        };
+        CreateApiTokenRequest: {
+            name: string;
+            scopes: string[];
         };
         CreateMasterClientRequest: {
             display_name: string;
@@ -998,10 +1248,37 @@ export interface components {
             /** Format: int32 */
             welcome_bonus_points?: number;
         };
+        CreatedApiTokenResponse: {
+            raw_token: string;
+            token: components["schemas"]["ApiTokenDto"];
+        };
+        FailedJobDto: {
+            /** Format: int32 */
+            attempts: number;
+            /** Format: uuid */
+            id: string;
+            job_type: string;
+            last_error_code?: string | null;
+            /** Format: int32 */
+            max_attempts: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
         HealthResponse: {
             database: string;
             status: string;
             version: string;
+        };
+        JobsHealthResponse: {
+            /** Format: int64 */
+            done: number;
+            /** Format: int64 */
+            failed: number;
+            /** Format: int64 */
+            pending: number;
+            /** Format: int64 */
+            processing: number;
+            recent_failed: components["schemas"]["FailedJobDto"][];
         };
         MarkPaidRequest: {
             receipt_url?: string | null;
@@ -1085,6 +1362,19 @@ export interface components {
             chat_id?: string | null;
             payload?: string | null;
             text?: string | null;
+        };
+        ModerateMasterRequest: {
+            is_blocked?: boolean | null;
+            is_broadcasts_blocked?: boolean | null;
+            note?: string;
+        };
+        ModeratedMasterDto: {
+            display_name: string;
+            is_blocked: boolean;
+            is_broadcasts_blocked: boolean;
+            /** Format: uuid */
+            master_id: string;
+            slug: string;
         };
         NotificationChannelDto: {
             channel_type: string;
@@ -1238,9 +1528,16 @@ export interface components {
             expires_in_seconds: number;
             sandbox_code?: string | null;
         };
+        ResolveAbuseReportRequest: {
+            block_broadcasts?: boolean;
+            block_storefront?: boolean;
+            resolution_note?: string;
+            status: string;
+        };
         SandboxLoginRequest: {
             display_name?: string | null;
             email: string;
+            role?: string | null;
         };
         StartBindChannelResponse: {
             bot_handle: string;
@@ -1373,6 +1670,224 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    admin_list_audit_log: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Неизменяемый журнал аудита операций (без ПДн) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogListResponse"];
+                };
+            };
+            /** @description Только для оператора платформы */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_jobs_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Состояние фоновой очереди доставки jobs (без ПДн) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobsHealthResponse"];
+                };
+            };
+            /** @description Только для оператора платформы */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_moderate_master: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор мастера */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModerateMasterRequest"];
+            };
+        };
+        responses: {
+            /** @description Ограничения мастера обновлены */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModeratedMasterDto"];
+                };
+            };
+            /** @description Только для оператора платформы */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Мастер не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_list_reports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Список жалоб для оператора платформы */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbuseReportListResponse"];
+                };
+            };
+            /** @description Только для оператора платформы */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_resolve_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор жалобы */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveAbuseReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Решение по жалобе зафиксировано */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbuseReportDto"];
+                };
+            };
+            /** @description Только для оператора платформы */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Жалоба не найдена */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_anonymize_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор пользователя */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Персональные данные удалены и обезличены по 152-ФЗ РФ */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnonymizeUserResponse"];
+                };
+            };
+            /** @description Только для оператора платформы */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Пользователь не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
     record_consent: {
         parameters: {
             query?: never;
@@ -1406,6 +1921,44 @@ export interface operations {
             };
             /** @description Неизвестный тип согласия */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    self_delete_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Персональные данные удалены и обезличены по 152-ФЗ РФ */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnonymizeUserResponse"];
+                };
+            };
+            /** @description Требуется авторизация */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Недоступно для оператора или API-токена */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2076,6 +2629,48 @@ export interface operations {
             };
         };
     };
+    create_abuse_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAbuseReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Жалоба отправлена оператору */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbuseReportDto"];
+                };
+            };
+            /** @description Мастер не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Ошибка валидации */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
     events_stream: {
         parameters: {
             query?: never;
@@ -2165,6 +2760,107 @@ export interface operations {
             };
             /** @description Достигнут недельный антиспам-лимит */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    list_master_api_tokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Список API-токенов мастера без секретов */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenListResponse"];
+                };
+            };
+            /** @description Доступно только в веб-сессии мастера */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    create_master_api_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateApiTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description API-токен выпущен (секрет показывается один раз) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiTokenResponse"];
+                };
+            };
+            /** @description Запрещённое разрешение или вызов по API-токену */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Ошибка валидации */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    revoke_master_api_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор API-токена */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description API-токен отозван */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Чужой токен или вызов по API-токену */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
