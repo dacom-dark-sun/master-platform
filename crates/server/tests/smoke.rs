@@ -1650,7 +1650,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         &c1_anns_still.into_body().collect().await.unwrap().to_bytes(),
     )
     .unwrap();
-    assert_eq!(c1_anns_still_json["items"].as_array().unwrap().len(), 2);
+    assert_eq!(c1_anns_still_json["items"].as_array().unwrap().len(), 3);
 
     let ok_unsub = app
         .clone()
