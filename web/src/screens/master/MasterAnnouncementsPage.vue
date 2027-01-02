@@ -663,11 +663,11 @@
           </div>
 
           <!-- Сегмент по QR для клиентской рассылки -->
-          <label v-if="form.publishToClients && qrStore.items.length > 0" class="field">
+          <label v-if="form.publishToClients && qrStore.qrCodes.length > 0" class="field">
             <span class="field-label">Аудитория клиентов</span>
             <select v-model="form.targetQrId" class="input select-input">
               <option value="">Все клиенты мастерской</option>
-              <option v-for="qr in qrStore.items" :key="qr.id" :value="qr.id">
+              <option v-for="qr in qrStore.qrCodes" :key="qr.id" :value="qr.id">
                 Только с QR «{{ qr.label }}»
               </option>
             </select>
