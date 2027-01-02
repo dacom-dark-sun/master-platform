@@ -950,7 +950,9 @@
                     <span>{{ step.link.label }}</span>
                     <AppIcon name="external" :size="13" />
                   </a>
-                  <code v-if="step.code" class="sg-code num">{{ step.code }}</code>
+                  <code v-if="step.code" class="sg-code num">
+                    <template v-for="(seg, sIdx) in splitCodeSegments(step.code)" :key="sIdx">{{ seg }}<wbr /></template>
+                  </code>
                 </div>
               </li>
             </ol>
@@ -1380,6 +1382,10 @@ const PLATFORM_GUIDES: Record<SocialPlatformType, PlatformGuide> = {
 };
 
 const activePlatformGuide = computed(() => PLATFORM_GUIDES[connectForm.platform]);
+
+function splitCodeSegments(code: string): string[] {
+  return code.split(/(?<=[/?])/);
+}
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -2982,6 +2988,7 @@ onMounted(async () => {
   font-weight: 600;
   color: var(--info);
   background: var(--info-tint);
+  border: 1px solid color-mix(in srgb, var(--info) 18%, transparent);
   padding: 8px 10px;
   border-radius: var(--r-s);
   line-height: 1.45;
@@ -3037,10 +3044,10 @@ onMounted(async () => {
   align-items: center;
   align-self: flex-start;
   gap: 5px;
-  min-height: 36px;
-  padding: 4px 0;
+  min-height: 44px;
+  padding: 0;
   font-size: 13px;
-  color: var(--jade-ink);
+  color: var(--info);
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -3054,10 +3061,11 @@ onMounted(async () => {
   background: var(--surface);
   color: var(--ink);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.45;
-  white-space: nowrap;
-  overflow-x: auto;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
   user-select: all;
 }
 
