@@ -93,7 +93,7 @@ pub fn parse_mp4_meta(head: &[u8]) -> Mp4Meta {
                     head[off + 7],
                 ]);
                 if timescale > 0 && duration > 0 {
-                    meta.duration_sec = Some((duration / timescale) as i32);
+                    meta.duration_sec = Some((duration / timescale).min(i32::MAX as u32) as i32);
                 }
             }
         }
@@ -564,21 +564,41 @@ pub struct CreateSocialPostInput {
 impl CreateSocialPostInput {
     pub fn validate(&self, now: DateTime<Utc>) -> Result<(String, String, Option<String>), DomainError> {
         let title = self.title.trim();
-        if title.chars().count() < 2 || title.chars().count() > 140 {
-            return Err(DomainError::Validation(
-                "Заголовок публикации должен содержать от 2 до 140 символов".into(),
-            ));
-        }
         let body = self.body.trim();
-        if body.is_empty() && self.media_ids.is_empty() {
-            return Err(DomainError::Validation(
-                "Добавьте текст публикации или хотя бы один медиафайл".into(),
-            ));
-        }
-        if body.chars().count() > 4096 {
-            return Err(DomainError::Validation(
-                "Текст публикации не должен превышать 4096 символов".into(),
-            ));
+
+        if self.publish_to_clients {
+            // Строгий паритет с E07 (CreateAnnouncementInput::validate), чтобы фоновая рассылка не падала на валидации.
+            if title.chars().count() < 3 || title.chars().count() > 120 {
+                return Err(DomainError::Validation(
+                    "Для рассылки клиентам заголовок должен содержать от 3 до 120 символов".into(),
+                ));
+            }
+            if title.chars().any(char::is_control) {
+                return Err(DomainError::Validation(
+                    "Заголовок не должен содержать управляющие символы".into(),
+                ));
+            }
+            if body.chars().count() < 5 || body.chars().count() > 2000 {
+                return Err(DomainError::Validation(
+                    "Для рассылки клиентам текст должен содержать от 5 до 2000 символов".into(),
+                ));
+            }
+        } else {
+            if title.chars().count() < 2 || title.chars().count() > 140 {
+                return Err(DomainError::Validation(
+                    "Заголовок публикации должен содержать от 2 до 140 символов".into(),
+                ));
+            }
+            if body.is_empty() && self.media_ids.is_empty() {
+                return Err(DomainError::Validation(
+                    "Добавьте текст публикации или хотя бы один медиафайл".into(),
+                ));
+            }
+            if body.chars().count() > 4096 {
+                return Err(DomainError::Validation(
+                    "Текст публикации не должен превышать 4096 символов".into(),
+                ));
+            }
         }
         if self.media_ids.len() > MAX_SOCIAL_MEDIA_PER_POST {
             return Err(DomainError::Validation(format!(
@@ -612,12 +632,15 @@ impl CreateSocialPostInput {
                 }
             }
         }
-        let norm_key = self
-            .idempotency_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| s.chars().take(128).collect::<String>());
+        let norm_key = match self.idempotency_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(k) if k.chars().count() > 128 => {
+                return Err(DomainError::Validation(
+                    "Ключ идемпотентности не должен превышать 128 символов".into(),
+                ));
+            }
+            Some(k) => Some(k.to_string()),
+            None => None,
+        };
         Ok((title.to_string(), body.to_string(), norm_key))
     }
 }

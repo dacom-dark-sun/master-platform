@@ -701,11 +701,56 @@ impl OperatorRepoPort for PgOperatorRepo {
             .await
             .map_err(|_| DomainError::Internal("anonymize social posts failed".into()))?;
 
-            sqlx::query("UPDATE social_media_assets SET expires_at = now() WHERE master_id = $1 AND deleted_at IS NULL")
-                .bind(mid)
+            sqlx::query(
+                r#"
+                UPDATE jobs
+                SET status = 'done', last_error_code = 'USER_ANONYMIZED', updated_at = now()
+                WHERE job_type IN ('publish_social_post', 'poll_ig_container')
+                  AND status = 'pending'
+                  AND payload->>'master_id' = $1
+                "#,
+            )
+            .bind(mid.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("cancel master social jobs failed".into()))?;
+
+            // Атомарно помечаем social_media_assets удалёнными и ставим durable outbox purge_social_media в jobs.
+            let purged_social_rows = sqlx::query(
+                r#"
+                UPDATE social_media_assets
+                SET deleted_at = now(), expires_at = now()
+                WHERE master_id = $1 AND deleted_at IS NULL
+                RETURNING id, s3_key, public_url
+                "#,
+            )
+            .bind(mid)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("expire social media assets failed".into()))?;
+
+            for sr in purged_social_rows {
+                let asset_id: Uuid = sr.get("id");
+                let s3_key: String = sr.get("s3_key");
+                let public_url: String = sr.get("public_url");
+                sqlx::query(
+                    r#"
+                    INSERT INTO jobs (id, job_type, status, run_at, attempts, max_attempts, dedup_key, payload)
+                    VALUES ($1, 'purge_social_media', 'pending', now(), 0, 5, $2, $3)
+                    ON CONFLICT (dedup_key) DO NOTHING
+                    "#,
+                )
+                .bind(Uuid::now_v7())
+                .bind(format!("purge-social-media:{asset_id}"))
+                .bind(json!({
+                    "asset_id": asset_id,
+                    "s3_key": s3_key,
+                    "public_url": public_url
+                }))
                 .execute(&mut *tx)
                 .await
-                .map_err(|_| DomainError::Internal("expire social media assets failed".into()))?;
+                .map_err(|_| DomainError::Internal("enqueue 152fz social media purge failed".into()))?;
+            }
 
             sqlx::query("DELETE FROM media_assets WHERE master_id = $1")
                 .bind(mid)

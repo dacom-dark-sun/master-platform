@@ -4,7 +4,7 @@
       <div class="ph-copy">
         <h1 class="page-title">Анонсы и контент-план</h1>
         <p class="page-sub">
-          Публикуйте новости клиентам мастерской и в соцсети из одного окна. Планируйте до&nbsp;14&nbsp;дней вперёд — медиа буфера удаляются сразу после публикации.
+          Публикуйте новости клиентам мастерской и в соцсети из одного окна. Планируйте до&nbsp;14&nbsp;дней вперёд — временные файлы удаляются сразу после выхода поста.
         </p>
       </div>
       <div class="ph-actions">
@@ -324,12 +324,12 @@
       <template v-else>
         <section class="card buffer-banner">
           <div class="bb-copy">
-            <span class="bb-title">Временный S3-буфер медиа (до 14 дней)</span>
+            <span class="bb-title">Временное хранилище файлов (до 14 дней)</span>
             <p class="bb-desc">
               {{
                 social.externalS3Configured
-                  ? 'Зарубежный S3-буфер (R2) подключён: файлы загружаются напрямую и удаляются сразу после доставки во все площадки.'
-                  : 'Работает встроенный буфер сервера (для Instagram потребуется зарубежный S3-бакет R2 в настройках сервера).'
+                  ? 'Внешнее хранилище подключено: фото и видео загружаются напрямую и удаляются сразу после выхода поста во всех каналах.'
+                  : 'Работает встроенное хранилище сервера. Для публикации в Instagram администратор подключает внешнее хранилище.'
               }}
             </p>
           </div>
@@ -337,7 +337,7 @@
             :tone="social.externalS3Configured ? 'jade' : 'warn'"
             :shape="social.externalS3Configured ? 'check' : 'dot'"
           >
-            {{ social.externalS3Configured ? 'Внешний S3 активен' : 'Локальный буфер' }}
+            {{ social.externalS3Configured ? 'Внешнее активно' : 'Встроенное' }}
           </StatusBadge>
         </section>
 
@@ -407,8 +407,8 @@
             v-model.trim="form.title"
             data-testid="announcement-title-input"
             type="text"
-            minlength="2"
-            maxlength="140"
+            :minlength="form.publishToClients ? 3 : 2"
+            :maxlength="form.publishToClients ? 120 : 140"
             required
             placeholder="Свежий обжиг: кружки и чайники"
             class="input"
@@ -924,7 +924,7 @@ const filteredPosts = computed(() => {
 });
 
 const effectiveCharLimit = computed(() => {
-  let limit = 4096;
+  let limit = form.publishToClients ? 2000 : 4096;
   const hasMedia = attachedMedia.value.length > 0;
   for (const acc of social.accounts) {
     if (!selectedAccountIds.value.includes(acc.id)) continue;
@@ -1430,7 +1430,8 @@ onMounted(async () => {
   font-size: 14px;
   color: var(--ink-2);
   line-height: 1.5;
-  max-width: 60ch;
+  max-width: 62ch;
+  text-wrap: balance;
 }
 
 .sub-heading {
@@ -1456,7 +1457,7 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 14px;
   border-radius: var(--r-s);
   font-size: 13.5px;
@@ -1489,6 +1490,12 @@ onMounted(async () => {
   gap: 12px;
 }
 
+@media (max-width: 479px) {
+  .calendar-card {
+    padding: 14px 12px;
+  }
+}
+
 .cal-head {
   display: flex;
   align-items: center;
@@ -1506,17 +1513,23 @@ onMounted(async () => {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--jade-ink);
-  min-height: 32px;
-  padding: 0 8px;
+  min-height: 44px;
+  padding: 0 10px;
 }
 
 .cal-strip {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 6px;
+  gap: 4px;
 }
 
-@media (min-width: 720px) {
+@media (min-width: 480px) {
+  .cal-strip {
+    gap: 6px;
+  }
+}
+
+@media (min-width: 960px) {
   .cal-strip {
     grid-template-columns: repeat(14, minmax(0, 1fr));
   }
@@ -1528,8 +1541,9 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
   gap: 2px;
+  min-width: 44px;
   min-height: 58px;
-  padding: 6px 4px;
+  padding: 6px 2px;
   border-radius: var(--r-s);
   border: 1px solid var(--border);
   background: var(--surface-muted);
@@ -1702,10 +1716,12 @@ onMounted(async () => {
 }
 
 .media-thumb {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 45px;
   border-radius: 6px;
+  border: 1px solid var(--border);
   object-fit: cover;
+  object-position: top;
 }
 
 .media-meta {
@@ -1728,6 +1744,11 @@ onMounted(async () => {
   padding: 10px 12px;
   border-radius: var(--r-m);
   background: var(--surface-muted);
+}
+
+.target-pill :deep(.tone-neutral) {
+  background: var(--surface);
+  border: 1px solid var(--border);
 }
 
 .tp-copy {
@@ -1875,7 +1896,7 @@ onMounted(async () => {
 .ch-platform {
   font-size: 12px;
   font-weight: 600;
-  color: var(--jade-ink);
+  color: var(--ink-3);
 }
 
 .ch-name {
@@ -2178,7 +2199,7 @@ onMounted(async () => {
   padding: 12px;
   border-radius: var(--r-s);
   border: 1px solid var(--border);
-  background: var(--surface-2);
+  background: var(--surface-muted);
 }
 
 .load-more-row {

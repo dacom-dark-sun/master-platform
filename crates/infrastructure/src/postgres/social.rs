@@ -248,7 +248,28 @@ impl PgSocialRepo {
         .await
         .map_err(|_| DomainError::Internal("load target statuses failed".into()))?;
 
-        let clients_pending = publish_to_clients && client_announcement_id.is_none();
+        let has_failed_client_job: bool = if publish_to_clients && client_announcement_id.is_none() {
+            sqlx::query_scalar(
+                r#"
+                SELECT EXISTS (
+                    SELECT 1 FROM jobs
+                    WHERE job_type = 'publish_social_post'
+                      AND status = 'failed'
+                      AND payload->>'post_id' = $1
+                      AND (payload->'target_id' IS NULL OR payload->>'target_id' = 'null')
+                )
+                "#,
+            )
+            .bind(post_id.to_string())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(|_| DomainError::Internal("check failed client broadcast job failed".into()))?
+        } else {
+            false
+        };
+
+        let clients_failed = publish_to_clients && client_announcement_id.is_none() && has_failed_client_job;
+        let clients_pending = publish_to_clients && client_announcement_id.is_none() && !clients_failed;
         let any_active = clients_pending
             || target_statuses.iter().any(|s| {
                 matches!(s.as_str(), "scheduled" | "publishing" | "awaiting_container")
@@ -256,7 +277,7 @@ impl PgSocialRepo {
 
         let any_published = (publish_to_clients && client_announcement_id.is_some())
             || target_statuses.iter().any(|s| s == "published");
-        let any_failed = target_statuses.iter().any(|s| s == "failed");
+        let any_failed = clients_failed || target_statuses.iter().any(|s| s == "failed");
 
         let new_status = if any_active {
             "publishing"
@@ -457,6 +478,15 @@ impl SocialRepoPort for PgSocialRepo {
             .map_err(|_| DomainError::Internal("cancel deleted account jobs failed".into()))?;
         }
 
+        let affected_post_ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT post_id FROM social_post_targets WHERE social_account_id = $1 AND master_id = $2",
+        )
+        .bind(account_id)
+        .bind(master_id.0)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("list affected social posts failed".into()))?;
+
         let res = sqlx::query(
             "DELETE FROM social_accounts WHERE id = $1 AND master_id = $2",
         )
@@ -465,6 +495,21 @@ impl SocialRepoPort for PgSocialRepo {
         .execute(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("delete social account failed".into()))?;
+
+        // Пересчитываем статус затронутых запланированных/публикующихся постов после каскадного удаления целей.
+        for pid in affected_post_ids {
+            let st: Option<String> = sqlx::query_scalar(
+                "SELECT status FROM social_posts WHERE id = $1 AND master_id = $2",
+            )
+            .bind(pid)
+            .bind(master_id.0)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("check affected post status failed".into()))?;
+            if matches!(st.as_deref(), Some("scheduled" | "publishing")) {
+                Self::recompute_post_status_and_enqueue_purge(&mut tx, pid).await?;
+            }
+        }
 
         tx.commit()
             .await
@@ -922,10 +967,11 @@ impl SocialRepoPort for PgSocialRepo {
             }
         }
 
-        // Проверяем принадлежность всех медиафайлов этому мастеру
+        // Проверяем принадлежность всех медиафайлов этому мастеру под FOR SHARE,
+        // исключая параллельное удаление ассета фоновой очисткой или отменой.
         for mid in &input.media_ids {
             let owned: Option<bool> = sqlx::query_scalar(
-                "SELECT is_uploaded FROM social_media_assets WHERE id = $1 AND master_id = $2 AND deleted_at IS NULL",
+                "SELECT is_uploaded FROM social_media_assets WHERE id = $1 AND master_id = $2 AND deleted_at IS NULL FOR SHARE",
             )
             .bind(mid)
             .bind(master_id.0)
@@ -991,7 +1037,12 @@ impl SocialRepoPort for PgSocialRepo {
                     platform.as_str()
                 )));
             }
-            let effective_text = t.caption_override.as_deref().unwrap_or(body);
+            let effective_text = t
+                .caption_override
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(body);
             let max_chars = platform.max_caption_chars(has_media);
             if effective_text.chars().count() > max_chars {
                 return Err(DomainError::Validation(format!(
@@ -1284,15 +1335,33 @@ impl SocialRepoPort for PgSocialRepo {
             ));
         }
 
-        if new_title.chars().count() < 2 || new_title.chars().count() > 140 {
-            return Err(DomainError::Validation(
-                "Заголовок публикации должен содержать от 2 до 140 символов".into(),
-            ));
-        }
-        if new_body.chars().count() > 4096 {
-            return Err(DomainError::Validation(
-                "Текст публикации не должен превышать 4096 символов".into(),
-            ));
+        if publish_to_clients {
+            if new_title.chars().count() < 3 || new_title.chars().count() > 120 {
+                return Err(DomainError::Validation(
+                    "Для рассылки клиентам заголовок должен содержать от 3 до 120 символов".into(),
+                ));
+            }
+            if new_title.chars().any(char::is_control) {
+                return Err(DomainError::Validation(
+                    "Заголовок не должен содержать управляющие символы".into(),
+                ));
+            }
+            if new_body.chars().count() < 5 || new_body.chars().count() > 2000 {
+                return Err(DomainError::Validation(
+                    "Для рассылки клиентам текст должен содержать от 5 до 2000 символов".into(),
+                ));
+            }
+        } else {
+            if new_title.chars().count() < 2 || new_title.chars().count() > 140 {
+                return Err(DomainError::Validation(
+                    "Заголовок публикации должен содержать от 2 до 140 символов".into(),
+                ));
+            }
+            if new_body.chars().count() > 4096 {
+                return Err(DomainError::Validation(
+                    "Текст публикации не должен превышать 4096 символов".into(),
+                ));
+            }
         }
 
         let existing_media_json: serde_json::Value = row.get("media_ids");
@@ -1304,7 +1373,7 @@ impl SocialRepoPort for PgSocialRepo {
             }
             for mid in mids {
                 let ok: Option<bool> = sqlx::query_scalar(
-                    "SELECT is_uploaded FROM social_media_assets WHERE id = $1 AND master_id = $2 AND deleted_at IS NULL",
+                    "SELECT is_uploaded FROM social_media_assets WHERE id = $1 AND master_id = $2 AND deleted_at IS NULL FOR SHARE",
                 )
                 .bind(mid)
                 .bind(master_id.0)
@@ -1345,7 +1414,11 @@ impl SocialRepoPort for PgSocialRepo {
             let platform = SocialPlatform::parse(tr.get::<String, _>("platform").as_str())?;
             let kind = SocialPostKind::parse(tr.get::<String, _>("post_kind").as_str())?;
             let cap_ov: Option<String> = tr.get("caption_override");
-            let effective_text = cap_ov.as_deref().unwrap_or(new_body.as_str());
+            let effective_text = cap_ov
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(new_body.as_str());
             let max_chars = platform.max_caption_chars(has_media);
             if effective_text.chars().count() > max_chars {
                 return Err(DomainError::Validation(format!(
@@ -1484,7 +1557,7 @@ impl SocialRepoPort for PgSocialRepo {
         .map_err(|_| DomainError::Internal("cancel social_posts failed".into()))?;
 
         sqlx::query(
-            "UPDATE social_post_targets SET status = 'cancelled', updated_at = now() WHERE post_id = $1 AND status IN ('draft', 'scheduled', 'failed')",
+            "UPDATE social_post_targets SET status = 'cancelled', updated_at = now() WHERE post_id = $1 AND status IN ('draft', 'scheduled', 'failed', 'awaiting_container')",
         )
         .bind(post_id)
         .execute(&mut *tx)
@@ -1528,19 +1601,21 @@ impl SocialRepoPort for PgSocialRepo {
             .await
             .map_err(|_| DomainError::Internal("retry social tx failed".into()))?;
 
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM social_posts WHERE id = $1 AND master_id = $2)",
+        let post_row = sqlx::query(
+            "SELECT publish_to_clients, client_announcement_id FROM social_posts WHERE id = $1 AND master_id = $2 FOR UPDATE",
         )
         .bind(post_id)
         .bind(master_id.0)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("check retry post owner failed".into()))?;
-        if !exists {
+        let Some(post_row) = post_row else {
             return Err(DomainError::Forbidden(
                 "Публикация не найдена или принадлежит другой мастерской".into(),
             ));
-        }
+        };
+        let publish_to_clients: bool = post_row.get("publish_to_clients");
+        let client_announcement_id: Option<Uuid> = post_row.get("client_announcement_id");
 
         let failed_targets: Vec<Uuid> = sqlx::query_scalar(
             r#"
@@ -1556,7 +1631,26 @@ impl SocialRepoPort for PgSocialRepo {
         .await
         .map_err(|_| DomainError::Internal("reset failed targets failed".into()))?;
 
-        if failed_targets.is_empty() {
+        let mut retry_clients = false;
+        if publish_to_clients && client_announcement_id.is_none() {
+            let cleared = sqlx::query(
+                r#"
+                UPDATE jobs
+                SET status = 'done', last_error_code = 'RETRIED', updated_at = now()
+                WHERE job_type = 'publish_social_post'
+                  AND status = 'failed'
+                  AND payload->>'post_id' = $1
+                  AND (payload->'target_id' IS NULL OR payload->>'target_id' = 'null')
+                "#,
+            )
+            .bind(post_id.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("reset failed client broadcast job failed".into()))?;
+            retry_clients = cleared.rows_affected() > 0;
+        }
+
+        if failed_targets.is_empty() && !retry_clients {
             return Err(DomainError::Validation(
                 "Нет каналов с ошибкой для повторной отправки".into(),
             ));
@@ -1570,8 +1664,15 @@ impl SocialRepoPort for PgSocialRepo {
         .await
         .map_err(|_| DomainError::Internal("update retry post status failed".into()))?;
 
-        Self::enqueue_jobs_for_post_tx(&mut tx, post_id, master_id, Utc::now(), false, &failed_targets)
-            .await?;
+        Self::enqueue_jobs_for_post_tx(
+            &mut tx,
+            post_id,
+            master_id,
+            Utc::now(),
+            retry_clients,
+            &failed_targets,
+        )
+        .await?;
 
         tx.commit()
             .await
@@ -1715,18 +1816,19 @@ impl SocialRepoPort for PgSocialRepo {
             .await
             .map_err(|_| DomainError::Internal("mark ig container tx failed".into()))?;
 
-        sqlx::query(
+        let post_id: Option<Uuid> = sqlx::query_scalar(
             r#"
             UPDATE social_post_targets
             SET status = 'awaiting_container',
                 external_container_id = $2,
                 updated_at = now()
             WHERE id = $1
+            RETURNING post_id
             "#,
         )
         .bind(target_id)
         .bind(container_id)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("update ig container status failed".into()))?;
 
@@ -1747,6 +1849,10 @@ impl SocialRepoPort for PgSocialRepo {
         .execute(&mut *tx)
         .await
         .map_err(|_| DomainError::Internal("reschedule ig poll job failed".into()))?;
+
+        if let Some(pid) = post_id {
+            Self::recompute_post_status_and_enqueue_purge(&mut tx, pid).await?;
+        }
 
         tx.commit()
             .await

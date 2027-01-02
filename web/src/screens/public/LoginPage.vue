@@ -446,7 +446,6 @@ onMounted(async () => {
 .check-input {
   width: 20px;
   height: 20px;
-  margin-top: 2px;
   accent-color: var(--jade);
   flex-shrink: 0;
 }
