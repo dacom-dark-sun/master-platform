@@ -131,13 +131,20 @@ async fn resolve_meta(state: &AppState, raw_path: &str) -> MetaContext {
         };
     }
 
-    let is_private_route = raw_path == "/login"
+    let is_private_route = raw_path == "/"
+        || raw_path == "/login"
         || raw_path == "/app"
         || raw_path.starts_with("/app/")
         || raw_path.starts_with("/admin");
 
+    let title = if raw_path == "/" || raw_path == "/login" {
+        "Вход — Платформа мастеров"
+    } else {
+        "Платформа мастеров"
+    };
+
     MetaContext {
-        title: "Вход — Платформа мастеров".to_string(),
+        title: title.to_string(),
         description: "Единый аккаунт для вашей витрины мастера и заказов у других мастеров.".to_string(),
         og_image: None,
         robots_noindex: is_private_route,
