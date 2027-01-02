@@ -665,12 +665,17 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
     .getByTestId('announcement-body-input')
     .fill('В субботу с 12:00 достаём из печи новую серию кружек в нефритовой глазури.');
   await page.getByTestId('generate-story-card-btn').click();
-  await expect(page.locator('.attached-item')).toBeVisible();
+  await expect(page.locator('.composer-preview-item')).toBeVisible();
   await page.getByTestId('ig-kind-story').click();
   await page.getByTestId('announcement-submit-btn').click();
   await expect(page.getByText('Свежий обжиг: кружки и чайники').first()).toBeVisible();
+  await expect(page.getByTestId('social-post-media-stage').first()).toBeVisible();
   await captureLightDark(page, 'master-announcements', 390, 844);
   await captureLightDark(page, 'master-announcements', 1280, 860);
+
+  // Проверяем раскрытие деталей по клику на компактную иконку соцсети (Postiz-стиль)
+  await page.getByTestId('channel-icon-btn').nth(1).click();
+  await expect(page.getByTestId('channel-detail-panel')).toBeVisible();
 
   // E07: Клиент открывает /app/client/announcements — видит анонс мастера, снимает скриншоты и отправляет жалобу оператору (E08)
   await clientPage.goto('/app/client/announcements', { waitUntil: 'domcontentloaded' });

@@ -627,6 +627,28 @@ pub async fn upload_master_social_media_fallback(
 }
 
 #[utoipa::path(
+    get,
+    path = "/api/v1/master/social-media/{id}/preview",
+    tag = "social",
+    params(("id" = Uuid, Path, description = "UUID медиафайла из временного хранилища")),
+    responses(
+        (status = 307, description = "Временное перенаправление на предпросмотр файла для мастера"),
+        (status = 403, description = "Чужой медиафайл или недостаточно прав", body = ApiErrorResponse),
+        (status = 404, description = "Временный медиафайл уже удалён после публикации", body = ApiErrorResponse)
+    )
+)]
+pub async fn preview_master_social_media(
+    State(state): State<AppState>,
+    scope: MasterScope,
+    Path(id): Path<Uuid>,
+) -> Result<Redirect, ApiError> {
+    scope.require_scope("social:read")?;
+    let svc = social_svc(&state)?;
+    let url = svc.resolve_master_preview_url(scope.master_id, id).await?;
+    Ok(Redirect::temporary(&url))
+}
+
+#[utoipa::path(
     post,
     path = "/api/v1/master/social-media/{id}/confirm",
     tag = "social",

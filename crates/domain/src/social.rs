@@ -779,6 +779,15 @@ pub trait SocialMediaStoragePort: Send + Sync {
     /// Немедленно удаляет временный файл из S3-буфера (или локального fallback).
     async fn delete_buffer_object(&self, s3_key: &str, public_url: &str) -> Result<(), DomainError>;
 
+    /// Возвращает актуальный HTTPS-URL для доставки во внешние соцсети (публичный URL
+    /// или свежий SigV4 Presigned GET URL для приватного R2-бакета).
+    fn resolve_delivery_url(
+        &self,
+        s3_key: &str,
+        fallback_public_url: &str,
+        expires_secs: u64,
+    ) -> String;
+
     /// Признак того, что настроен внешний S3/R2 (нужно для Instagram).
     fn is_external_s3_configured(&self) -> bool;
 }

@@ -18,7 +18,10 @@ pub struct SocialS3Config {
     pub region: String,
     pub access_key: String,
     pub secret_key: String,
-    pub public_base_url: String,
+    /// Опциональный публичный базовый URL (например, `https://pub-xxx.r2.dev`).
+    /// Если не задан, бакет остаётся полностью приватным, а для доставки и предпросмотра
+    /// генерируются временные SigV4 Presigned GET URL.
+    pub public_base_url: Option<String>,
 }
 
 /// Временный буфер медиа для кросспостинга:
@@ -73,9 +76,10 @@ impl SocialBufferStorage {
             .join("/")
     }
 
-    /// Строит AWS Signature V4 Presigned PUT URL (совместим с Cloudflare R2, MinIO и AWS S3).
-    pub fn build_presigned_put_url(
+    /// Строит AWS Signature V4 Presigned URL (`PUT` или `GET`, совместим с Cloudflare R2, MinIO и AWS S3).
+    pub fn build_presigned_url(
         cfg: &SocialS3Config,
+        method: &str,
         key: &str,
         expires_secs: u64,
     ) -> String {
@@ -123,7 +127,7 @@ impl SocialBufferStorage {
 
         let canonical_headers = format!("host:{host}\n");
         let canonical_request = format!(
-            "PUT\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\nhost\nUNSIGNED-PAYLOAD"
+            "{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\nhost\nUNSIGNED-PAYLOAD"
         );
         let canonical_hash = hex::encode(Sha256::digest(canonical_request.as_bytes()));
         let string_to_sign = format!(
@@ -137,6 +141,99 @@ impl SocialBufferStorage {
         let signature = hex::encode(Self::hmac_sha256(&k_signing, string_to_sign.as_bytes()));
 
         format!("{endpoint}{canonical_uri}?{canonical_query}&X-Amz-Signature={signature}")
+    }
+
+    pub fn build_presigned_put_url(
+        cfg: &SocialS3Config,
+        key: &str,
+        expires_secs: u64,
+    ) -> String {
+        Self::build_presigned_url(cfg, "PUT", key, expires_secs)
+    }
+
+    pub fn build_presigned_get_url(
+        cfg: &SocialS3Config,
+        key: &str,
+        expires_secs: u64,
+    ) -> String {
+        Self::build_presigned_url(cfg, "GET", key, expires_secs)
+    }
+
+    async fn put_s3_object(
+        &self,
+        cfg: &SocialS3Config,
+        key: &str,
+        mime_type: &str,
+        bytes: Vec<u8>,
+    ) -> Result<(), DomainError> {
+        let now = Utc::now();
+        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+        let date_stamp = now.format("%Y%m%d").to_string();
+        let region = if cfg.region.trim().is_empty() {
+            "auto"
+        } else {
+            cfg.region.trim()
+        };
+        let service = "s3";
+
+        let endpoint = cfg.endpoint.trim_end_matches('/');
+        let host = endpoint
+            .strip_prefix("https://")
+            .or_else(|| endpoint.strip_prefix("http://"))
+            .unwrap_or(endpoint)
+            .split('/')
+            .next()
+            .unwrap_or(endpoint);
+
+        let canonical_uri = format!(
+            "/{}/{}",
+            Self::percent_encode_uri_segment(cfg.bucket.trim_matches('/')),
+            Self::percent_encode_path(key.trim_start_matches('/'))
+        );
+        let payload_hash = hex::encode(Sha256::digest(&bytes));
+        let canonical_headers = format!(
+            "content-type:{mime_type}\nhost:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+        );
+        let signed_headers = "content-type;host;x-amz-content-sha256;x-amz-date";
+        let canonical_request = format!(
+            "PUT\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+        );
+        let canonical_hash = hex::encode(Sha256::digest(canonical_request.as_bytes()));
+        let credential_scope = format!("{date_stamp}/{region}/{service}/aws4_request");
+        let string_to_sign = format!(
+            "AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n{canonical_hash}"
+        );
+
+        let k_date = Self::hmac_sha256(format!("AWS4{}", cfg.secret_key).as_bytes(), date_stamp.as_bytes());
+        let k_region = Self::hmac_sha256(&k_date, region.as_bytes());
+        let k_service = Self::hmac_sha256(&k_region, service.as_bytes());
+        let k_signing = Self::hmac_sha256(&k_service, b"aws4_request");
+        let signature = hex::encode(Self::hmac_sha256(&k_signing, string_to_sign.as_bytes()));
+
+        let authorization = format!(
+            "AWS4-HMAC-SHA256 Credential={}/{}, SignedHeaders={}, Signature={}",
+            cfg.access_key, credential_scope, signed_headers, signature
+        );
+
+        let url = format!("{endpoint}{canonical_uri}");
+        let resp = self
+            .http
+            .put(&url)
+            .header("Content-Type", mime_type)
+            .header("x-amz-content-sha256", &payload_hash)
+            .header("x-amz-date", &amz_date)
+            .header("Authorization", authorization)
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|_| DomainError::ServiceUnavailable("Ошибка загрузки файла в облачное хранилище".into()))?;
+
+        if !resp.status().is_success() {
+            return Err(DomainError::ServiceUnavailable(
+                "Облачное хранилище отклонило загрузку файла".into(),
+            ));
+        }
+        Ok(())
     }
 
     async fn delete_s3_object(&self, cfg: &SocialS3Config, key: &str) -> Result<(), DomainError> {
@@ -295,27 +392,37 @@ impl SocialMediaStoragePort for SocialBufferStorage {
         s3_key: &str,
         _mime_type: &str,
     ) -> Result<(String, String, bool), DomainError> {
+        let upload_url = format!("/api/v1/master/social-media/{asset_id}/upload");
         if let Some(cfg) = &self.s3 {
-            let upload_url = Self::build_presigned_put_url(cfg, s3_key, 600);
-            let public_url = format!(
-                "{}/{}",
-                cfg.public_base_url.trim_end_matches('/'),
-                s3_key.trim_start_matches('/')
-            );
-            return Ok((public_url, upload_url, true));
+            // Загружаем через same-origin прокси сервера в R2 (работает без CORS и при любых ограничениях
+            // провайдеров РФ + автоматически парсит размеры MP4). Для предпросмотра используем
+            // авторизованный маршрут /preview, а для соцсетей — свежий Presigned GET или public_base_url.
+            let preview_or_pub = match cfg.public_base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(base) => format!("{}/{}", base.trim_end_matches('/'), s3_key.trim_start_matches('/')),
+                None => format!("/api/v1/master/social-media/{asset_id}/preview"),
+            };
+            return Ok((preview_or_pub, upload_url, false));
         }
         let public_url = format!("{}/api/v1/media/{}", self.public_app_url, asset_id);
-        let upload_url = format!("/api/v1/master/social-media/{asset_id}/upload");
         Ok((public_url, upload_url, false))
     }
 
     async fn store_fallback_bytes(
         &self,
         asset_id: Uuid,
-        _s3_key: &str,
+        s3_key: &str,
         mime_type: &str,
         bytes: Vec<u8>,
     ) -> Result<String, DomainError> {
+        if let Some(cfg) = &self.s3 {
+            self.put_s3_object(cfg, s3_key, mime_type, bytes).await?;
+            let preview_or_pub = match cfg.public_base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(base) => format!("{}/{}", base.trim_end_matches('/'), s3_key.trim_start_matches('/')),
+                None => format!("/api/v1/master/social-media/{asset_id}/preview"),
+            };
+            return Ok(preview_or_pub);
+        }
+
         let size_bytes = bytes.len() as i32;
         sqlx::query(
             r#"
@@ -380,6 +487,26 @@ impl SocialMediaStoragePort for SocialBufferStorage {
         Ok(())
     }
 
+    fn resolve_delivery_url(
+        &self,
+        s3_key: &str,
+        fallback_public_url: &str,
+        expires_secs: u64,
+    ) -> String {
+        if let Some(cfg) = &self.s3 {
+            if let Some(base) = cfg
+                .public_base_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return format!("{}/{}", base.trim_end_matches('/'), s3_key.trim_start_matches('/'));
+            }
+            return Self::build_presigned_get_url(cfg, s3_key, expires_secs);
+        }
+        fallback_public_url.to_string()
+    }
+
     fn is_external_s3_configured(&self) -> bool {
         self.s3.is_some()
     }
@@ -390,26 +517,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generates_valid_sigv4_presigned_put_url() {
+    fn generates_valid_sigv4_presigned_put_and_get_urls() {
         let cfg = SocialS3Config {
             endpoint: "https://acct123.r2.cloudflarestorage.com".into(),
             bucket: "mp-social-buffer".into(),
             region: "auto".into(),
             access_key: "AKIA_TEST".into(),
             secret_key: "SECRET_TEST".into(),
-            public_base_url: "https://media.example.com".into(),
+            public_base_url: None,
         };
-        let url = SocialBufferStorage::build_presigned_put_url(
+        let put_url = SocialBufferStorage::build_presigned_put_url(
             &cfg,
             "tmp-posts/master-1/asset-1.mp4",
             600,
         );
-        assert!(url.starts_with(
+        assert!(put_url.starts_with(
             "https://acct123.r2.cloudflarestorage.com/mp-social-buffer/tmp-posts/master-1/asset-1.mp4?"
         ));
-        assert!(url.contains("X-Amz-Algorithm=AWS4-HMAC-SHA256"));
-        assert!(url.contains("X-Amz-Expires=600"));
-        assert!(url.contains("X-Amz-SignedHeaders=host"));
-        assert!(url.contains("X-Amz-Signature="));
+        assert!(put_url.contains("X-Amz-Algorithm=AWS4-HMAC-SHA256"));
+        assert!(put_url.contains("X-Amz-Expires=600"));
+        assert!(put_url.contains("X-Amz-Signature="));
+
+        let get_url = SocialBufferStorage::build_presigned_get_url(
+            &cfg,
+            "tmp-posts/master-1/asset-1.mp4",
+            3600,
+        );
+        assert!(get_url.contains("X-Amz-Expires=3600"));
+        assert!(get_url.contains("X-Amz-Signature="));
+        assert_ne!(put_url, get_url);
     }
 }

@@ -2276,6 +2276,33 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         .unwrap();
     assert_eq!(up_res.status(), StatusCode::OK);
 
+    // Мастер 1 получает 307 предпросмотр своего медиа, а чужой мастер 2 получает 403
+    let prev_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/master/social-media/{media_id}/preview"))
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(prev_ok.status(), StatusCode::TEMPORARY_REDIRECT);
+
+    let prev_forbidden = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/master/social-media/{media_id}/preview"))
+                .header(header::COOKIE, &m2_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(prev_forbidden.status(), StatusCode::FORBIDDEN);
+
     // Планирование дальше 14 дней отклоняется (422)
     let too_far = (chrono::Utc::now() + chrono::Duration::days(16)).to_rfc3339();
     let far_res = app

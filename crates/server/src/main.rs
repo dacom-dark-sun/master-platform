@@ -94,10 +94,7 @@ async fn main() {
                 region: cfg.social_s3_region.clone(),
                 access_key: access_key.clone(),
                 secret_key: secret_key.clone(),
-                public_base_url: cfg
-                    .social_s3_public_base_url
-                    .clone()
-                    .unwrap_or_else(|| format!("{}/{}", endpoint.trim_end_matches('/'), bucket)),
+                public_base_url: cfg.social_s3_public_base_url.clone(),
             })
         }
         _ => None,

@@ -64,12 +64,13 @@ use crate::http::routes::social::{
     cancel_master_social_post, confirm_master_social_media, connect_master_social_account,
     create_master_social_post, delete_master_social_account, duplicate_master_social_post,
     instagram_oauth_callback, instagram_oauth_start, list_master_social_accounts,
-    list_master_social_posts, presign_master_social_media, retry_master_social_post,
-    update_master_social_post, upload_master_social_media_fallback, ConfirmSocialMediaRequest,
-    ConnectSocialAccountRequest, CreateSocialPostRequest, DuplicateSocialPostRequest,
-    InstagramOAuthStartResponse, PresignSocialMediaRequest, PresignedSocialUploadResponse,
-    SocialAccountDto, SocialAccountListResponse, SocialMediaAssetDto, SocialPostDto,
-    SocialPostListResponse, SocialPostTargetDto, SocialPostTargetRequest, UpdateSocialPostRequest,
+    list_master_social_posts, presign_master_social_media, preview_master_social_media,
+    retry_master_social_post, update_master_social_post, upload_master_social_media_fallback,
+    ConfirmSocialMediaRequest, ConnectSocialAccountRequest, CreateSocialPostRequest,
+    DuplicateSocialPostRequest, InstagramOAuthStartResponse, PresignSocialMediaRequest,
+    PresignedSocialUploadResponse, SocialAccountDto, SocialAccountListResponse,
+    SocialMediaAssetDto, SocialPostDto, SocialPostListResponse, SocialPostTargetDto,
+    SocialPostTargetRequest, UpdateSocialPostRequest,
 };
 use crate::http::routes::sse::events_stream;
 use crate::web_embed;
@@ -205,6 +206,7 @@ pub struct AppState {
         routes::social::delete_master_social_account,
         routes::social::presign_master_social_media,
         routes::social::upload_master_social_media_fallback,
+        routes::social::preview_master_social_media,
         routes::social::confirm_master_social_media,
         routes::social::list_master_social_posts,
         routes::social::create_master_social_post,
@@ -543,6 +545,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/master/social-media/presign",
             post(presign_master_social_media),
+        )
+        .route(
+            "/api/v1/master/social-media/{id}/preview",
+            get(preview_master_social_media),
         )
         .route(
             "/api/v1/master/social-media/{id}/confirm",

@@ -191,11 +191,6 @@ impl SocialService {
                 "Медиафайл не найден или принадлежит другой мастерской".into(),
             ));
         };
-        if self.storage.is_external_s3_configured() {
-            return Err(DomainError::Conflict(
-                "Используйте прямую загрузку по подписанному URL внешнего хранилища".into(),
-            ));
-        }
         if asset.is_uploaded {
             return Err(DomainError::Conflict(
                 "Медиафайл уже загружен и не подлежит перезаписи".into(),
@@ -228,6 +223,28 @@ impl SocialService {
                 duration_sec,
             )
             .await
+    }
+
+    /// Возвращает временную ссылку предпросмотра для самого мастера (307 Redirect на Presigned GET в R2
+    /// или локальный /api/v1/media/{id} при работе без внешнего R2).
+    pub async fn resolve_master_preview_url(
+        &self,
+        master_id: MasterId,
+        asset_id: Uuid,
+    ) -> Result<String, DomainError> {
+        let Some(asset) = self.repo.get_media_asset_for_master(master_id, asset_id).await? else {
+            return Err(DomainError::Forbidden(
+                "Медиафайл не найден или принадлежит другой мастерской".into(),
+            ));
+        };
+        if !asset.is_uploaded || asset.deleted_at.is_some() {
+            return Err(DomainError::NotFound(
+                "Временный медиафайл уже удалён после публикации".into(),
+            ));
+        }
+        Ok(self
+            .storage
+            .resolve_delivery_url(&asset.s3_key, &asset.public_url, 900))
     }
 
     pub async fn confirm_media(
@@ -579,9 +596,20 @@ impl SocialService {
                     .poll_instagram_container(&secrets, &access_plain, container_id)
                     .await
             } else {
+                // Для каждого активного медиа подставляем свежий 1-часовой HTTPS-URL (публичный или Presigned GET R2).
+                let mut post_for_delivery = post.clone();
+                for m in &mut post_for_delivery.media {
+                    if m.deleted_at.is_none() {
+                        m.public_url = self.storage.resolve_delivery_url(
+                            &m.s3_key,
+                            &m.public_url,
+                            3600,
+                        );
+                    }
+                }
                 self.publisher
                     .publish_target(
-                        &post,
+                        &post_for_delivery,
                         target,
                         &secrets,
                         &access_plain,
