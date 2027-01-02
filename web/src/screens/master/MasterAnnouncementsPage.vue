@@ -1320,7 +1320,7 @@ const PLATFORM_GUIDES: Record<SocialPlatformType, PlatformGuide> = {
         text: 'В приложении Telegram откройте «Настройки» → «Telegram для бизнеса» → «Чат-боты», выберите своего бота и включите право «Управление историями» (Manage Stories).',
       },
       {
-        text: 'Сразу после привязки бота откройте в браузере адрес ниже (подставьте свой токен вместо <ТОКЕН>) и скопируйте значение поля business_connection.id:',
+        text: 'Сразу после привязки бота откройте в браузере адрес ниже (подставьте свой токен вместо <ТОКЕН>) и скопируйте значение поля business_connection.id. Не пересылайте эту ссылку и не открывайте её на чужом устройстве:',
         code: 'https://api.telegram.org/bot<ТОКЕН>/getUpdates',
       },
       {
@@ -2952,9 +2952,8 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 0 14px 14px;
+  padding: 12px 14px 14px;
   border-top: 1px solid var(--border);
-  padding-top: 12px;
 }
 
 .sg-note {

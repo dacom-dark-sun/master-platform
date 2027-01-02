@@ -653,17 +653,19 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
     [1280, 860, 'desktop-1280'],
   ] as const) {
     await page.setViewportSize({ width: w, height: h });
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       document.documentElement.setAttribute('data-theme', 'light');
-      return document.fonts.ready;
+      await document.fonts.ready;
+      await Promise.allSettled(document.getAnimations().map((a) => a.finished));
     });
     await assertA11yAndLayout(page, `master-connect-guide-${label}-light`, w, false);
     await page.screenshot({
       path: path.join(SHOTS_DIR, `master-connect-guide-${label}-light.png`),
       animations: 'disabled',
     });
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       document.documentElement.setAttribute('data-theme', 'dark');
+      await Promise.allSettled(document.getAnimations().map((a) => a.finished));
     });
     await assertA11yAndLayout(page, `master-connect-guide-${label}-dark`, w, false);
     await page.screenshot({
