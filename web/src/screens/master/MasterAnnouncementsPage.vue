@@ -684,12 +684,15 @@
           <!-- Сегмент по QR для клиентской рассылки -->
           <label v-if="form.publishToClients && qrStore.qrCodes.length > 0" class="field">
             <span class="field-label">Аудитория клиентов</span>
-            <select v-model="form.targetQrId" class="input select-input">
-              <option value="">Все клиенты мастерской</option>
-              <option v-for="qr in qrStore.qrCodes" :key="qr.id" :value="qr.id">
-                Только с QR «{{ qr.label }}»
-              </option>
-            </select>
+            <span class="select-wrap">
+              <select v-model="form.targetQrId" class="input select-input">
+                <option value="">Все клиенты мастерской</option>
+                <option v-for="qr in qrStore.qrCodes" :key="qr.id" :value="qr.id">
+                  Только с QR «{{ qr.label }}»
+                </option>
+              </select>
+              <AppIcon name="chevron-right" :size="15" class="select-chevron" aria-hidden="true" />
+            </span>
           </label>
         </div>
 
@@ -898,16 +901,19 @@
       <form class="form-grid" @submit.prevent="handleConnectAccount">
         <label class="field">
           <span class="field-label">Площадка</span>
-          <select
-            v-model="connectForm.platform"
-            data-testid="connect-platform-select"
-            class="input select-input"
-          >
-            <option value="telegram_channel">Telegram-канал (посты, фото, видео)</option>
-            <option value="vk_group">ВКонтакте — сообщество (посты, фото, видео)</option>
-            <option value="instagram">Instagram (посты, Истории, Reels)</option>
-            <option value="telegram_stories">Telegram Stories (через Telegram Business)</option>
-          </select>
+          <span class="select-wrap">
+            <select
+              v-model="connectForm.platform"
+              data-testid="connect-platform-select"
+              class="input select-input"
+            >
+              <option value="telegram_channel">Telegram-канал (посты, фото, видео)</option>
+              <option value="vk_group">ВКонтакте — сообщество (посты, фото, видео)</option>
+              <option value="instagram">Instagram (посты, Истории, Reels)</option>
+              <option value="telegram_stories">Telegram Stories (через Telegram Business)</option>
+            </select>
+            <AppIcon name="chevron-right" :size="15" class="select-chevron" aria-hidden="true" />
+          </span>
         </label>
 
         <!-- Пошаговая инструкция для выбранной площадки -->
@@ -933,19 +939,17 @@
               <li v-for="(step, idx) in activePlatformGuide.steps" :key="idx" class="sg-step">
                 <span class="sg-num num" aria-hidden="true">{{ idx + 1 }}</span>
                 <div class="sg-step-copy">
-                  <p class="sg-step-text">
-                    {{ step.text }}
-                    <a
-                      v-if="step.link"
-                      :href="step.link.href"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="sg-link"
-                    >
-                      {{ step.link.label }}
-                      <AppIcon name="external" :size="12" />
-                    </a>
-                  </p>
+                  <p class="sg-step-text">{{ step.text }}</p>
+                  <a
+                    v-if="step.link"
+                    :href="step.link.href"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="sg-link"
+                  >
+                    <span>{{ step.link.label }}</span>
+                    <AppIcon name="external" :size="13" />
+                  </a>
                   <code v-if="step.code" class="sg-code num">{{ step.code }}</code>
                 </div>
               </li>
@@ -2617,8 +2621,9 @@ onMounted(async () => {
   font-size: 14px;
   color: var(--ink-2);
   line-height: 1.5;
-  max-width: 46ch;
+  max-width: 50ch;
   margin: 0 auto;
+  text-wrap: balance;
 }
 
 .primary-link {
@@ -2738,8 +2743,24 @@ onMounted(async () => {
   font-size: 14.5px;
 }
 
+.select-wrap {
+  position: relative;
+  display: block;
+}
+
 .select-input {
   cursor: pointer;
+  appearance: none;
+  padding-right: 38px;
+}
+
+.select-chevron {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%) rotate(90deg);
+  color: var(--ink-2);
+  pointer-events: none;
 }
 
 .textarea {
@@ -2959,8 +2980,8 @@ onMounted(async () => {
 .sg-note {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--jade-ink);
-  background: var(--jade-tint);
+  color: var(--info);
+  background: var(--info-tint);
   padding: 8px 10px;
   border-radius: var(--r-s);
   line-height: 1.45;
@@ -3014,8 +3035,11 @@ onMounted(async () => {
 .sg-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-left: 4px;
+  align-self: flex-start;
+  gap: 5px;
+  min-height: 36px;
+  padding: 4px 0;
+  font-size: 13px;
   color: var(--jade-ink);
   font-weight: 600;
   text-decoration: underline;
@@ -3024,14 +3048,16 @@ onMounted(async () => {
 
 .sg-code {
   display: block;
-  padding: 7px 10px;
+  max-width: 100%;
+  padding: 8px 10px;
   border-radius: var(--r-s);
   background: var(--surface);
   color: var(--ink);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
   line-height: 1.45;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow-x: auto;
   user-select: all;
 }
 

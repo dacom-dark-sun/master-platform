@@ -58,7 +58,7 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(8, 11, 16, 0.56);
+  background: var(--backdrop);
   display: flex;
   align-items: flex-end;
   justify-content: center;
