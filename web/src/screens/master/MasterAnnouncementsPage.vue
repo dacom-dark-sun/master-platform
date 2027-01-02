@@ -183,7 +183,7 @@
                 <span class="media-meta num">
                   {{ m.media_kind === 'video' ? 'Видео' : 'Фото' }}
                   · {{ formatBytes(m.size_bytes) }}
-                  <template v-if="m.deleted_at"> · буфер очищен</template>
+                  <template v-if="m.deleted_at"> · удалено из временного хранилища</template>
                 </span>
               </div>
             </div>
@@ -686,7 +686,7 @@
             @click="handleInstagramOAuthStart"
           >
             <AppIcon name="link" :size="14" />
-            Войти через Instagram OAuth
+            Войти через Instagram
           </BaseButton>
           <span class="field-hint">
             Быстрая авторизация выдаст 60-дневный токен автоматически. Либо введите ID и токен вручную ниже.
@@ -1374,7 +1374,7 @@ onMounted(async () => {
     activeTab.value = 'channels';
   }
   if (route.query.ig === 'connected') {
-    pageSuccess.value = 'Бизнес-аккаунт Instagram подключён через OAuth';
+    pageSuccess.value = 'Бизнес-аккаунт Instagram подключён через быстрый вход';
   } else if (route.query.ig === 'error') {
     pageError.value = 'Не удалось завершить авторизацию Instagram — повторите попытку или введите токен вручную';
   } else {
@@ -1528,7 +1528,7 @@ onMounted(async () => {
 
 .cal-strip {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(44px, 1fr));
   gap: 4px;
   max-width: 100%;
   overflow-x: auto;
@@ -1542,7 +1542,7 @@ onMounted(async () => {
 
 @media (min-width: 960px) {
   .cal-strip {
-    grid-template-columns: repeat(14, minmax(0, 1fr));
+    grid-template-columns: repeat(14, minmax(44px, 1fr));
   }
 }
 
@@ -2183,6 +2183,7 @@ onMounted(async () => {
 
 .sheet-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   padding-top: 4px;
