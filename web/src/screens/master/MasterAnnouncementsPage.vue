@@ -733,7 +733,7 @@
             type="password"
             required
             autocomplete="off"
-            placeholder="Шифруется AES-256-GCM"
+            placeholder="Хранится в зашифрованном виде"
             class="input num"
           />
         </label>
@@ -973,7 +973,7 @@ const connectPlatformHint = computed(() => {
     case 'vk_group':
       return 'Для постов и фото достаточно бессрочного ключа сообщества из раздела «Работа с API». Ключ VK ID нужен только для загрузки видео.';
     case 'instagram':
-      return 'Поддерживаются Посты, Истории и Reels. Для стабильной доставки видео в Instagram сервер использует зарубежный S3-буфер (R2).';
+      return 'Поддерживаются Посты, Истории и Reels. Для стабильной доставки видео в Instagram используется внешнее хранилище файлов.';
   }
 });
 
@@ -1097,6 +1097,13 @@ function generateIdempotencyKey(): string {
   return `pub-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function clearAttachedMedia() {
+  for (const m of attachedMedia.value) {
+    if (m.previewUrl) URL.revokeObjectURL(m.previewUrl);
+  }
+  attachedMedia.value = [];
+}
+
 function openCreateSheet() {
   formError.value = '';
   form.title = '';
@@ -1105,7 +1112,7 @@ function openCreateSheet() {
   form.targetQrId = '';
   form.publishMode = 'now';
   form.scheduledLocal = toLocalDatetimeInput(new Date(Date.now() + 2 * 3600 * 1000));
-  attachedMedia.value = [];
+  clearAttachedMedia();
   selectedAccountIds.value = social.accounts.map((a) => a.id);
   for (const acc of social.accounts) {
     if (acc.platform === 'instagram' && !igKindsByAccount[acc.id]) {
@@ -1178,6 +1185,8 @@ async function handleGenerateStoryCards() {
 }
 
 function removeAttachedMedia(id: string) {
+  const item = attachedMedia.value.find((m) => m.id === id);
+  if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
   attachedMedia.value = attachedMedia.value.filter((m) => m.id !== id);
 }
 
@@ -1268,7 +1277,7 @@ async function handleInstagramOAuthStart() {
       return;
     }
     connectError.value =
-      'Instagram OAuth ещё не настроен на сервере (INSTAGRAM_CLIENT_ID). Используйте ручной ввод токена ниже.';
+      'Авторизация через Instagram ещё не включена в настройках сервера. Введите ID и токен вручную ниже.';
   } catch (err) {
     connectError.value =
       err instanceof ApiClientError ? err.message : 'Не удалось запустить авторизацию Instagram';
@@ -1521,6 +1530,8 @@ onMounted(async () => {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 @media (min-width: 480px) {
@@ -1748,7 +1759,7 @@ onMounted(async () => {
 
 .target-pill :deep(.tone-neutral) {
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
 }
 
 .tp-copy {
@@ -1781,6 +1792,9 @@ onMounted(async () => {
 }
 
 .tp-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--jade-ink);
@@ -2028,7 +2042,7 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 38px;
+  min-height: 44px;
   padding: 0 12px;
   border-radius: var(--r-s);
   background: var(--surface);
@@ -2053,17 +2067,17 @@ onMounted(async () => {
 .pill-group {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
 }
 
 .mini-pill {
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 44px;
+  padding: 0 12px;
   border-radius: var(--r-pill);
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
@@ -2103,8 +2117,8 @@ onMounted(async () => {
 }
 
 .remove-btn {
-  min-width: 32px;
-  min-height: 32px;
+  min-width: 44px;
+  min-height: 44px;
   display: grid;
   place-items: center;
   color: var(--ink-3);
@@ -2120,7 +2134,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
+  min-height: 44px;
   cursor: pointer;
 }
 

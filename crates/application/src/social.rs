@@ -202,6 +202,7 @@ impl SocialService {
                 max_bytes / (1024 * 1024)
             )));
         }
+        let actual_len = bytes.len() as i64;
         let public_url = self
             .storage
             .store_fallback_bytes(asset.id, &asset.s3_key, &asset.mime_type, bytes)
@@ -211,6 +212,7 @@ impl SocialService {
                 master_id,
                 asset_id,
                 Some(&public_url),
+                Some(actual_len),
                 width,
                 height,
                 duration_sec,
@@ -227,8 +229,33 @@ impl SocialService {
         duration_sec: Option<i32>,
     ) -> Result<SocialMediaAsset, DomainError> {
         validate_media_dimensions(width, height, duration_sec)?;
+        let Some(asset) = self
+            .repo
+            .get_media_asset_for_master(master_id, asset_id)
+            .await?
+        else {
+            return Err(DomainError::Forbidden(
+                "Медиафайл не найден или принадлежит другой мастерской".into(),
+            ));
+        };
+        let max_bytes = match asset.media_kind {
+            SocialMediaKind::Image => MAX_SOCIAL_IMAGE_BYTES,
+            SocialMediaKind::Video => MAX_SOCIAL_VIDEO_BYTES,
+        };
+        let verified_size = self
+            .storage
+            .verify_uploaded_object(&asset.s3_key, max_bytes)
+            .await?;
         self.repo
-            .confirm_media_asset(master_id, asset_id, None, width, height, duration_sec)
+            .confirm_media_asset(
+                master_id,
+                asset_id,
+                None,
+                verified_size,
+                width,
+                height,
+                duration_sec,
+            )
             .await
     }
 
@@ -283,10 +310,9 @@ impl SocialService {
         master_id: MasterId,
         post_id: Uuid,
     ) -> Result<SocialPost, DomainError> {
-        let post = self.repo.cancel_post(master_id, post_id).await?;
-        // Пытаемся сразу исполнить durable outbox-задачи очистки S3-буфера (при сбое S3 воркер повторит с backoff).
-        let _ = self.process_purge_media_jobs(10).await;
-        Ok(post)
+        // Очистка S3-буфера поставлена в durable outbox (purge_social_media) внутри транзакции cancel_post
+        // и исполняется фоновым воркером без блокировки HTTP-запроса и без захвата задач других тенантов.
+        self.repo.cancel_post(master_id, post_id).await
     }
 
     pub async fn duplicate_post(
@@ -400,6 +426,13 @@ impl SocialService {
                     .await;
                 continue;
             };
+            if post.master_id != job.master_id {
+                let _ = self
+                    .repo
+                    .mark_social_job_discarded(job.job_id, "MASTER_MISMATCH")
+                    .await;
+                continue;
+            }
             if post.status == SocialPostStatus::Cancelled {
                 let _ = self
                     .repo

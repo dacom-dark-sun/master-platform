@@ -562,6 +562,7 @@ import { useOrdersStore } from '../../stores/ordersStore';
 import { useQrStore } from '../../stores/qrStore';
 import { useRealtimeStore } from '../../stores/realtimeStore';
 import { useShowcaseStore } from '../../stores/showcaseStore';
+import { useSocialStore } from '../../stores/socialStore';
 import AppIcon from '../../ui/components/AppIcon.vue';
 import AppShell from '../../ui/components/AppShell.vue';
 import BaseButton from '../../ui/components/BaseButton.vue';
@@ -576,6 +577,7 @@ const ordersStore = useOrdersStore();
 const crmStore = useCrmStore();
 const messagingStore = useMessagingStore();
 const operatorStore = useOperatorStore();
+const socialStore = useSocialStore();
 const realtimeStore = useRealtimeStore();
 
 const newEmail = ref('');
@@ -980,6 +982,7 @@ async function handleSelfDeleteAccount() {
     crmStore.reset();
     messagingStore.reset();
     operatorStore.reset();
+    socialStore.reset();
     deleteAccountOpen.value = false;
     await router.push('/');
   } catch (err) {
@@ -1001,6 +1004,7 @@ async function handleLogout() {
     crmStore.reset();
     messagingStore.reset();
     operatorStore.reset();
+    socialStore.reset();
     await router.push('/');
   }
 }

@@ -53,6 +53,7 @@ fn test_router(dev_sandbox: bool) -> axum::Router {
         vk_webhook_secret: None,
         max_webhook_secret: None,
         vapid_public_key: None,
+        social_s3_csp_origins: Vec::new(),
         dev_sandbox,
     };
     build_router(state)
@@ -282,6 +283,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         vk_webhook_secret: Some("test-vk-webhook-secret".to_string()),
         max_webhook_secret: Some("test-max-webhook-secret".to_string()),
         vapid_public_key: Some("test-vapid-public-key".to_string()),
+        social_s3_csp_origins: Vec::new(),
         dev_sandbox: true,
     };
     let app = build_router(state);

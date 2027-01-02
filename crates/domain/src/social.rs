@@ -768,6 +768,14 @@ pub trait SocialMediaStoragePort: Send + Sync {
         bytes: Vec<u8>,
     ) -> Result<String, DomainError>;
 
+    /// Проверяет фактическое наличие и размер объекта во внешнем S3 (HEAD);
+    /// при превышении лимита сразу удаляет объект и возвращает Validation.
+    async fn verify_uploaded_object(
+        &self,
+        s3_key: &str,
+        max_bytes: i64,
+    ) -> Result<Option<i64>, DomainError>;
+
     /// Немедленно удаляет временный файл из S3-буфера (или локального fallback).
     async fn delete_buffer_object(&self, s3_key: &str, public_url: &str) -> Result<(), DomainError>;
 
@@ -861,6 +869,7 @@ pub trait SocialRepoPort: Send + Sync {
         master_id: MasterId,
         asset_id: Uuid,
         public_url_override: Option<&str>,
+        size_bytes_override: Option<i64>,
         width: Option<i32>,
         height: Option<i32>,
         duration_sec: Option<i32>,

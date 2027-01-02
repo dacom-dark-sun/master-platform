@@ -207,6 +207,84 @@ impl SocialBufferStorage {
         }
         Ok(())
     }
+
+    async fn head_s3_object(&self, cfg: &SocialS3Config, key: &str) -> Result<Option<i64>, DomainError> {
+        let now = Utc::now();
+        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+        let date_stamp = now.format("%Y%m%d").to_string();
+        let region = if cfg.region.trim().is_empty() {
+            "auto"
+        } else {
+            cfg.region.trim()
+        };
+        let service = "s3";
+
+        let endpoint = cfg.endpoint.trim_end_matches('/');
+        let host = endpoint
+            .strip_prefix("https://")
+            .or_else(|| endpoint.strip_prefix("http://"))
+            .unwrap_or(endpoint)
+            .split('/')
+            .next()
+            .unwrap_or(endpoint);
+
+        let canonical_uri = format!(
+            "/{}/{}",
+            Self::percent_encode_uri_segment(cfg.bucket.trim_matches('/')),
+            Self::percent_encode_path(key.trim_start_matches('/'))
+        );
+        let payload_hash = hex::encode(Sha256::digest(b""));
+        let canonical_headers = format!(
+            "host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+        );
+        let signed_headers = "host;x-amz-content-sha256;x-amz-date";
+        let canonical_request = format!(
+            "HEAD\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+        );
+        let canonical_hash = hex::encode(Sha256::digest(canonical_request.as_bytes()));
+        let credential_scope = format!("{date_stamp}/{region}/{service}/aws4_request");
+        let string_to_sign = format!(
+            "AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n{canonical_hash}"
+        );
+
+        let k_date = Self::hmac_sha256(format!("AWS4{}", cfg.secret_key).as_bytes(), date_stamp.as_bytes());
+        let k_region = Self::hmac_sha256(&k_date, region.as_bytes());
+        let k_service = Self::hmac_sha256(&k_region, service.as_bytes());
+        let k_signing = Self::hmac_sha256(&k_service, b"aws4_request");
+        let signature = hex::encode(Self::hmac_sha256(&k_signing, string_to_sign.as_bytes()));
+
+        let authorization = format!(
+            "AWS4-HMAC-SHA256 Credential={}/{}, SignedHeaders={}, Signature={}",
+            cfg.access_key, credential_scope, signed_headers, signature
+        );
+
+        let url = format!("{endpoint}{canonical_uri}");
+        let resp = self
+            .http
+            .head(&url)
+            .header("x-amz-content-sha256", &payload_hash)
+            .header("x-amz-date", &amz_date)
+            .header("Authorization", authorization)
+            .send()
+            .await
+            .map_err(|_| DomainError::ServiceUnavailable("Ошибка связи с внешним S3-буфером".into()))?;
+
+        if resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            return Err(DomainError::ServiceUnavailable(
+                "Не удалось проверить загруженный файл в S3-буфере".into(),
+            ));
+        }
+        let len = resp
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        Ok(Some(len))
+    }
 }
 
 #[async_trait]
@@ -260,6 +338,29 @@ impl SocialMediaStoragePort for SocialBufferStorage {
         .map_err(|_| DomainError::Internal("fallback social media store failed".into()))?;
 
         Ok(format!("{}/api/v1/media/{}", self.public_app_url, asset_id))
+    }
+
+    async fn verify_uploaded_object(
+        &self,
+        s3_key: &str,
+        max_bytes: i64,
+    ) -> Result<Option<i64>, DomainError> {
+        let Some(cfg) = &self.s3 else {
+            return Ok(None);
+        };
+        let Some(actual_bytes) = self.head_s3_object(cfg, s3_key).await? else {
+            return Err(DomainError::Validation(
+                "Файл не найден в хранилище — повторите загрузку".into(),
+            ));
+        };
+        if actual_bytes <= 0 || actual_bytes > max_bytes {
+            let _ = self.delete_s3_object(cfg, s3_key).await;
+            return Err(DomainError::Validation(format!(
+                "Размер загруженного файла превышает лимит ({} МБ)",
+                max_bytes / (1024 * 1024)
+            )));
+        }
+        Ok(Some(actual_bytes))
     }
 
     async fn delete_buffer_object(&self, s3_key: &str, public_url: &str) -> Result<(), DomainError> {

@@ -4,7 +4,9 @@ pub mod rate_limit;
 pub mod routes;
 
 use crate::http::error::{ApiError, ApiErrorBody, ApiErrorResponse};
-use crate::http::rate_limit::{rate_limit_middleware, security_headers_middleware, IpRateLimiter};
+use crate::http::rate_limit::{
+    build_csp_header, rate_limit_middleware, security_headers_middleware, IpRateLimiter,
+};
 use crate::http::routes::auth::{
     confirm_email, get_me, logout, oauth_callback, oauth_start, record_consent, request_email_otp,
     sandbox_login, telegram_login, verify_email_otp, AuthMeResponse, AuthSessionResponse,
@@ -117,6 +119,7 @@ pub struct AppState {
     pub vk_webhook_secret: Option<String>,
     pub max_webhook_secret: Option<String>,
     pub vapid_public_key: Option<String>,
+    pub social_s3_csp_origins: Vec<String>,
     pub dev_sandbox: bool,
 }
 
@@ -394,6 +397,7 @@ pub fn build_router(state: AppState) -> Router {
     } else {
         (10, 180, 600)
     };
+    let csp_header = Arc::new(build_csp_header(&state.social_s3_csp_origins));
     let limiter = IpRateLimiter::new(auth_limit, api_limit, public_limit, Duration::from_secs(60));
     let compression_predicate =
         DefaultPredicate::new().and(NotForContentType::new("text/event-stream"));
@@ -617,7 +621,10 @@ pub fn build_router(state: AppState) -> Router {
             limiter,
             rate_limit_middleware,
         ))
-        .layer(middleware::from_fn(security_headers_middleware))
+        .layer(middleware::from_fn_with_state(
+            csp_header,
+            security_headers_middleware,
+        ))
         .layer(CompressionLayer::new().compress_when(compression_predicate))
         .layer(
             TraceLayer::new_for_http().make_span_with(|req: &axum::http::Request<_>| {

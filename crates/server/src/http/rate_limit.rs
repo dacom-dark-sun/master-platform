@@ -156,7 +156,59 @@ pub async fn rate_limit_middleware(
     next.run(req).await
 }
 
-pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
+/// Извлекает безопасный origin (`https://host[:port]`) для вставки в Content-Security-Policy.
+pub fn extract_csp_origin(raw_url: &str) -> Option<String> {
+    let trimmed = raw_url.trim();
+    let (scheme, rest) = trimmed
+        .strip_prefix("https://")
+        .map(|r| ("https://", r))
+        .or_else(|| trimmed.strip_prefix("http://").map(|r| ("http://", r)))?;
+    let host_port = rest.split('/').next()?.trim();
+    if host_port.is_empty()
+        || host_port
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, ';' | '\'' | '"' | ','))
+    {
+        return None;
+    }
+    Some(format!("{scheme}{host_port}"))
+}
+
+/// Строит заголовок Content-Security-Policy с поддержкой внешних origins S3-буфера (Cloudflare R2).
+pub fn build_csp_header(extra_origins: &[String]) -> HeaderValue {
+    let mut connect_origins = Vec::new();
+    for raw in extra_origins {
+        if let Some(origin) = extract_csp_origin(raw) {
+            if !connect_origins.contains(&origin) {
+                connect_origins.push(origin);
+            }
+        }
+    }
+    let connect_src = if connect_origins.is_empty() {
+        "'self'".to_string()
+    } else {
+        format!("'self' {}", connect_origins.join(" "))
+    };
+    let media_src = if connect_origins.is_empty() {
+        "'self' blob:".to_string()
+    } else {
+        format!("'self' blob: {}", connect_origins.join(" "))
+    };
+    let policy = format!(
+        "default-src 'self'; img-src 'self' data: blob: https:; media-src {media_src}; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src {connect_src}; frame-ancestors 'none'"
+    );
+    HeaderValue::from_str(&policy).unwrap_or_else(|_| {
+        HeaderValue::from_static(
+            "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+        )
+    })
+}
+
+pub async fn security_headers_middleware(
+    State(csp_header): State<Arc<HeaderValue>>,
+    req: Request,
+    next: Next,
+) -> Response {
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
     headers.insert(
@@ -178,9 +230,7 @@ pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
     );
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
-        ),
+        (*csp_header).clone(),
     );
     resp
 }
@@ -214,5 +264,19 @@ mod tests {
         assert!(!limiter.allow_auth(ip));
         assert!(limiter.allow_api(ip));
         assert!(limiter.allow_public(ip));
+    }
+
+    #[test]
+    fn csp_allows_configured_r2_origin_without_injection() {
+        let hv = build_csp_header(&[
+            "https://acct123.r2.cloudflarestorage.com/bucket".to_string(),
+            "https://media.example.com".to_string(),
+            "https://evil.test; script-src *".to_string(),
+        ]);
+        let s = hv.to_str().unwrap();
+        assert!(s.contains(
+            "connect-src 'self' https://acct123.r2.cloudflarestorage.com https://media.example.com;"
+        ));
+        assert!(!s.contains("evil.test"));
     }
 }

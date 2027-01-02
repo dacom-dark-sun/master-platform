@@ -322,6 +322,13 @@ async fn main() {
         vk_webhook_secret: cfg.vk_webhook_secret.clone(),
         max_webhook_secret: cfg.max_webhook_secret.clone(),
         vapid_public_key: cfg.vapid_public_key.clone(),
+        social_s3_csp_origins: [
+            cfg.social_s3_endpoint.clone(),
+            cfg.social_s3_public_base_url.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         dev_sandbox: cfg.dev_sandbox,
     };
 

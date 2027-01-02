@@ -308,9 +308,9 @@ impl PgSocialRepo {
         .await
         .map_err(|_| DomainError::Internal("update social_post status failed".into()))?;
 
-        // Только если публикация полностью завершена (все соцсети забрали файл и статус published),
+        // Когда публикация полностью завершена (published) или отменена (cancelled),
         // ставим неиспользуемые медиафайлы в durable outbox purge_social_media.
-        if is_terminal && new_status == "published" {
+        if is_terminal && (new_status == "published" || new_status == "cancelled") {
             Self::enqueue_purge_for_unreferenced_media_tx(tx, master_id, post_id, &media_json)
                 .await?;
         }
@@ -665,6 +665,7 @@ impl SocialRepoPort for PgSocialRepo {
         master_id: MasterId,
         asset_id: Uuid,
         public_url_override: Option<&str>,
+        size_bytes_override: Option<i64>,
         width: Option<i32>,
         height: Option<i32>,
         duration_sec: Option<i32>,
@@ -674,9 +675,10 @@ impl SocialRepoPort for PgSocialRepo {
             UPDATE social_media_assets
             SET is_uploaded = TRUE,
                 public_url = COALESCE($3, public_url),
-                width = COALESCE($4, width),
-                height = COALESCE($5, height),
-                duration_sec = COALESCE($6, duration_sec)
+                size_bytes = COALESCE($4, size_bytes),
+                width = COALESCE($5, width),
+                height = COALESCE($6, height),
+                duration_sec = COALESCE($7, duration_sec)
             WHERE id = $1 AND master_id = $2 AND deleted_at IS NULL
             RETURNING id, master_id, s3_key, public_url, mime_type, media_kind, size_bytes,
                       width, height, duration_sec, is_uploaded, expires_at, deleted_at, created_at
@@ -685,6 +687,7 @@ impl SocialRepoPort for PgSocialRepo {
         .bind(asset_id)
         .bind(master_id.0)
         .bind(public_url_override)
+        .bind(size_bytes_override)
         .bind(width)
         .bind(height)
         .bind(duration_sec)
@@ -1365,6 +1368,7 @@ impl SocialRepoPort for PgSocialRepo {
         }
 
         let existing_media_json: serde_json::Value = row.get("media_ids");
+        let mut removed_media_json: Option<serde_json::Value> = None;
         let new_media_json = if let Some(ref mids) = input.media_ids {
             if mids.len() > MAX_SOCIAL_MEDIA_PER_POST {
                 return Err(DomainError::Validation(format!(
@@ -1385,6 +1389,23 @@ impl SocialRepoPort for PgSocialRepo {
                         "Медиафайл недоступен или ещё не загружен".into(),
                     ));
                 }
+            }
+            let removed: Vec<String> = existing_media_json
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .filter(|s| {
+                            Uuid::parse_str(s)
+                                .map(|u| !mids.contains(&u))
+                                .unwrap_or(false)
+                        })
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !removed.is_empty() {
+                removed_media_json = Some(serde_json::to_value(removed).unwrap_or_else(|_| json!([])));
             }
             serde_json::to_value(mids.iter().map(|i| i.to_string()).collect::<Vec<_>>())
                 .unwrap_or_else(|_| json!([]))
@@ -1504,6 +1525,11 @@ impl SocialRepoPort for PgSocialRepo {
             .execute(&mut *tx)
             .await
             .map_err(|_| DomainError::Internal("reschedule social jobs failed".into()))?;
+        }
+
+        if let Some(ref removed) = removed_media_json {
+            Self::enqueue_purge_for_unreferenced_media_tx(&mut tx, master_id.0, post_id, removed)
+                .await?;
         }
 
         tx.commit()
@@ -1751,6 +1777,28 @@ impl SocialRepoPort for PgSocialRepo {
                 .get("target_id")
                 .and_then(|v| v.as_str())
                 .and_then(|s| Uuid::parse_str(s).ok());
+
+            // Атомарно переводим захваченные посты и цели в 'publishing',
+            // чтобы параллельный cancel_post (запрещающий отмену publishing) не вступил в гонку с воркером.
+            sqlx::query(
+                "UPDATE social_posts SET status = 'publishing', updated_at = now() WHERE id = $1 AND master_id = $2 AND status = 'scheduled'",
+            )
+            .bind(post_id)
+            .bind(master_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("mark claimed post publishing failed".into()))?;
+
+            if let Some(tid) = target_id {
+                sqlx::query(
+                    "UPDATE social_post_targets SET status = 'publishing', updated_at = now() WHERE id = $1 AND master_id = $2 AND status = 'scheduled'",
+                )
+                .bind(tid)
+                .bind(master_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("mark claimed target publishing failed".into()))?;
+            }
 
             claimed.push(ClaimedSocialJob {
                 job_id: r.get("id"),
