@@ -191,6 +191,16 @@ impl SocialService {
                 "Медиафайл не найден или принадлежит другой мастерской".into(),
             ));
         };
+        if self.storage.is_external_s3_configured() {
+            return Err(DomainError::Conflict(
+                "Используйте прямую загрузку по подписанному URL внешнего хранилища".into(),
+            ));
+        }
+        if asset.is_uploaded {
+            return Err(DomainError::Conflict(
+                "Медиафайл уже загружен и не подлежит перезаписи".into(),
+            ));
+        }
         validate_media_dimensions(width, height, duration_sec)?;
         let max_bytes = match asset.media_kind {
             SocialMediaKind::Image => MAX_SOCIAL_IMAGE_BYTES,

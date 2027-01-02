@@ -256,7 +256,7 @@ impl PgSocialRepo {
                     WHERE job_type = 'publish_social_post'
                       AND status = 'failed'
                       AND payload->>'post_id' = $1
-                      AND (payload->'target_id' IS NULL OR payload->>'target_id' = 'null')
+                      AND payload->>'target_id' IS NULL
                 )
                 "#,
             )
@@ -1332,9 +1332,12 @@ impl SocialRepoPort for PgSocialRepo {
         };
         let publish_to_clients: bool = row.get("publish_to_clients");
 
-        if input.is_agent && input.approve_and_schedule && publish_to_clients {
+        if input.is_agent
+            && publish_to_clients
+            && (cur_status != "draft" || input.approve_and_schedule)
+        {
             return Err(DomainError::Forbidden(
-                "Черновик с рассылкой клиентам платформы может утвердить только сам мастер в сессии".into(),
+                "Запланированную рассылку клиентам платформы может изменять и утверждать только сам мастер в сессии".into(),
             ));
         }
 
@@ -1666,7 +1669,7 @@ impl SocialRepoPort for PgSocialRepo {
                 WHERE job_type = 'publish_social_post'
                   AND status = 'failed'
                   AND payload->>'post_id' = $1
-                  AND (payload->'target_id' IS NULL OR payload->>'target_id' = 'null')
+                  AND payload->>'target_id' IS NULL
                 "#,
             )
             .bind(post_id.to_string())

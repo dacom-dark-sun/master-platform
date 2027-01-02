@@ -688,6 +688,22 @@ impl OperatorRepoPort for PgOperatorRepo {
 
             sqlx::query(
                 r#"
+                UPDATE social_post_targets
+                SET caption_override = NULL,
+                    story_link_url = NULL,
+                    external_url = NULL,
+                    status = 'cancelled',
+                    updated_at = now()
+                WHERE master_id = $1
+                "#,
+            )
+            .bind(mid)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("anonymize social targets failed".into()))?;
+
+            sqlx::query(
+                r#"
                 UPDATE social_posts
                 SET title = 'Удалённая публикация',
                     body = '',

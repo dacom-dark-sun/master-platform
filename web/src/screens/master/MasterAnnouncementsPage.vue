@@ -209,7 +209,7 @@
                 </div>
                 <div class="tp-right">
                   <a
-                    v-if="t.external_url"
+                    v-if="t.external_url && t.external_url.startsWith('https://')"
                     :href="t.external_url"
                     target="_blank"
                     rel="noopener noreferrer"

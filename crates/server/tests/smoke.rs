@@ -2646,6 +2646,52 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     assert_eq!(cancel_orig_json["status"], "cancelled");
     assert!(cancel_orig_json["media"][0]["deleted_at"].is_null());
 
+    // Запланированный пост с publish_to_clients=true не может быть изменён ИИ-агентом (даже с social:write) -> 403
+    let sched_clients_post = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/social-posts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Клиентская рассылка мастера",
+                        "body": "Приглашаем на открытие новой коллекции кружек.",
+                        "scheduled_at": sched_time,
+                        "publish_to_clients": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sched_clients_post.status(), StatusCode::CREATED);
+    let sched_clients_json: serde_json::Value = serde_json::from_slice(
+        &sched_clients_post.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    let sched_clients_id = sched_clients_json["id"].as_str().unwrap().to_string();
+
+    let agent_patch_clients_denied = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/v1/master/social-posts/{sched_clients_id}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &write_bearer)
+                .body(Body::from(
+                    serde_json::json!({ "body": "Подменённый текст рассылки клиентам" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(agent_patch_clients_denied.status(), StatusCode::FORBIDDEN);
+
     // Проверяем маршрут старта Instagram OAuth (возвращает signed state + configured=false без ключей)
     let ig_oauth = app
         .clone()
