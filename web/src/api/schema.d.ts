@@ -868,6 +868,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/master/social-media/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["preview_master_social_media"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/master/social-media/{id}/upload": {
         parameters: {
             query?: never;
@@ -4244,6 +4260,45 @@ export interface operations {
             };
             /** @description Чужой медиафайл или недостаточно прав */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    preview_master_social_media: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID медиафайла из временного хранилища */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Временное перенаправление на предпросмотр файла для мастера */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Чужой медиафайл или недостаточно прав */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Временный медиафайл уже удалён после публикации */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

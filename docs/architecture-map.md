@@ -21,7 +21,7 @@
 | `orders` | Заявки, циклы `item` и `service`, самовывоз и СДЭК/Почта, ручная предоплата/доплата, передача, SSE | Реализовано (`E05`) |
 | `crm` | Изолированная CRM, склейка офлайн-клиента, бонусный баланс, «Мои мастера», экспорт CSV/XLSX | Реализовано (`E06`) |
 | `messaging` | Каналы уведомлений (Email OTP, боты Telegram/ВК/MAX, PWA Push), очередь `jobs` и клиентские анонсы | Реализовано (`E07`) |
-| `social` | Мультиканальные анонсы, контент-календарь (до 14 дней), временный S3-буфер с немедленной очисткой и кросспостинг (Telegram-канал, Telegram Stories, сообщество ВК, Instagram Post/Story/Reels) | Реализовано (`E10`) |
+| `social` | Мультиканальные анонсы, контент-календарь (до 14 дней), приватный буфер Cloudflare R2 (загрузка через сервер, доставка по временным Presigned GET URL, немедленная очистка) и кросспостинг (Telegram-канал, Telegram Stories, сообщество ВК, Instagram Post/Story/Reels) | Реализовано (`E10`, [ADR 0002](decisions/0002-private-r2-social-media-buffer.md)) |
 | `operator` | Жалобы, модерация витрин и рассылок, транзакционное удаление/обезличивание ПДн по 152-ФЗ, мониторинг очередей и аудит API-токенов | Реализовано (`E08`) |
 
 ## 3. Активные маршруты HTTP (`E01–E10`)
@@ -134,7 +134,7 @@
 | `DATABASE_URL` | Строка подключения PostgreSQL 17/18 (в prod обязательна) | Да (в prod/test) |
 | `APP_SECRET_KEY` | Секрет подписи сессий, OTP и OAuth state (≥ 32 символов, не плейсхолдер; в prod обязателен) | Да |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PUBLIC_BASE_URL`, `BACKUP_S3_URI` | S3-хранилище фото в РФ (SigV4; при отсутствии — fallback в PostgreSQL `media_assets`) и off-site бэкапы | Нет (рекомендуется в prod) |
-| `SOCIAL_S3_ENDPOINT`, `SOCIAL_S3_BUCKET`, `SOCIAL_S3_REGION`, `SOCIAL_S3_ACCESS_KEY`, `SOCIAL_S3_SECRET_KEY`, `SOCIAL_S3_PUBLIC_BASE_URL` | Зарубежный S3-буфер (Cloudflare R2, `region=auto`, TTL ≤ 15 дней поверх 14-дневного горизонта) для кросспостинга в Instagram/Telegram/ВК с немедленной очисткой после публикации | Нет (требуется для Instagram) |
+| `SOCIAL_S3_ENDPOINT`, `SOCIAL_S3_BUCKET`, `SOCIAL_S3_REGION`, `SOCIAL_S3_ACCESS_KEY`, `SOCIAL_S3_SECRET_KEY`, `SOCIAL_S3_PUBLIC_BASE_URL` | Приватный зарубежный S3-буфер (Cloudflare R2, `region=auto`, TTL ≤ 15 дней поверх 14-дневного горизонта) с немедленной очисткой после публикации; `SOCIAL_S3_PUBLIC_BASE_URL` опционален (без него используются временные SigV4 Presigned GET URL) | Нет (требуется для Instagram) |
 | `INSTAGRAM_CLIENT_ID`, `INSTAGRAM_CLIENT_SECRET` | Приложение Instagram Business OAuth для подключения аккаунта мастером в 1 клик (обмен на 60-дневный токен + автообновление) | Нет (опционально) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Отправка Email OTP и писем уведомлений | Да (в prod с `E02`) |
 | `VK_CLIENT_ID`, `VK_CLIENT_SECRET`, `YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET` | OAuth2-приложения ВКонтакте ID и Яндекс ID | Нет (опционально) |

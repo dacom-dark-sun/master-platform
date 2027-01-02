@@ -1,6 +1,6 @@
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::Redirect;
 use axum::Json;
 use axum_extra::extract::cookie::{Cookie, CookieJar};
@@ -641,11 +641,17 @@ pub async fn preview_master_social_media(
     State(state): State<AppState>,
     scope: MasterScope,
     Path(id): Path<Uuid>,
-) -> Result<Redirect, ApiError> {
+) -> Result<([(header::HeaderName, &'static str); 2], Redirect), ApiError> {
     scope.require_scope("social:read")?;
     let svc = social_svc(&state)?;
     let url = svc.resolve_master_preview_url(scope.master_id, id).await?;
-    Ok(Redirect::temporary(&url))
+    Ok((
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        Redirect::temporary(&url),
+    ))
 }
 
 #[utoipa::path(

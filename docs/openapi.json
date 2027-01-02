@@ -2868,6 +2868,51 @@
         }
       }
     },
+    "/api/v1/master/social-media/{id}/preview": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "preview_master_social_media",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID медиафайла из временного хранилища",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Временное перенаправление на предпросмотр файла для мастера"
+          },
+          "403": {
+            "description": "Чужой медиафайл или недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Временный медиафайл уже удалён после публикации",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/master/social-media/{id}/upload": {
       "put": {
         "tags": [

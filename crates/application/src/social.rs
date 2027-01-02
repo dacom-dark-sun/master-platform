@@ -237,7 +237,12 @@ impl SocialService {
                 "Медиафайл не найден или принадлежит другой мастерской".into(),
             ));
         };
-        if !asset.is_uploaded || asset.deleted_at.is_some() {
+        if !asset.is_uploaded {
+            return Err(DomainError::NotFound(
+                "Медиафайл ещё не завершил загрузку".into(),
+            ));
+        }
+        if asset.deleted_at.is_some() {
             return Err(DomainError::NotFound(
                 "Временный медиафайл уже удалён после публикации".into(),
             ));

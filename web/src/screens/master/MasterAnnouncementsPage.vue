@@ -109,6 +109,8 @@
                 'is-selected': selectedDayKey === day.key,
                 'has-posts': day.count > 0,
               }"
+              :aria-label="`${day.weekday} ${day.dayNum}, публикаций: ${day.count}`"
+              :aria-pressed="selectedDayKey === day.key"
               @click="selectedDayKey = selectedDayKey === day.key ? null : day.key"
             >
               <span class="cal-wd">{{ day.weekday }}</span>
@@ -424,12 +426,18 @@
                   v-if="post.publish_to_clients"
                   type="button"
                   class="ch-icon-btn"
+                  :class="{ 'is-active': isChannelExpanded(post.id, 'clients') }"
                   :title="clientsChannelTooltip(post)"
+                  :aria-label="clientsChannelTooltip(post)"
+                  :aria-expanded="isChannelExpanded(post.id, 'clients')"
                   @click="toggleChannelDetail(post.id, 'clients')"
                 >
                   <span class="ch-icon-circle">
                     <AppIcon name="megaphone" :size="16" />
-                    <span class="ch-status-dot is-jade" />
+                    <span
+                      class="ch-status-dot"
+                      :class="post.client_announcement_id ? 'is-jade' : 'is-neutral'"
+                    />
                   </span>
                 </button>
                 <button
@@ -437,7 +445,10 @@
                   :key="t.id"
                   type="button"
                   class="ch-icon-btn"
+                  :class="{ 'is-active': isChannelExpanded(post.id, t.id) }"
                   :title="targetTooltip(t)"
+                  :aria-label="targetTooltip(t)"
+                  :aria-expanded="isChannelExpanded(post.id, t.id)"
                   @click="toggleChannelDetail(post.id, t.id)"
                 >
                   <span class="ch-icon-circle">
@@ -449,7 +460,13 @@
             </header>
 
             <div v-if="isClientsDetailOpen(post)" class="sf-channel-detail">
-              <span class="scd-name">Клиенты мастерской · доставлено</span>
+              <span class="scd-name">
+                {{
+                  post.client_announcement_id
+                    ? 'Клиенты мастерской · доставлено'
+                    : 'Клиенты мастерской · не отправлялось'
+                }}
+              </span>
             </div>
             <div v-else-if="selectedTargetForPost(post)" class="sf-channel-detail">
               <div class="scd-copy">
@@ -478,9 +495,11 @@
             <footer class="sf-foot is-spaced">
               <span class="history-note">
                 {{
-                  post.media.length > 0
-                    ? 'Временные медиа удалены после публикации'
-                    : 'Текстовая публикация'
+                  post.status === 'cancelled'
+                    ? 'Публикация отменена'
+                    : post.media.length > 0
+                      ? 'Временные медиа удалены после публикации'
+                      : 'Текстовая публикация'
                 }}
               </span>
               <BaseButton
@@ -609,7 +628,7 @@
     </template>
 
     <!-- ШТОРКА 1: Редактор публикации в стиле Postiz -->
-    <BottomSheet :open="createOpen" title="Новая публикация" @close="createOpen = false">
+    <BottomSheet :open="createOpen" title="Новая публикация" @close="closeCreateSheet">
       <form class="form-grid" @submit.prevent="handlePublish">
         <!-- 1. Горизонтальная панель иконок каналов (как в Postiz) -->
         <div class="composer-channels">
@@ -850,7 +869,7 @@
         <p v-if="formError" class="feedback is-error" role="alert">{{ formError }}</p>
 
         <div class="sheet-actions">
-          <BaseButton variant="secondary" size="md" type="button" @click="createOpen = false">
+          <BaseButton variant="secondary" size="md" type="button" @click="closeCreateSheet">
             Отмена
           </BaseButton>
           <BaseButton
@@ -1436,6 +1455,11 @@ function clearAttachedMedia() {
   attachedMedia.value = [];
 }
 
+function closeCreateSheet() {
+  createOpen.value = false;
+  clearAttachedMedia();
+}
+
 function openCreateSheet() {
   formError.value = '';
   form.title = '';
@@ -1562,7 +1586,7 @@ async function handlePublish() {
         },
         submitKey.value
       );
-      createOpen.value = false;
+      closeCreateSheet();
       activeTab.value = 'history';
       pageSuccess.value = 'Анонс поставлен в очередь доставки клиентам';
       return;
@@ -1587,7 +1611,7 @@ async function handlePublish() {
       },
       submitKey.value
     );
-    createOpen.value = false;
+    closeCreateSheet();
     activeTab.value = 'plan';
     pageSuccess.value =
       form.publishMode === 'draft'
