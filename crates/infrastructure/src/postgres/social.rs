@@ -1564,7 +1564,7 @@ impl SocialRepoPort for PgSocialRepo {
         .await
         .map_err(|_| DomainError::Internal("update ig container status failed".into()))?;
 
-        let next_run = Utc::now() + Duration::seconds(poll_after_secs.clamp(5, 60));
+        let next_run = Utc::now() + Duration::seconds(poll_after_secs.clamp(0, 60));
         sqlx::query(
             r#"
             UPDATE jobs

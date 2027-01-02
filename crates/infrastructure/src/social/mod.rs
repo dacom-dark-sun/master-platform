@@ -745,7 +745,7 @@ impl SocialPublisherPort for NativeSocialPublisher {
             {
                 return Ok(SocialPublishOutcome::PendingContainer {
                     container_id: format!("ig-sandbox-{}", target.id.simple()),
-                    poll_after_secs: 5,
+                    poll_after_secs: 0,
                 });
             }
             let fake_id = format!("sandbox-{}", &target.id.simple().to_string()[..8]);

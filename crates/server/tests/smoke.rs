@@ -2350,11 +2350,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     assert_eq!(tick1.pending_container, 1);
     assert_eq!(tick1.purged_media, 0);
 
-    // Продвигаем run_at poll_ig_container на now() и запускаем Тик 2 -> IG публикуется и буфер немедленно очищается!
-    sqlx::query("UPDATE jobs SET run_at = now() - interval '1 second' WHERE job_type = 'poll_ig_container'")
-        .execute(&pool)
-        .await
-        .unwrap();
+    // В DEV_SANDBOX poll_after_secs=0, поэтому на Тике 2 IG публикуется и буфер немедленно очищается!
     let tick2 = social.process_social_jobs_once(20).await.unwrap();
     assert_eq!(tick2.published, 1);
     assert_eq!(tick2.purged_media, 1);
@@ -2641,13 +2637,12 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         .await
         .unwrap();
     assert_eq!(cancel_orig.status(), StatusCode::OK);
-    let media2_deleted: Option<chrono::DateTime<chrono::Utc>> =
-        sqlx::query_scalar("SELECT deleted_at FROM social_media_assets WHERE id = $1")
-            .bind(uuid::Uuid::parse_str(&media2_id).unwrap())
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert!(media2_deleted.is_none());
+    let cancel_orig_json: serde_json::Value = serde_json::from_slice(
+        &cancel_orig.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(cancel_orig_json["status"], "cancelled");
+    assert!(cancel_orig_json["media"][0]["deleted_at"].is_null());
 
     // Проверяем маршрут старта Instagram OAuth (возвращает signed state + configured=false без ключей)
     let ig_oauth = app
