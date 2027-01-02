@@ -1,18 +1,23 @@
 // Клиентский генератор чередующихся текстовых карточек-подложек (0% нагрузки на CPU сервера).
-// Аналог helpers/note_card.py на HTML5 Canvas: 1080x1920 (Истории) и 1080x1350 (Пост),
-// авто-подбор кегля, авто-нарезка на слайды «1/2», «2/2» и чередование тем.
+// 1080x1350 (Пост 4:5) и 1080x1920 (История 9:16), авто-подбор кегля с точным замером заголовка
+// и основного текста, авто-нарезка на слайды «1/2», «2/2» и чередование тем.
 
 export type CardTheme = 'light' | 'dark' | 'jade';
 export type CardFormat = 'story' | 'post';
 
 export interface GeneratedSlide {
   blob: Blob;
-  previewUrl: string;
   width: number;
   height: number;
   theme: CardTheme;
   index: number;
   total: number;
+}
+
+interface StyledLine {
+  text: string;
+  isHeadline: boolean;
+  isSpacer?: boolean;
 }
 
 const PALETTE: Record<
@@ -64,42 +69,60 @@ function wrapParagraph(
   return lines;
 }
 
-function paginateText(
+function paginateStyledLines(
   ctx: CanvasRenderingContext2D,
-  rawText: string,
+  title: string,
+  body: string,
+  headFont: string,
+  bodyFont: string,
   maxWidth: number,
   maxLinesPerSlide: number
-): string[][] {
-  const paragraphs = rawText
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((p) => p.trim());
-  const allLines: string[] = [];
-  for (let i = 0; i < paragraphs.length; i++) {
-    if (!paragraphs[i]) {
-      if (allLines.length > 0 && allLines[allLines.length - 1] !== '') {
-        allLines.push('');
-      }
-      continue;
+): StyledLine[][] {
+  const allLines: StyledLine[] = [];
+
+  const cleanTitle = title.trim();
+  if (cleanTitle) {
+    ctx.font = headFont;
+    for (const line of wrapParagraph(ctx, cleanTitle, maxWidth)) {
+      allLines.push({ text: line, isHeadline: true });
     }
-    const wrapped = wrapParagraph(ctx, paragraphs[i], maxWidth);
-    allLines.push(...wrapped);
-    if (i < paragraphs.length - 1) {
-      allLines.push('');
+    if (body.trim()) {
+      allLines.push({ text: '', isHeadline: false, isSpacer: true });
     }
   }
-  while (allLines.length > 0 && allLines[allLines.length - 1] === '') {
+
+  const cleanBody = body.replace(/\r\n/g, '\n').trim();
+  if (cleanBody) {
+    ctx.font = bodyFont;
+    const paragraphs = cleanBody.split('\n').map((p) => p.trim());
+    for (let i = 0; i < paragraphs.length; i++) {
+      if (!paragraphs[i]) {
+        if (allLines.length > 0 && !allLines[allLines.length - 1].isSpacer) {
+          allLines.push({ text: '', isHeadline: false, isSpacer: true });
+        }
+        continue;
+      }
+      for (const line of wrapParagraph(ctx, paragraphs[i], maxWidth)) {
+        allLines.push({ text: line, isHeadline: false });
+      }
+      if (i < paragraphs.length - 1) {
+        allLines.push({ text: '', isHeadline: false, isSpacer: true });
+      }
+    }
+  }
+
+  while (allLines.length > 0 && allLines[allLines.length - 1].isSpacer) {
     allLines.pop();
   }
-  if (allLines.length === 0) return [['']];
+  if (allLines.length === 0) return [[{ text: '', isHeadline: false }]];
 
-  const slides: string[][] = [];
-  let cur: string[] = [];
+  const slides: StyledLine[][] = [];
+  let cur: StyledLine[] = [];
   for (const line of allLines) {
-    if (cur.length >= maxLinesPerSlide && line !== '') {
+    if (cur.length >= maxLinesPerSlide && !line.isSpacer) {
       slides.push(cur);
       cur = [line];
-    } else if (cur.length === 0 && line === '') {
+    } else if (cur.length === 0 && line.isSpacer) {
       continue;
     } else {
       cur.push(line);
@@ -128,7 +151,6 @@ export async function renderTextCardSlides(opts: {
   const contentWidth = width - padX * 2;
   const usableHeight = height - safeTop - safeBottom - 160;
 
-  const fullText = [opts.title.trim(), opts.body.trim()].filter(Boolean).join('\n\n');
   const measureCanvas = document.createElement('canvas');
   measureCanvas.width = width;
   measureCanvas.height = height;
@@ -137,18 +159,30 @@ export async function renderTextCardSlides(opts: {
     throw new Error('Браузер не поддерживает Canvas 2D для генерации карточек');
   }
 
-  // Подбираем комфортный кегль (от 54px до 40px); если текст длинный — режем на слайды.
+  // Подбираем комфортный кегль (от 54px до 40px) с раздельным замером заголовка и основного текста.
   let chosenFontSize = 44;
-  let pages: string[][] = [];
+  let pages: StyledLine[][] = [];
   for (const fs of [54, 48, 44, 40]) {
-    mctx.font = `500 ${fs}px Onest, -apple-system, BlinkMacSystemFont, sans-serif`;
-    const lineHeight = Math.round(fs * 1.44);
+    const headFont = `700 ${Math.round(fs * 1.15)}px Geologica, Onest, sans-serif`;
+    const bodyFont = `500 ${fs}px Onest, -apple-system, BlinkMacSystemFont, sans-serif`;
+    const lineHeight = Math.round(fs * 1.46);
     const maxLines = Math.max(4, Math.floor(usableHeight / lineHeight));
-    const candidate = paginateText(mctx, fullText, contentWidth, maxLines);
+    const candidate = paginateStyledLines(
+      mctx,
+      opts.title,
+      opts.body,
+      headFont,
+      bodyFont,
+      contentWidth,
+      maxLines
+    );
     chosenFontSize = fs;
     pages = candidate;
     if (candidate.length === 1) break;
   }
+
+  const headFont = `700 ${Math.round(chosenFontSize * 1.15)}px Geologica, Onest, sans-serif`;
+  const bodyFont = `500 ${chosenFontSize}px Onest, -apple-system, BlinkMacSystemFont, sans-serif`;
 
   const themeOrder: CardTheme[] =
     opts.theme === 'dark'
@@ -178,29 +212,26 @@ export async function renderTextCardSlides(opts: {
     // Шапка — название мастерской
     ctx.fillStyle = pal.muted;
     ctx.font = '600 28px Geologica, Onest, sans-serif';
-    ctx.fillText(opts.headerLabel.toUpperCase().slice(0, 42), padX, safeTop + 56);
+    ctx.fillText(opts.headerLabel.toUpperCase().slice(0, 42), padX, safeTop + 56, contentWidth);
 
     // Тонкая разделительная линия
     ctx.fillStyle = pal.line;
     ctx.fillRect(padX, safeTop + 82, contentWidth, 2);
 
-    // Основной текст
+    // Заголовок и основной текст
     const lines = pages[idx];
-    const lineHeight = Math.round(chosenFontSize * 1.44);
-    let y = safeTop + 152;
-    for (let li = 0; li < lines.length; li++) {
-      const line = lines[li];
-      if (!line) {
-        y += Math.round(lineHeight * 0.65);
+    const lineHeight = Math.round(chosenFontSize * 1.46);
+    const headLineHeight = Math.round(chosenFontSize * 1.56);
+    let y = safeTop + 156;
+    for (const line of lines) {
+      if (line.isSpacer || !line.text) {
+        y += Math.round(lineHeight * 0.55);
         continue;
       }
-      const isHeadline = idx === 0 && li === 0 && opts.title.trim().length > 0;
       ctx.fillStyle = pal.ink;
-      ctx.font = isHeadline
-        ? `700 ${Math.round(chosenFontSize * 1.15)}px Geologica, Onest, sans-serif`
-        : `500 ${chosenFontSize}px Onest, -apple-system, BlinkMacSystemFont, sans-serif`;
-      ctx.fillText(line, padX, y);
-      y += lineHeight;
+      ctx.font = line.isHeadline ? headFont : bodyFont;
+      ctx.fillText(line.text, padX, y, contentWidth);
+      y += line.isHeadline ? headLineHeight : lineHeight;
     }
 
     // Подвал: ссылка на витрину и счётчик слайдов «1/2»
@@ -227,10 +258,8 @@ export async function renderTextCardSlides(opts: {
         0.88
       );
     });
-    const previewUrl = URL.createObjectURL(blob);
     slides.push({
       blob,
-      previewUrl,
       width,
       height,
       theme: slideTheme,

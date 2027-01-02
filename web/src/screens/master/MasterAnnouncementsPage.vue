@@ -548,12 +548,12 @@
       <template v-else>
         <section class="card buffer-banner">
           <div class="bb-copy">
-            <span class="bb-title">Временное хранилище файлов (до 14 дней)</span>
+            <span class="bb-title">Временное хранилище файлов</span>
             <p class="bb-desc">
               {{
                 social.externalS3Configured
-                  ? 'Облачное хранилище подключено: фото и видео доставляются во все соцсети, включая Instagram, и удаляются сразу после выхода поста.'
-                  : 'Работает встроенное хранилище сервера. Для публикации в Instagram администратор подключает внешнее хранилище.'
+                  ? 'Облачное хранилище активно: файлы хранятся до выхода поста (максимум 14 дней) и удаляются сразу после публикации во всех каналах.'
+                  : 'Файлы хранятся до выхода поста (максимум 14 дней) и удаляются сразу после публикации. Для Instagram требуется облачное хранилище.'
               }}
             </p>
           </div>
@@ -1074,7 +1074,7 @@ const expandedChannelByPost = reactive<Record<string, string | null>>({});
 const slideIndexByPost = reactive<Record<string, number>>({});
 
 const cardTheme = ref<CardTheme>('light');
-const cardFormat = ref<CardFormat>('story');
+const cardFormat = ref<CardFormat>('post');
 const attachedMedia = ref<(SocialMediaAssetDto & { previewUrl?: string })[]>([]);
 const selectedAccountIds = ref<string[]>([]);
 const igKindsByAccount = reactive<Record<string, SocialPostKindType>>({});
@@ -1828,6 +1828,7 @@ onMounted(async () => {
 .tab-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
   min-height: 44px;
   padding: 0 14px;
@@ -1835,7 +1836,23 @@ onMounted(async () => {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--ink-2);
+  white-space: nowrap;
   transition: background var(--t-ui) var(--ease-out), color var(--t-ui) var(--ease-out);
+}
+
+@media (max-width: 479px) {
+  .tabs-bar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    gap: 4px;
+  }
+
+  .tab-btn {
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 12.5px;
+  }
 }
 
 .tab-btn.is-active {
@@ -2051,6 +2068,12 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 
+@media (max-width: 539px) {
+  .sf-channels-bar {
+    margin-inline-start: -5px;
+  }
+}
+
 .ch-icon-btn {
   min-width: 44px;
   min-height: 44px;
@@ -2103,18 +2126,24 @@ onMounted(async () => {
 
 .ch-status-dot.is-jade {
   background: var(--jade);
+  border-radius: 50%;
 }
 
 .ch-status-dot.is-info {
   background: var(--info);
+  border-radius: 2px;
 }
 
 .ch-status-dot.is-danger {
   background: var(--danger);
+  border-radius: 1px;
+  transform: rotate(45deg);
 }
 
 .ch-status-dot.is-neutral {
-  background: var(--ink-3);
+  background: var(--surface);
+  border: 2px solid var(--ink-3);
+  border-radius: 50%;
 }
 
 /* Раскрытая строка статуса по клику на иконку площадки */
@@ -2175,9 +2204,12 @@ onMounted(async () => {
   text-decoration: underline;
 }
 
-/* Развёрнутое медиа-превью поста (фото / видео / карусель) */
+/* Развёрнутое медиа-превью поста (фото / видео / карусель) без пустых боковых крыльев */
 .sf-media-stage {
   position: relative;
+  width: fit-content;
+  max-width: 100%;
+  align-self: center;
   border-radius: var(--r-m);
   overflow: hidden;
   background: var(--surface-muted);
@@ -2189,11 +2221,12 @@ onMounted(async () => {
 
 .sf-media-img,
 .sf-media-video {
-  width: 100%;
-  max-height: 440px;
+  max-width: 100%;
+  max-height: 460px;
+  width: auto;
+  height: auto;
   object-fit: contain;
   display: block;
-  background: var(--surface-muted);
 }
 
 .carousel-nav {
