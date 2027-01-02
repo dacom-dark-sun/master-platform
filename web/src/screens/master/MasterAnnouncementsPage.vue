@@ -221,60 +221,62 @@
 
             <!-- Раскрываемая деталь по нажатой иконке соцсети -->
             <div
-              v-if="selectedChannelForPost(post)"
+              v-if="isClientsDetailOpen(post)"
               class="sf-channel-detail"
               data-testid="channel-detail-panel"
             >
-              <template v-if="selectedChannelForPost(post)?.kind === 'clients'">
-                <div class="scd-copy">
-                  <span class="scd-name">Клиенты мастерской</span>
-                  <span class="scd-sub">Рассылка по базе с согласием 152-ФЗ</span>
-                </div>
-                <StatusBadge
-                  :tone="post.client_announcement_id ? 'jade' : 'info'"
-                  :shape="post.client_announcement_id ? 'check' : 'dot'"
+              <div class="scd-copy">
+                <span class="scd-name">Клиенты мастерской</span>
+                <span class="scd-sub">Рассылка по базе с согласием 152-ФЗ</span>
+              </div>
+              <StatusBadge
+                :tone="post.client_announcement_id ? 'jade' : 'info'"
+                :shape="post.client_announcement_id ? 'check' : 'dot'"
+              >
+                {{ post.client_announcement_id ? 'Отправлено' : 'В очереди' }}
+              </StatusBadge>
+            </div>
+            <div
+              v-else-if="selectedTargetForPost(post)"
+              class="sf-channel-detail"
+              data-testid="channel-detail-panel"
+            >
+              <div class="scd-copy">
+                <span class="scd-name">
+                  {{ platformLabel(selectedTargetForPost(post)!.platform) }}
+                  · {{ kindLabel(selectedTargetForPost(post)!.post_kind) }}
+                </span>
+                <span class="scd-sub">
+                  {{ selectedTargetForPost(post)!.account_display_name }}
+                </span>
+                <span
+                  v-if="selectedTargetForPost(post)!.error_message"
+                  class="scd-err"
                 >
-                  {{ post.client_announcement_id ? 'Отправлено' : 'В очереди' }}
+                  {{ selectedTargetForPost(post)!.error_message }}
+                </span>
+              </div>
+              <div class="scd-right">
+                <a
+                  v-if="
+                    selectedTargetForPost(post)!.external_url &&
+                    selectedTargetForPost(post)!.external_url!.startsWith('https://')
+                  "
+                  :href="selectedTargetForPost(post)!.external_url!"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="tp-link"
+                >
+                  Открыть
+                  <AppIcon name="external" :size="13" />
+                </a>
+                <StatusBadge
+                  :tone="targetStatusTone(selectedTargetForPost(post)!.status)"
+                  :shape="targetStatusShape(selectedTargetForPost(post)!.status)"
+                >
+                  {{ targetStatusLabel(selectedTargetForPost(post)!.status) }}
                 </StatusBadge>
-              </template>
-              <template v-else-if="selectedChannelForPost(post)?.target">
-                <div class="scd-copy">
-                  <span class="scd-name">
-                    {{ platformLabel(selectedChannelForPost(post)!.target!.platform) }}
-                    · {{ kindLabel(selectedChannelForPost(post)!.target!.post_kind) }}
-                  </span>
-                  <span class="scd-sub">
-                    {{ selectedChannelForPost(post)!.target!.account_display_name }}
-                  </span>
-                  <span
-                    v-if="selectedChannelForPost(post)!.target!.error_message"
-                    class="scd-err"
-                  >
-                    {{ selectedChannelForPost(post)!.target!.error_message }}
-                  </span>
-                </div>
-                <div class="scd-right">
-                  <a
-                    v-if="
-                      selectedChannelForPost(post)!.target!.external_url &&
-                      selectedChannelForPost(post)!.target!.external_url!.startsWith('https://')
-                    "
-                    :href="selectedChannelForPost(post)!.target!.external_url!"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="tp-link"
-                  >
-                    Открыть
-                    <AppIcon name="external" :size="13" />
-                  </a>
-                  <StatusBadge
-                    :tone="targetStatusTone(selectedChannelForPost(post)!.target!.status)"
-                    :shape="targetStatusShape(selectedChannelForPost(post)!.target!.status)"
-                  >
-                    {{ targetStatusLabel(selectedChannelForPost(post)!.target!.status) }}
-                  </StatusBadge>
-                </div>
-              </template>
+              </div>
             </div>
 
             <!-- Развёрнутое медиа-превью как в настоящей соцсети (фото / видео / карусель) -->
@@ -446,31 +448,29 @@
               </div>
             </header>
 
-            <div v-if="selectedChannelForPost(post)" class="sf-channel-detail">
-              <template v-if="selectedChannelForPost(post)?.kind === 'clients'">
-                <span class="scd-name">Клиенты мастерской · доставлено</span>
-              </template>
-              <template v-else-if="selectedChannelForPost(post)?.target">
-                <div class="scd-copy">
-                  <span class="scd-name">
-                    {{ platformLabel(selectedChannelForPost(post)!.target!.platform) }}
-                    · {{ selectedChannelForPost(post)!.target!.account_display_name }}
-                  </span>
-                </div>
-                <a
-                  v-if="
-                    selectedChannelForPost(post)!.target!.external_url &&
-                    selectedChannelForPost(post)!.target!.external_url!.startsWith('https://')
-                  "
-                  :href="selectedChannelForPost(post)!.target!.external_url!"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="tp-link"
-                >
-                  Открыть
-                  <AppIcon name="external" :size="13" />
-                </a>
-              </template>
+            <div v-if="isClientsDetailOpen(post)" class="sf-channel-detail">
+              <span class="scd-name">Клиенты мастерской · доставлено</span>
+            </div>
+            <div v-else-if="selectedTargetForPost(post)" class="sf-channel-detail">
+              <div class="scd-copy">
+                <span class="scd-name">
+                  {{ platformLabel(selectedTargetForPost(post)!.platform) }}
+                  · {{ selectedTargetForPost(post)!.account_display_name }}
+                </span>
+              </div>
+              <a
+                v-if="
+                  selectedTargetForPost(post)!.external_url &&
+                  selectedTargetForPost(post)!.external_url!.startsWith('https://')
+                "
+                :href="selectedTargetForPost(post)!.external_url!"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="tp-link"
+              >
+                Открыть
+                <AppIcon name="external" :size="13" />
+              </a>
             </div>
 
             <p v-if="post.body" class="sf-text is-clamped">{{ post.body }}</p>
@@ -1379,14 +1379,14 @@ function toggleChannelDetail(postId: string, key: string) {
   expandedChannelByPost[postId] = expandedChannelByPost[postId] === key ? null : key;
 }
 
-function selectedChannelForPost(
-  post: SocialPostDto
-): { kind: 'clients' } | { kind: 'target'; target: SocialPostTargetDto } | null {
+function isClientsDetailOpen(post: SocialPostDto): boolean {
+  return expandedChannelByPost[post.id] === 'clients' && post.publish_to_clients;
+}
+
+function selectedTargetForPost(post: SocialPostDto): SocialPostTargetDto | null {
   const key = expandedChannelByPost[post.id];
-  if (!key) return null;
-  if (key === 'clients' && post.publish_to_clients) return { kind: 'clients' };
-  const target = post.targets.find((t) => t.id === key);
-  return target ? { kind: 'target', target } : null;
+  if (!key || key === 'clients') return null;
+  return post.targets.find((t) => t.id === key) ?? null;
 }
 
 function activeMediaForPost(post: SocialPostDto): SocialMediaAssetDto[] {
