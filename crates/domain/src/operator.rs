@@ -18,6 +18,9 @@ pub const ALLOWED_AGENT_SCOPES: &[&str] = &[
     "crm:read",
     "crm:write",
     "announcements:read",
+    "social:read",
+    "social:draft",
+    "social:write",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -6,6 +6,7 @@ use master_platform_application::operator::OperatorService;
 use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
+use master_platform_application::social::SocialService;
 use master_platform_domain::ports::{HealthCheckPort, MasterLookupPort};
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
 use master_platform_infrastructure::export::crm_exporter::NativeCrmExporter;
@@ -18,11 +19,15 @@ use master_platform_infrastructure::postgres::operator::PgOperatorRepo;
 use master_platform_infrastructure::postgres::orders::PgOrderRepo;
 use master_platform_infrastructure::postgres::qr::PgQrRepo;
 use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
+use master_platform_infrastructure::postgres::social::PgSocialRepo;
 use master_platform_infrastructure::postgres::{
     connect_pool, run_migrations, NoopHealthChecker, PgHealthChecker,
 };
 use master_platform_infrastructure::realtime::PgRealtimeEventBus;
+use master_platform_infrastructure::s3::social_buffer::{SocialBufferStorage, SocialS3Config};
 use master_platform_infrastructure::s3::{HybridMediaStorage, NativeImageProcessor, S3Config};
+use master_platform_infrastructure::social::cipher::AesGcmTokenCipher;
+use master_platform_infrastructure::social::NativeSocialPublisher;
 use master_platform_server::config::AppConfig;
 use master_platform_server::http::{build_router, AppState};
 use master_platform_server::workers::jobs_worker::run_jobs_worker;
@@ -76,6 +81,28 @@ async fn main() {
         _ => None,
     };
 
+    let social_s3_cfg = match (
+        &cfg.social_s3_endpoint,
+        &cfg.social_s3_bucket,
+        &cfg.social_s3_access_key,
+        &cfg.social_s3_secret_key,
+    ) {
+        (Some(endpoint), Some(bucket), Some(access_key), Some(secret_key)) => {
+            Some(SocialS3Config {
+                endpoint: endpoint.clone(),
+                bucket: bucket.clone(),
+                region: cfg.social_s3_region.clone(),
+                access_key: access_key.clone(),
+                secret_key: secret_key.clone(),
+                public_base_url: cfg
+                    .social_s3_public_base_url
+                    .clone()
+                    .unwrap_or_else(|| format!("{}/{}", endpoint.trim_end_matches('/'), bucket)),
+            })
+        }
+        _ => None,
+    };
+
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     let (
@@ -87,6 +114,7 @@ async fn main() {
         crm_svc,
         messaging_svc,
         operator_svc,
+        social_svc,
         realtime_bus,
         master_lookup,
     ): (
@@ -98,6 +126,7 @@ async fn main() {
         Option<Arc<CrmService>>,
         Option<Arc<MessagingService>>,
         Option<Arc<OperatorService>>,
+        Option<Arc<SocialService>>,
         Option<Arc<PgRealtimeEventBus>>,
         Option<Arc<dyn MasterLookupPort>>,
     ) = match &cfg.database_url {
@@ -183,12 +212,38 @@ async fn main() {
                 media_storage,
             ));
 
-            // Фоновый воркер очереди jobs (FOR UPDATE SKIP LOCKED): доставка и 152-ФЗ purge_media.
+            let social_storage = Arc::new(SocialBufferStorage::new(
+                pool.clone(),
+                social_s3_cfg,
+                cfg.public_url.clone(),
+            ));
+            let social_publisher = Arc::new(NativeSocialPublisher::new(
+                cfg.telegram_bot_token.clone(),
+                cfg.vk_client_id.clone(),
+                cfg.dev_sandbox,
+            ));
+            let social_cipher = Arc::new(AesGcmTokenCipher::from_secret(&cfg.app_secret_key));
+            let social = Arc::new(SocialService::new(
+                Arc::new(PgSocialRepo::new(pool.clone())),
+                social_storage,
+                social_publisher,
+                social_cipher,
+                messaging.clone(),
+            ));
+
+            // Фоновый воркер очереди jobs (FOR UPDATE SKIP LOCKED): доставка, кросспостинг и 152-ФЗ purge_media.
             let worker_messaging = messaging.clone();
             let worker_operator = operator.clone();
+            let worker_social = social.clone();
             let worker_shutdown = shutdown_rx.clone();
             tokio::spawn(async move {
-                run_jobs_worker(worker_messaging, worker_operator, worker_shutdown).await;
+                run_jobs_worker(
+                    worker_messaging,
+                    worker_operator,
+                    worker_social,
+                    worker_shutdown,
+                )
+                .await;
             });
 
             // Периодическая очистка SSE-буфера старше 24 часов.
@@ -219,6 +274,7 @@ async fn main() {
                 Some(crm),
                 Some(messaging),
                 Some(operator),
+                Some(social),
                 Some(realtime),
                 Some(showcase_repo),
             )
@@ -230,6 +286,7 @@ async fn main() {
             tracing::warn!("DATABASE_URL is not set; starting in DEV_SANDBOX smoke mode");
             (
                 Arc::new(NoopHealthChecker),
+                None,
                 None,
                 None,
                 None,
@@ -252,6 +309,7 @@ async fn main() {
         crm: crm_svc,
         messaging: messaging_svc,
         operator: operator_svc,
+        social: social_svc,
         realtime: realtime_bus,
         master_lookup,
         crypto,

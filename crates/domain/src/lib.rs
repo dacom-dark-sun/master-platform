@@ -8,6 +8,7 @@ pub mod ports;
 pub mod qr;
 pub mod realtime;
 pub mod showcase;
+pub mod social;
 pub mod types;
 
 pub use error::DomainError;

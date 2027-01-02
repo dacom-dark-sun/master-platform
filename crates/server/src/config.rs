@@ -32,6 +32,12 @@ pub struct AppConfig {
     pub s3_access_key: Option<String>,
     pub s3_secret_key: Option<String>,
     pub s3_public_base_url: Option<String>,
+    pub social_s3_endpoint: Option<String>,
+    pub social_s3_bucket: Option<String>,
+    pub social_s3_region: String,
+    pub social_s3_access_key: Option<String>,
+    pub social_s3_secret_key: Option<String>,
+    pub social_s3_public_base_url: Option<String>,
     pub dev_sandbox: bool,
 }
 
@@ -49,6 +55,7 @@ impl fmt::Debug for AppConfig {
             .field("max_configured", &self.max_bot_token.is_some())
             .field("vapid_configured", &self.vapid_public_key.is_some())
             .field("s3_configured", &self.s3_endpoint.is_some())
+            .field("social_s3_configured", &self.social_s3_endpoint.is_some())
             .field("dev_sandbox", &self.dev_sandbox)
             .finish()
     }
@@ -139,6 +146,12 @@ impl AppConfig {
             s3_access_key: opt_env("S3_ACCESS_KEY"),
             s3_secret_key: opt_env("S3_SECRET_KEY"),
             s3_public_base_url: opt_env("S3_PUBLIC_BASE_URL"),
+            social_s3_endpoint: opt_env("SOCIAL_S3_ENDPOINT"),
+            social_s3_bucket: opt_env("SOCIAL_S3_BUCKET"),
+            social_s3_region: opt_env("SOCIAL_S3_REGION").unwrap_or_else(|| "auto".to_string()),
+            social_s3_access_key: opt_env("SOCIAL_S3_ACCESS_KEY"),
+            social_s3_secret_key: opt_env("SOCIAL_S3_SECRET_KEY"),
+            social_s3_public_base_url: opt_env("SOCIAL_S3_PUBLIC_BASE_URL"),
             dev_sandbox,
         }
     }

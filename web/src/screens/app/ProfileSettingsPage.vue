@@ -611,6 +611,9 @@ const DEFAULT_SCOPES = [
   'crm:read',
   'crm:write',
   'announcements:read',
+  'social:read',
+  'social:draft',
+  'social:write',
 ];
 
 const availableScopes = computed(() =>

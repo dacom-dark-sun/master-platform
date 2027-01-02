@@ -6,3 +6,4 @@ pub mod operator;
 pub mod orders;
 pub mod qr;
 pub mod showcase;
+pub mod social;

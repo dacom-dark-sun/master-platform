@@ -1,4 +1,16 @@
 import type {
+  ConnectSocialAccountRequest,
+  CreateSocialPostRequest,
+  PresignedSocialUploadResponse,
+  PresignSocialMediaRequest,
+  SocialAccountDto,
+  SocialAccountListResponse,
+  SocialMediaAssetDto,
+  SocialPostDto,
+  SocialPostListResponse,
+  UpdateSocialPostRequest,
+} from './socialTypes';
+import type {
   AbuseReportDto,
   AbuseReportListResponse,
   AdjustBonusRequest,
@@ -664,4 +676,124 @@ export function adminListAuditLog(cursor?: string, limit = 30): Promise<AuditLog
   if (cursor) params.set('cursor', cursor);
   params.set('limit', String(limit));
   return apiRequest<AuditLogListResponse>(`/api/v1/admin/audit-log?${params.toString()}`);
+}
+
+// --- E10: Мультиканальные анонсы, контент-календарь и кросспостинг ---
+
+export function listMasterSocialAccounts(): Promise<SocialAccountListResponse> {
+  return apiRequest<SocialAccountListResponse>('/api/v1/master/social-accounts');
+}
+
+export function connectMasterSocialAccount(
+  payload: ConnectSocialAccountRequest
+): Promise<SocialAccountDto> {
+  return apiRequest<SocialAccountDto>('/api/v1/master/social-accounts', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteMasterSocialAccount(id: string): Promise<void> {
+  return apiRequest<void>(`/api/v1/master/social-accounts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function presignMasterSocialMedia(
+  payload: PresignSocialMediaRequest
+): Promise<PresignedSocialUploadResponse> {
+  return apiRequest<PresignedSocialUploadResponse>('/api/v1/master/social-media/presign', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadSocialMediaBlob(
+  presigned: PresignedSocialUploadResponse,
+  file: Blob,
+  mimeType: string
+): Promise<SocialMediaAssetDto | null> {
+  const res = await fetch(presigned.upload_url, {
+    method: presigned.upload_method || 'PUT',
+    credentials: presigned.direct_s3 ? 'omit' : 'same-origin',
+    headers: { 'Content-Type': mimeType },
+    body: file,
+  });
+  if (!res.ok) {
+    throw new ApiClientError(res.status, 'UPLOAD_FAILED', 'Не удалось загрузить медиафайл в буфер');
+  }
+  if (!presigned.direct_s3) {
+    return (await res.json()) as SocialMediaAssetDto;
+  }
+  return null;
+}
+
+export function confirmMasterSocialMedia(
+  id: string,
+  meta: { width?: number | null; height?: number | null; duration_sec?: number | null }
+): Promise<SocialMediaAssetDto> {
+  return apiRequest<SocialMediaAssetDto>(
+    `/api/v1/master/social-media/${encodeURIComponent(id)}/confirm`,
+    {
+      method: 'POST',
+      body: JSON.stringify(meta),
+    }
+  );
+}
+
+export function listMasterSocialPosts(options?: {
+  from?: string;
+  to?: string;
+  cursor?: string;
+  limit?: number;
+}): Promise<SocialPostListResponse> {
+  const params = new URLSearchParams();
+  if (options?.from) params.set('from', options.from);
+  if (options?.to) params.set('to', options.to);
+  if (options?.cursor) params.set('cursor', options.cursor);
+  params.set('limit', String(options?.limit ?? 30));
+  return apiRequest<SocialPostListResponse>(`/api/v1/master/social-posts?${params.toString()}`);
+}
+
+export function createMasterSocialPost(
+  payload: CreateSocialPostRequest,
+  idempotencyKey?: string
+): Promise<SocialPostDto> {
+  return apiRequest<SocialPostDto>('/api/v1/master/social-posts', {
+    method: 'POST',
+    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateMasterSocialPost(
+  id: string,
+  payload: UpdateSocialPostRequest
+): Promise<SocialPostDto> {
+  return apiRequest<SocialPostDto>(`/api/v1/master/social-posts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function cancelMasterSocialPost(id: string): Promise<SocialPostDto> {
+  return apiRequest<SocialPostDto>(`/api/v1/master/social-posts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function duplicateMasterSocialPost(id: string, asDraft = true): Promise<SocialPostDto> {
+  return apiRequest<SocialPostDto>(
+    `/api/v1/master/social-posts/${encodeURIComponent(id)}/duplicate`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ as_draft: asDraft }),
+    }
+  );
+}
+
+export function retryMasterSocialPost(id: string): Promise<SocialPostDto> {
+  return apiRequest<SocialPostDto>(`/api/v1/master/social-posts/${encodeURIComponent(id)}/retry`, {
+    method: 'POST',
+  });
 }

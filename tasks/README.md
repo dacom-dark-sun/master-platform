@@ -13,3 +13,4 @@
 | **E07** | Каналы уведомлений, боты, очередь `jobs` и анонсы | `done` | `PASS` | `PASS` | [E07-messaging.md](E07-messaging.md) |
 | **E08** | Панель оператора 152-ФЗ и агент-готовое API | `done` | `PASS` | `PASS` | [E08-operator-api.md](E08-operator-api.md) |
 | **E09** | Сквозной визуальный аудит, релизный бинарник и приёмка | `done` | `PASS` | `PASS` | [E09-acceptance.md](E09-acceptance.md) |
+| **E10** | Мультиканальные анонсы, контент-календарь и кросспостинг | `in_progress` | `pending` | `pending` | [E10-social-crossposting.md](E10-social-crossposting.md) |

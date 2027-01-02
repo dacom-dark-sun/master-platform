@@ -376,7 +376,6 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   const pdnBox = page.getByTestId('consent-pdn');
   await expect(pdnBox).not.toBeChecked();
   await pdnBox.check();
-  await page.getByTestId('consent-marketing').check();
 
   await page.locator('input.code-input').fill(code);
   await page.locator('input[autocomplete="name"]').fill('Анна Соколова');
@@ -635,16 +634,41 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await captureLightDark(page, 'master-clients', 390, 844);
   await captureLightDark(page, 'master-clients', 1280, 860);
 
-  // E07: Мастер открывает «Анонсы», создаёт анонс для всех клиентов (без недельных лимитов) и снимает скриншоты
+  // E07 + E10: Мастер открывает «Анонсы», подключает Telegram-канал и Instagram,
+  // генерирует карточку-подложку на Canvas и публикует мультиканальный анонс (клиенты + TG + IG Story).
   await page.goto('/app/master/announcements', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Недельный лимит защиты от спама')).toHaveCount(0);
+
+  await page.getByTestId('tab-social-channels').click();
+  await page.getByTestId('open-connect-social-btn').click();
+  await page.getByTestId('connect-platform-select').selectOption('telegram_channel');
+  await page.getByTestId('connect-display-name-input').fill('Керамика Анны (TG)');
+  await page.getByTestId('connect-external-id-input').fill('@anna_ceramics');
+  await page.getByTestId('connect-social-submit-btn').click();
+  await expect(page.getByText('Керамика Анны (TG)')).toBeVisible();
+
+  await page.getByTestId('open-connect-social-btn').click();
+  await page.getByTestId('connect-platform-select').selectOption('instagram');
+  await page.getByTestId('connect-display-name-input').fill('anna.ceramics');
+  await page.getByTestId('connect-external-id-input').fill('17841400123456789');
+  await page.getByTestId('connect-access-token-input').fill('IGQWRP_e2e_test_token_123456');
+  await page.getByTestId('connect-social-submit-btn').click();
+  await expect(page.getByText('anna.ceramics')).toBeVisible();
+
+  await captureLightDark(page, 'master-social-channels', 390, 844);
+  await captureLightDark(page, 'master-social-channels', 1280, 860);
+
+  await page.getByTestId('tab-social-plan').click();
   await page.getByTestId('create-announcement-btn').click();
   await page.getByTestId('announcement-title-input').fill('Свежий обжиг: кружки и чайники');
   await page
     .getByTestId('announcement-body-input')
     .fill('В субботу с 12:00 достаём из печи новую серию кружек в нефритовой глазури.');
+  await page.getByTestId('generate-story-card-btn').click();
+  await expect(page.locator('.attached-item')).toBeVisible();
+  await page.getByTestId('ig-kind-story').click();
   await page.getByTestId('announcement-submit-btn').click();
-  await expect(page.getByText('Свежий обжиг: кружки и чайники')).toBeVisible();
+  await expect(page.getByText('Свежий обжиг: кружки и чайники').first()).toBeVisible();
   await captureLightDark(page, 'master-announcements', 390, 844);
   await captureLightDark(page, 'master-announcements', 1280, 860);
 

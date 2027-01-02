@@ -5,6 +5,7 @@ pub mod operator;
 pub mod orders;
 pub mod qr;
 pub mod showcase;
+pub mod social;
 
 use async_trait::async_trait;
 use master_platform_domain::ports::{DatabaseHealth, HealthCheckPort};

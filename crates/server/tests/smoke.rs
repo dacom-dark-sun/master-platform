@@ -9,6 +9,7 @@ use master_platform_application::operator::OperatorService;
 use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
+use master_platform_application::social::SocialService;
 use master_platform_infrastructure::auth::{AppCrypto, ConfiguredEmailSender, OAuthClient};
 use master_platform_infrastructure::export::crm_exporter::NativeCrmExporter;
 use master_platform_infrastructure::export::qr_renderer::NativeQrRenderer;
@@ -20,9 +21,13 @@ use master_platform_infrastructure::postgres::operator::PgOperatorRepo;
 use master_platform_infrastructure::postgres::orders::PgOrderRepo;
 use master_platform_infrastructure::postgres::qr::PgQrRepo;
 use master_platform_infrastructure::postgres::showcase::PgShowcaseRepo;
+use master_platform_infrastructure::postgres::social::PgSocialRepo;
 use master_platform_infrastructure::postgres::NoopHealthChecker;
 use master_platform_infrastructure::realtime::PgRealtimeEventBus;
+use master_platform_infrastructure::s3::social_buffer::SocialBufferStorage;
 use master_platform_infrastructure::s3::{HybridMediaStorage, NativeImageProcessor};
+use master_platform_infrastructure::social::cipher::AesGcmTokenCipher;
+use master_platform_infrastructure::social::NativeSocialPublisher;
 use master_platform_server::http::{build_router, AppState};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -37,6 +42,7 @@ fn test_router(dev_sandbox: bool) -> axum::Router {
         crm: None,
         messaging: None,
         operator: None,
+        social: None,
         realtime: None,
         master_lookup: None,
         crypto: Arc::new(AppCrypto::new(b"test-secret-key-for-smoke".to_vec())),
@@ -241,10 +247,21 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         crypto.clone(),
         media_storage,
     ));
+    let social = Arc::new(SocialService::new(
+        Arc::new(PgSocialRepo::new(pool.clone())),
+        Arc::new(SocialBufferStorage::new(
+            pool.clone(),
+            None,
+            "http://127.0.0.1:8085".to_string(),
+        )),
+        Arc::new(NativeSocialPublisher::new(None, None, true)),
+        Arc::new(AesGcmTokenCipher::from_secret("test-secret-key-for-smoke-32bytes")),
+        messaging.clone(),
+    ));
 
     let state = AppState {
         check_health: Arc::new(CheckHealth::new(
-            Arc::new(master_platform_infrastructure::postgres::PgHealthChecker::new(pool)),
+            Arc::new(master_platform_infrastructure::postgres::PgHealthChecker::new(pool.clone())),
             false,
         )),
         identity: Some(identity),
@@ -254,6 +271,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         crm: Some(crm),
         messaging: Some(messaging.clone()),
         operator: Some(operator),
+        social: Some(social.clone()),
         realtime: Some(realtime),
         master_lookup: Some(showcase_repo),
         crypto: crypto.clone(),
@@ -2159,4 +2177,282 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         .await
         .unwrap();
     assert_eq!(jobs_res.status(), StatusCode::OK);
+
+    // 15. E10: Мультиканальные анонсы, контент-календарь (<= 14 дней), временный S3-буфер с немедленной очисткой,
+    // агентские черновики (social:draft) и кросспостинг (Telegram + ВК + Instagram Reels контейнер).
+    let tg_acc = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/social-accounts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "platform": "telegram_channel",
+                        "display_name": "Керамика Анны (TG)",
+                        "external_id": "@anna_ceramics_test"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tg_acc.status(), StatusCode::CREATED);
+    let tg_acc_json: serde_json::Value =
+        serde_json::from_slice(&tg_acc.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let tg_acc_id = tg_acc_json["id"].as_str().unwrap().to_string();
+
+    let ig_acc = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/social-accounts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "platform": "instagram",
+                        "display_name": "anna.ceramics",
+                        "external_id": "17841400123456789",
+                        "access_token": "IGQWRP_test_long_lived_token_12345"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ig_acc.status(), StatusCode::CREATED);
+    let ig_acc_json: serde_json::Value =
+        serde_json::from_slice(&ig_acc.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let ig_acc_id = ig_acc_json["id"].as_str().unwrap().to_string();
+
+    // Presign + fallback upload временного видеофайла в буфер
+    let presign_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/social-media/presign")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "mime_type": "video/mp4",
+                        "size_bytes": 1024,
+                        "width": 1080,
+                        "height": 1920,
+                        "duration_sec": 30
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(presign_res.status(), StatusCode::CREATED);
+    let presign_json: serde_json::Value =
+        serde_json::from_slice(&presign_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let media_id = presign_json["asset"]["id"].as_str().unwrap().to_string();
+    let upload_url = presign_json["upload_url"].as_str().unwrap().to_string();
+
+    let up_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(&upload_url)
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(vec![0u8; 512]))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(up_res.status(), StatusCode::OK);
+
+    // Планирование дальше 14 дней отклоняется (422)
+    let too_far = (chrono::Utc::now() + chrono::Duration::days(16)).to_rfc3339();
+    let far_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/social-posts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Слишком далеко",
+                        "body": "Больше 14 дней",
+                        "scheduled_at": too_far,
+                        "targets": [{"social_account_id": tg_acc_id, "post_kind": "post"}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(far_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Создаём мультиканальную публикацию: Telegram-канал + Instagram Reel + буферное видео
+    let post_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/social-posts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Новый обжиг в студии",
+                        "body": "Показываю процесс глазурования новой серии кружек.",
+                        "media_ids": [media_id],
+                        "targets": [
+                            {"social_account_id": tg_acc_id, "post_kind": "post"},
+                            {"social_account_id": ig_acc_id, "post_kind": "reel"}
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(post_res.status(), StatusCode::CREATED);
+    let post_json: serde_json::Value =
+        serde_json::from_slice(&post_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let post_id = post_json["id"].as_str().unwrap().to_string();
+
+    // Изоляция: чужой мастер (m2) не может отменить пост мастера 1 -> 403
+    let m2_cancel = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/v1/master/social-posts/{post_id}"))
+                .header(header::COOKIE, &m2_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(m2_cancel.status(), StatusCode::FORBIDDEN);
+
+    // Тик 1 воркера: TG публикуется сразу, IG Reel переходит в awaiting_container (буфер пока НЕ удаляется!).
+    let tick1 = social.process_social_jobs_once(20).await.unwrap();
+    assert_eq!(tick1.published, 1);
+    assert_eq!(tick1.pending_container, 1);
+    assert_eq!(tick1.purged_media, 0);
+
+    // Продвигаем run_at poll_ig_container на now() и запускаем Тик 2 -> IG публикуется и буфер немедленно очищается!
+    sqlx::query("UPDATE jobs SET run_at = now() - interval '1 second' WHERE job_type = 'poll_ig_container'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let tick2 = social.process_social_jobs_once(20).await.unwrap();
+    assert_eq!(tick2.published, 1);
+    assert_eq!(tick2.purged_media, 1);
+
+    // Проверяем, что публикация в статусе published, а буферное медиа удалено (deleted_at IS NOT NULL).
+    let list_posts_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/social-posts")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_posts_res.status(), StatusCode::OK);
+    let lp_json: serde_json::Value =
+        serde_json::from_slice(&list_posts_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(lp_json["items"][0]["status"], "published");
+    assert!(lp_json["items"][0]["media"][0]["deleted_at"].is_string());
+
+    // Агентский API-токен с social:draft создаёт черновик на подтверждение, но получает 403 на прямую публикацию.
+    let draft_tok_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/api-tokens")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "name": "ИИ-редактор черновиков",
+                        "scopes": ["social:read", "social:draft"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(draft_tok_res.status(), StatusCode::CREATED);
+    let draft_tok_json: serde_json::Value = serde_json::from_slice(
+        &draft_tok_res.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    let draft_bearer = format!("Bearer {}", draft_tok_json["plain_token"].as_str().unwrap());
+
+    let agent_pub_denied = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/social-posts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &draft_bearer)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Попытка прямой публикации",
+                        "body": "Без social:write нельзя",
+                        "save_as_draft": false,
+                        "targets": [{"social_account_id": tg_acc_id, "post_kind": "post"}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(agent_pub_denied.status(), StatusCode::FORBIDDEN);
+
+    let agent_draft_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/social-posts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &draft_bearer)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Черновик от ИИ-агента",
+                        "body": "Предлагаю опубликовать анонс мастер-класса в пятницу.",
+                        "save_as_draft": true,
+                        "targets": [{"social_account_id": tg_acc_id, "post_kind": "post"}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(agent_draft_ok.status(), StatusCode::CREATED);
+    let agent_draft_json: serde_json::Value = serde_json::from_slice(
+        &agent_draft_ok.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(agent_draft_json["status"], "draft");
+    assert_eq!(agent_draft_json["created_by_agent"], true);
 }

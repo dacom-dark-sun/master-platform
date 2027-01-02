@@ -58,6 +58,16 @@ use crate::http::routes::showcase::{
     PublicMasterDto, PublicStorefrontDto, UploadedMediaDto, UpsertCatalogItemRequest,
     UpsertMasterProfileRequest,
 };
+use crate::http::routes::social::{
+    cancel_master_social_post, confirm_master_social_media, connect_master_social_account,
+    create_master_social_post, delete_master_social_account, duplicate_master_social_post,
+    list_master_social_accounts, list_master_social_posts, presign_master_social_media,
+    retry_master_social_post, update_master_social_post, upload_master_social_media_fallback,
+    ConfirmSocialMediaRequest, ConnectSocialAccountRequest, CreateSocialPostRequest,
+    DuplicateSocialPostRequest, PresignSocialMediaRequest, PresignedSocialUploadResponse,
+    SocialAccountDto, SocialAccountListResponse, SocialMediaAssetDto, SocialPostDto,
+    SocialPostListResponse, SocialPostTargetDto, SocialPostTargetRequest, UpdateSocialPostRequest,
+};
 use crate::http::routes::sse::events_stream;
 use crate::web_embed;
 use axum::middleware;
@@ -71,6 +81,7 @@ use master_platform_application::operator::OperatorService;
 use master_platform_application::orders::OrderService;
 use master_platform_application::qr::QrService;
 use master_platform_application::showcase::ShowcaseService;
+use master_platform_application::social::SocialService;
 use master_platform_domain::ports::MasterLookupPort;
 use master_platform_domain::DomainError;
 use master_platform_infrastructure::auth::{AppCrypto, OAuthClient};
@@ -93,6 +104,7 @@ pub struct AppState {
     pub crm: Option<Arc<CrmService>>,
     pub messaging: Option<Arc<MessagingService>>,
     pub operator: Option<Arc<OperatorService>>,
+    pub social: Option<Arc<SocialService>>,
     pub realtime: Option<Arc<PgRealtimeEventBus>>,
     pub master_lookup: Option<Arc<dyn MasterLookupPort>>,
     pub crypto: Arc<AppCrypto>,
@@ -181,6 +193,18 @@ pub struct AppState {
         routes::operator::admin_anonymize_user,
         routes::operator::admin_jobs_health,
         routes::operator::admin_list_audit_log,
+        routes::social::list_master_social_accounts,
+        routes::social::connect_master_social_account,
+        routes::social::delete_master_social_account,
+        routes::social::presign_master_social_media,
+        routes::social::upload_master_social_media_fallback,
+        routes::social::confirm_master_social_media,
+        routes::social::list_master_social_posts,
+        routes::social::create_master_social_post,
+        routes::social::update_master_social_post,
+        routes::social::cancel_master_social_post,
+        routes::social::duplicate_master_social_post,
+        routes::social::retry_master_social_post,
         routes::sse::events_stream
     ),
     components(schemas(
@@ -256,7 +280,21 @@ pub struct AppState {
         FailedJobDto,
         JobsHealthResponse,
         AuditLogEntryDto,
-        AuditLogListResponse
+        AuditLogListResponse,
+        SocialAccountDto,
+        SocialAccountListResponse,
+        ConnectSocialAccountRequest,
+        SocialMediaAssetDto,
+        PresignSocialMediaRequest,
+        PresignedSocialUploadResponse,
+        ConfirmSocialMediaRequest,
+        SocialPostTargetRequest,
+        CreateSocialPostRequest,
+        UpdateSocialPostRequest,
+        DuplicateSocialPostRequest,
+        SocialPostTargetDto,
+        SocialPostDto,
+        SocialPostListResponse
     ))
 )]
 pub struct ApiDoc;
@@ -468,6 +506,42 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/master/announcements",
             get(list_master_announcements).post(create_master_announcement),
+        )
+        .route(
+            "/api/v1/master/social-accounts",
+            get(list_master_social_accounts).post(connect_master_social_account),
+        )
+        .route(
+            "/api/v1/master/social-accounts/{id}",
+            axum::routing::delete(delete_master_social_account),
+        )
+        .route(
+            "/api/v1/master/social-media/presign",
+            post(presign_master_social_media),
+        )
+        .route(
+            "/api/v1/master/social-media/{id}/upload",
+            put(upload_master_social_media_fallback),
+        )
+        .route(
+            "/api/v1/master/social-media/{id}/confirm",
+            post(confirm_master_social_media),
+        )
+        .route(
+            "/api/v1/master/social-posts",
+            get(list_master_social_posts).post(create_master_social_post),
+        )
+        .route(
+            "/api/v1/master/social-posts/{id}",
+            patch(update_master_social_post).delete(cancel_master_social_post),
+        )
+        .route(
+            "/api/v1/master/social-posts/{id}/duplicate",
+            post(duplicate_master_social_post),
+        )
+        .route(
+            "/api/v1/master/social-posts/{id}/retry",
+            post(retry_master_social_post),
         )
         .route(
             "/api/v1/client/announcements",

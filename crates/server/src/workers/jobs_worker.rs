@@ -1,14 +1,17 @@
 use master_platform_application::messaging::MessagingService;
 use master_platform_application::operator::OperatorService;
+use master_platform_application::social::SocialService;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
 /// Фоновый воркер очереди `jobs` (`FOR UPDATE SKIP LOCKED`, backoff и мягкое завершение):
-/// обрабатывает доставку анонсов (`deliver_announcement`) и гарантированную очистку S3-медиа (`purge_media`).
+/// обрабатывает доставку анонсов (`deliver_announcement`), 152-ФЗ очистку S3 (`purge_media`),
+/// кросспостинг в соцсети (`publish_social_post`, `poll_ig_container`), очистку S3-буфера и обновление токенов.
 pub async fn run_jobs_worker(
     messaging: Arc<MessagingService>,
     operator: Arc<OperatorService>,
+    social: Arc<SocialService>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut ticker = tokio::time::interval(Duration::from_secs(2));
@@ -36,6 +39,28 @@ pub async fn run_jobs_worker(
                     Ok(_) => {}
                     Err(_) => {
                         tracing::warn!("background delivery jobs tick failed");
+                    }
+                }
+                match social.process_social_jobs_once(20).await {
+                    Ok(tick)
+                        if tick.claimed > 0
+                            || tick.purged_media > 0
+                            || tick.refreshed_tokens > 0 =>
+                    {
+                        tracing::info!(
+                            claimed = tick.claimed,
+                            published = tick.published,
+                            pending_container = tick.pending_container,
+                            retried = tick.retried,
+                            failed = tick.failed,
+                            purged_media = tick.purged_media,
+                            refreshed_tokens = tick.refreshed_tokens,
+                            "processed background social crossposting tick"
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(_) => {
+                        tracing::warn!("background social crossposting tick failed");
                     }
                 }
                 match operator.process_purge_media_jobs_once(20).await {

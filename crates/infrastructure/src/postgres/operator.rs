@@ -679,6 +679,34 @@ impl OperatorRepoPort for PgOperatorRepo {
         };
 
         if let Some(mid) = owned_master_id {
+            // E10 152-ФЗ: немедленно отзываем все подключённые соцсети (зашифрованные токены) и очищаем тексты постов.
+            sqlx::query("DELETE FROM social_accounts WHERE master_id = $1")
+                .bind(mid)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("delete social accounts failed".into()))?;
+
+            sqlx::query(
+                r#"
+                UPDATE social_posts
+                SET title = 'Удалённая публикация',
+                    body = '',
+                    status = 'cancelled',
+                    updated_at = now()
+                WHERE master_id = $1
+                "#,
+            )
+            .bind(mid)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("anonymize social posts failed".into()))?;
+
+            sqlx::query("UPDATE social_media_assets SET expires_at = now() WHERE master_id = $1 AND deleted_at IS NULL")
+                .bind(mid)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("expire social media assets failed".into()))?;
+
             sqlx::query("DELETE FROM media_assets WHERE master_id = $1")
                 .bind(mid)
                 .execute(&mut *tx)

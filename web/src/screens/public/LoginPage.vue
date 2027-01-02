@@ -104,18 +104,6 @@
               Даю согласие на обработку персональных данных по&nbsp;<span class="nowrap">152&#8209;ФЗ&nbsp;РФ</span>
             </span>
           </label>
-
-          <label class="check-row">
-            <input
-              v-model="consentMarketing"
-              data-testid="consent-marketing"
-              type="checkbox"
-              class="check-input"
-            />
-            <span class="check-text">
-              Согласен получать короткие анонсы от&nbsp;мастеров (отписка в&nbsp;один клик)
-            </span>
-          </label>
         </div>
 
         <div class="divider"><span>или войти через сервис</span></div>
@@ -162,7 +150,6 @@ const otpCode = ref('');
 const displayName = ref('');
 // 152-ФЗ РФ: согласия не могут быть предустановлены заранее — пользователь отмечает их явно.
 const consentPdn = ref(false);
-const consentMarketing = ref(false);
 const sandboxHint = ref<string | null>(null);
 const submitting = ref(false);
 const errorMessage = ref('');
@@ -193,7 +180,7 @@ async function handleVerifyOtp() {
       code: otpCode.value,
       display_name: displayName.value || undefined,
       consent_pdn: consentPdn.value,
-      consent_marketing: consentMarketing.value,
+      consent_marketing: false,
       entry_point: 'email_otp_login',
     });
     await router.push('/app');
@@ -218,7 +205,7 @@ async function handleOAuth(provider: 'vk' | 'yandex') {
     const res = await startOAuth(provider, {
       qrSrc,
       consentPdn: consentPdn.value,
-      consentMarketing: consentMarketing.value,
+      consentMarketing: false,
     });
     if (res.configured && res.auth_url) {
       window.location.href = res.auth_url;
@@ -448,8 +435,9 @@ onMounted(async () => {
 
 .check-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
+  min-height: 44px;
   cursor: pointer;
 }
 
