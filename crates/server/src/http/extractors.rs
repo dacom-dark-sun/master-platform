@@ -155,6 +155,15 @@ impl MasterScope {
         }
         Ok(())
     }
+
+    pub fn require_session_only(&self) -> Result<(), ApiError> {
+        if self.principal.api_token_id.is_some() {
+            return Err(ApiError(DomainError::Forbidden(
+                "Операция недоступна для API-токена — войдите в личный кабинет".into(),
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl FromRequestParts<AppState> for MasterScope {

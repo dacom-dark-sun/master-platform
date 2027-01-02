@@ -444,6 +444,7 @@ pub async fn presign_master_social_media(
     path = "/api/v1/master/social-media/{id}/upload",
     tag = "social",
     params(("id" = Uuid, Path, description = "UUID медиафайла из presign")),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "Бинарные байты фото или видео"),
     responses(
         (status = 200, description = "Файл сохранён в локальный буфер (fallback без внешнего S3)", body = SocialMediaAssetDto),
         (status = 403, description = "Чужой медиафайл или недостаточно прав", body = ApiErrorResponse)
