@@ -2116,10 +2116,10 @@ onMounted(async () => {
 
 .ch-status-dot {
   position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 9px;
-  height: 9px;
+  right: -2px;
+  bottom: -2px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   border: 2px solid var(--surface);
 }
@@ -2131,18 +2131,19 @@ onMounted(async () => {
 
 .ch-status-dot.is-info {
   background: var(--info);
-  border-radius: 2px;
+  border-radius: 3px;
 }
 
 .ch-status-dot.is-danger {
   background: var(--danger);
-  border-radius: 1px;
+  border-radius: 2px;
   transform: rotate(45deg);
 }
 
 .ch-status-dot.is-neutral {
   background: var(--surface);
-  border: 2px solid var(--ink-3);
+  border: 2px solid var(--surface);
+  box-shadow: inset 0 0 0 2px var(--ink-3);
   border-radius: 50%;
 }
 
@@ -2156,7 +2157,6 @@ onMounted(async () => {
   padding: 10px 12px;
   border-radius: var(--r-m);
   background: var(--surface-muted);
-  border: 1px solid var(--border);
 }
 
 .sf-channel-detail :deep(.tone-neutral) {
@@ -2222,7 +2222,7 @@ onMounted(async () => {
 .sf-media-img,
 .sf-media-video {
   max-width: 100%;
-  max-height: 460px;
+  max-height: 540px;
   width: auto;
   height: auto;
   object-fit: contain;
@@ -2424,6 +2424,7 @@ onMounted(async () => {
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 700;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 
@@ -2697,8 +2698,8 @@ onMounted(async () => {
 .cp-media {
   width: 100%;
   height: 190px;
-  object-fit: cover;
-  object-position: top;
+  object-fit: contain;
+  background: var(--surface-muted);
   display: block;
 }
 

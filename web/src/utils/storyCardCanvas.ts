@@ -222,7 +222,24 @@ export async function renderTextCardSlides(opts: {
     const lines = pages[idx];
     const lineHeight = Math.round(chosenFontSize * 1.46);
     const headLineHeight = Math.round(chosenFontSize * 1.56);
-    let y = safeTop + 156;
+    const footerY = height - safeBottom + 10;
+    const baseStartY = safeTop + 156;
+    const blockHeight = lines.reduce(
+      (acc, l) =>
+        acc +
+        (l.isSpacer || !l.text
+          ? Math.round(lineHeight * 0.55)
+          : l.isHeadline
+            ? headLineHeight
+            : lineHeight),
+      0
+    );
+    const availableBodyHeight = Math.max(0, footerY - 88 - baseStartY);
+    const centerOffset =
+      pages.length === 1 && blockHeight < availableBodyHeight
+        ? Math.round((availableBodyHeight - blockHeight) * 0.38)
+        : 0;
+    let y = baseStartY + centerOffset;
     for (const line of lines) {
       if (line.isSpacer || !line.text) {
         y += Math.round(lineHeight * 0.55);
@@ -235,7 +252,6 @@ export async function renderTextCardSlides(opts: {
     }
 
     // Подвал: ссылка на витрину и счётчик слайдов «1/2»
-    const footerY = height - safeBottom + 10;
     ctx.fillStyle = pal.line;
     ctx.fillRect(padX, footerY - 46, contentWidth, 2);
     if (opts.footerSlug) {
