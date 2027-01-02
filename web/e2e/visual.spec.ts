@@ -634,13 +634,47 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await captureLightDark(page, 'master-clients', 390, 844);
   await captureLightDark(page, 'master-clients', 1280, 860);
 
-  // E07 + E10: Мастер открывает «Анонсы», подключает Telegram-канал и Instagram,
-  // генерирует карточку-подложку на Canvas и публикует мультиканальный анонс (клиенты + TG + IG Story).
+  // E07 + E10: Мастер открывает «Анонсы» (проверяем центрированное пустое состояние),
+  // затем открывает подключение Telegram Stories (проверяем пошаговую инструкцию),
+  // подключает Telegram-канал и Instagram, генерирует карточку-подложку на Canvas и публикует пост.
   await page.goto('/app/master/announcements', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Недельный лимит защиты от спама')).toHaveCount(0);
+  await expect(page.getByText('Лента публикаций пока пуста')).toBeVisible();
+  await captureLightDark(page, 'master-announcements-empty', 390, 844);
+  await captureLightDark(page, 'master-announcements-empty', 1280, 860);
 
   await page.getByTestId('tab-social-channels').click();
   await page.getByTestId('open-connect-social-btn').click();
+  await page.getByTestId('connect-platform-select').selectOption('telegram_stories');
+  await expect(page.getByTestId('connect-setup-guide')).toBeVisible();
+  await expect(page.getByText('Пошаговая инструкция: Telegram Stories')).toBeVisible();
+  for (const [w, h, label] of [
+    [390, 844, 'mobile-390'],
+    [1280, 860, 'desktop-1280'],
+  ] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'light');
+      return document.fonts.ready;
+    });
+    await assertA11yAndLayout(page, `master-connect-guide-${label}-light`, w, false);
+    await page.screenshot({
+      path: path.join(SHOTS_DIR, `master-connect-guide-${label}-light.png`),
+      animations: 'disabled',
+    });
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    });
+    await assertA11yAndLayout(page, `master-connect-guide-${label}-dark`, w, false);
+    await page.screenshot({
+      path: path.join(SHOTS_DIR, `master-connect-guide-${label}-dark.png`),
+      animations: 'disabled',
+    });
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'light');
+    });
+  }
+
   await page.getByTestId('connect-platform-select').selectOption('telegram_channel');
   await page.getByTestId('connect-display-name-input').fill('Керамика Анны (TG)');
   await page.getByTestId('connect-external-id-input').fill('@anna_ceramics');

@@ -650,8 +650,13 @@ onMounted(async () => {
 }
 
 .empty-card {
-  align-items: flex-start;
-  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 40px 24px;
 }
 
 .empty-icon {

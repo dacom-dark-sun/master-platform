@@ -910,6 +910,49 @@
           </select>
         </label>
 
+        <!-- Пошаговая инструкция для выбранной площадки -->
+        <details
+          :key="connectForm.platform"
+          class="setup-guide"
+          open
+          data-testid="connect-setup-guide"
+        >
+          <summary class="sg-summary">
+            <span class="sg-summary-left">
+              <AppIcon :name="platformIconName(connectForm.platform)" :size="16" />
+              <span>{{ activePlatformGuide.title }}</span>
+            </span>
+            <AppIcon name="chevron-right" :size="16" class="sg-chevron" />
+          </summary>
+
+          <div class="sg-body">
+            <p v-if="activePlatformGuide.note" class="sg-note">
+              {{ activePlatformGuide.note }}
+            </p>
+            <ol class="sg-steps">
+              <li v-for="(step, idx) in activePlatformGuide.steps" :key="idx" class="sg-step">
+                <span class="sg-num num" aria-hidden="true">{{ idx + 1 }}</span>
+                <div class="sg-step-copy">
+                  <p class="sg-step-text">
+                    {{ step.text }}
+                    <a
+                      v-if="step.link"
+                      :href="step.link.href"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="sg-link"
+                    >
+                      {{ step.link.label }}
+                      <AppIcon name="external" :size="12" />
+                    </a>
+                  </p>
+                  <code v-if="step.code" class="sg-code num">{{ step.code }}</code>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </details>
+
         <div v-if="connectForm.platform === 'instagram'" class="oauth-box">
           <BaseButton
             variant="secondary"
@@ -922,7 +965,7 @@
             Войти через Instagram
           </BaseButton>
           <span class="field-hint">
-            Быстрая авторизация выдаст 60-дневный ключ автоматически. Либо введите ID и ключ вручную ниже.
+            Быстрая авторизация выдаст 60-дневный ключ автоматически, если оператор настроил приложение Meta. Либо заполните ID и ключ вручную ниже.
           </span>
         </div>
 
@@ -938,6 +981,7 @@
             placeholder="Керамика Анны"
             class="input"
           />
+          <span class="field-hint">Произвольное название для вашей ленты и календаря.</span>
         </label>
 
         <label class="field">
@@ -950,6 +994,7 @@
             :placeholder="connectExternalIdPlaceholder"
             class="input num"
           />
+          <span class="field-hint">{{ activePlatformGuide.externalIdHint }}</span>
         </label>
 
         <label
@@ -972,21 +1017,23 @@
             placeholder="Хранится в зашифрованном виде"
             class="input num"
           />
+          <span class="field-hint">{{ activePlatformGuide.tokenHint }}</span>
         </label>
 
         <label v-else class="field">
-          <span class="field-label">Ключ своего бота (необязательно — можно использовать бота платформы)</span>
+          <span class="field-label">Токен бота от @BotFather</span>
           <input
             v-model.trim="connectForm.accessToken"
             type="password"
             autocomplete="off"
-            placeholder="Оставьте пустым для бота платформы"
+            placeholder="123456789:AAH... (или пусто, если настроен бот платформы)"
             class="input num"
           />
+          <span class="field-hint">{{ activePlatformGuide.tokenHint }}</span>
         </label>
 
         <label v-if="connectForm.platform === 'vk_group'" class="field">
-          <span class="field-label">Ключ VK ID для видео/Клипов (необязательно)</span>
+          <span class="field-label">Ключ VK ID для видео и Клипов (необязательно)</span>
           <input
             v-model.trim="connectForm.secondaryToken"
             type="password"
@@ -994,9 +1041,9 @@
             placeholder="Для постов и фото достаточно ключа сообщества"
             class="input num"
           />
+          <span class="field-hint">{{ activePlatformGuide.secondaryHint }}</span>
         </label>
 
-        <p class="field-hint">{{ connectPlatformHint }}</p>
         <p v-if="connectError" class="feedback is-error" role="alert">{{ connectError }}</p>
 
         <div class="sheet-actions">
@@ -1225,18 +1272,110 @@ const connectExternalIdPlaceholder = computed(() => {
   }
 });
 
-const connectPlatformHint = computed(() => {
-  switch (connectForm.platform) {
-    case 'telegram_channel':
-      return 'Добавьте бота платформы администратором в ваш Telegram-канал с правом публикации сообщений.';
-    case 'telegram_stories':
-      return 'Доступно для аккаунтов с Telegram Premium: подключите бота в «Telegram для бизнеса → Чат-боты».';
-    case 'vk_group':
-      return 'Для постов и фото достаточно бессрочного ключа сообщества из раздела «Работа с API». Ключ VK ID нужен только для загрузки видео.';
-    case 'instagram':
-      return 'Поддерживаются Посты, Истории и Reels. Для стабильной доставки видео в Instagram используется внешнее хранилище файлов.';
-  }
-});
+interface PlatformGuideStep {
+  text: string;
+  code?: string;
+  link?: { label: string; href: string };
+}
+
+interface PlatformGuide {
+  title: string;
+  note?: string;
+  steps: PlatformGuideStep[];
+  externalIdHint: string;
+  tokenHint: string;
+  secondaryHint?: string;
+}
+
+const PLATFORM_GUIDES: Record<SocialPlatformType, PlatformGuide> = {
+  telegram_channel: {
+    title: 'Пошаговая инструкция: Telegram-канал',
+    steps: [
+      {
+        text: 'Создайте бота в Telegram: откройте бота для разработчиков, отправьте команду /newbot, придумайте имя и скопируйте токен.',
+        link: { label: 'Открыть @BotFather', href: 'https://t.me/BotFather' },
+      },
+      {
+        text: 'Откройте ваш Telegram-канал → «Управление каналом» → «Администраторы» → «Добавить администратора». Найдите созданного бота и включите право «Публикация сообщений».',
+      },
+      {
+        text: 'Узнайте адрес канала: для публичного канала укажите @имя_канала. Для закрытого канала перешлите любой пост в @username_to_id_bot и скопируйте ID вида -100...',
+      },
+      {
+        text: 'Вставьте адрес канала и токен бота в поля ниже и нажмите «Сохранить канал».',
+      },
+    ],
+    externalIdHint: 'Для открытого канала — @имя_канала, для закрытого — числовой ID вида -1001234567890.',
+    tokenHint: 'Токен от @BotFather вида 123456789:AAH... Хранится на сервере в зашифрованном виде.',
+  },
+  telegram_stories: {
+    title: 'Пошаговая инструкция: Telegram Stories',
+    note: 'Требуется подписка Telegram Premium на аккаунте, в котором выходят личные истории.',
+    steps: [
+      {
+        text: 'Создайте бота в @BotFather командой /newbot. Затем отправьте /mybots → выберите бота → Bot Settings → Business Mode → Turn on.',
+        link: { label: 'Открыть @BotFather', href: 'https://t.me/BotFather' },
+      },
+      {
+        text: 'В приложении Telegram откройте «Настройки» → «Telegram для бизнеса» → «Чат-боты», выберите своего бота и включите право «Управление историями» (Manage Stories).',
+      },
+      {
+        text: 'Сразу после привязки бота откройте в браузере адрес ниже (подставьте свой токен вместо <ТОКЕН>) и скопируйте значение поля business_connection.id:',
+        code: 'https://api.telegram.org/bot<ТОКЕН>/getUpdates',
+      },
+      {
+        text: 'Вставьте скопированный Business Connection ID и токен бота ниже. Для выхода истории прикрепите фото, видео или карточку.',
+      },
+    ],
+    externalIdHint: 'Идентификатор связки из ответа getUpdates (поле result[].business_connection.id).',
+    tokenHint: 'Токен того же бота от @BotFather с включённым режимом Business Mode.',
+  },
+  vk_group: {
+    title: 'Пошаговая инструкция: сообщество ВКонтакте',
+    steps: [
+      {
+        text: 'Откройте ваше сообщество, перейдите в «Управление» → «Настройки» → «Работа с API» → «Создать ключ».',
+        link: { label: 'Мои сообщества ВК', href: 'https://vk.com/groups?tab=admin' },
+      },
+      {
+        text: 'Отметьте галочками права: «Управление сообществом», «Стена», «Фотографии» и «Сообщения сообщества». Подтвердите создание и скопируйте ключ.',
+      },
+      {
+        text: 'Узнайте числовой ID сообщества: откройте «Управление» → «Настройки» → «Адрес сообщества» или возьмите цифры из ссылки vk.com/club123456789 (без минуса).',
+      },
+      {
+        text: 'Вставьте ID и ключ сообщества ниже. Ключ не имеет срока годности и работает для постов и фото.',
+      },
+    ],
+    externalIdHint: 'Только цифры без минуса (например, 240268391).',
+    tokenHint: 'Бессрочный ключ сообщества вида vk1.a... из раздела «Работа с API». Хранится в зашифрованном виде.',
+    secondaryHint: 'Понадобится только для загрузки видеофайлов и Клипов через VK ID. Для текста и фото оставьте поле пустым.',
+  },
+  instagram: {
+    title: 'Пошаговая инструкция: Instagram',
+    note: 'Нужен профессиональный аккаунт Instagram (Бизнес или Автор), привязанный к странице Facebook.',
+    steps: [
+      {
+        text: 'В приложении Instagram откройте «Настройки» → «Тип аккаунта» → переключите на «Профессиональный» и свяжите его со страницей Facebook в «Центре аккаунтов Meta».',
+      },
+      {
+        text: 'Нажмите «Войти через Instagram» ниже для автоматического входа, либо получите токен вручную в Meta Graph API Explorer.',
+        link: { label: 'Открыть Graph API Explorer', href: 'https://developers.facebook.com/tools/explorer/' },
+      },
+      {
+        text: 'При ручном подключении выдайте приложению Meta права instagram_basic, instagram_content_publish и pages_show_list, затем обменяйте токен на 60-дневный.',
+      },
+      {
+        text: 'Узнайте числовой ID бизнес-аккаунта (вид 178414...) запросом ниже и вставьте его вместе с токеном:',
+        code: 'GET /me/accounts?fields=instagram_business_account',
+      },
+    ],
+    externalIdHint: 'Числовой ID бизнес-аккаунта Instagram (обычно начинается с 178414...).',
+    tokenHint: 'Долгоживущий (60-дневный) ключ Meta Graph API с правом instagram_content_publish. Сервер обновляет его автоматически.',
+  },
+};
+
+const activePlatformGuide = computed(() => PLATFORM_GUIDES[connectForm.platform]);
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -2451,13 +2590,16 @@ onMounted(async () => {
 .empty-card {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   gap: 12px;
+  padding: 40px 24px;
 }
 
 .empty-icon {
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   border-radius: var(--r-m);
   background: var(--surface-muted);
   color: var(--ink-2);
@@ -2475,7 +2617,8 @@ onMounted(async () => {
   font-size: 14px;
   color: var(--ink-2);
   line-height: 1.5;
-  max-width: 52ch;
+  max-width: 46ch;
+  margin: 0 auto;
 }
 
 .primary-link {
@@ -2763,14 +2906,143 @@ onMounted(async () => {
   font-weight: 600;
 }
 
+/* Пошаговая инструкция подключения площадки */
+.setup-guide {
+  border-radius: var(--r-m);
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.sg-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sg-summary::-webkit-details-marker {
+  display: none;
+}
+
+.sg-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sg-chevron {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  transition: transform var(--t-ui) var(--ease-out);
+}
+
+.setup-guide[open] .sg-chevron {
+  transform: rotate(90deg);
+}
+
+.sg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.sg-note {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--jade-ink);
+  background: var(--jade-tint);
+  padding: 8px 10px;
+  border-radius: var(--r-s);
+  line-height: 1.45;
+}
+
+.sg-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sg-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sg-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.sg-step-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sg-step-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.sg-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  color: var(--jade-ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sg-code {
+  display: block;
+  padding: 7px 10px;
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .oauth-box {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
   padding: 12px;
-  border-radius: var(--r-s);
-  border: 1px solid var(--border);
+  border-radius: var(--r-m);
   background: var(--surface-muted);
 }
 
