@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use master_platform_domain::social::{
-    ClaimedSocialJob, CreateSocialPostInput, SocialAccount, SocialAccountSecrets,
-    SocialMediaAsset, SocialMediaKind, SocialPlatform, SocialPost, SocialPostCursor,
-    SocialPostKind, SocialPostPage, SocialPostStatus, SocialPostTarget, SocialRepoPort,
-    SocialTargetStatus, UpdateSocialPostInput, MAX_SOCIAL_MEDIA_PER_POST,
+    ClaimedPurgeMediaJob, ClaimedSocialJob, CreateSocialPostInput, SocialAccount,
+    SocialAccountSecrets, SocialMediaAsset, SocialMediaKind, SocialPlatform, SocialPost,
+    SocialPostCursor, SocialPostKind, SocialPostPage, SocialPostStatus, SocialPostTarget,
+    SocialRepoPort, SocialTargetStatus, UpdateSocialPostInput, MAX_SOCIAL_MEDIA_PER_POST,
 };
 use master_platform_domain::{DomainError, MasterId};
 use serde_json::json;
@@ -136,10 +136,89 @@ impl PgSocialRepo {
         Ok(out)
     }
 
-    async fn recompute_post_status_and_collect_purgeable(
+    async fn enqueue_purge_for_unreferenced_media_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        master_id: Uuid,
+        excluded_post_id: Uuid,
+        media_json: &serde_json::Value,
+    ) -> Result<(), DomainError> {
+        let media_ids: Vec<Uuid> = media_json
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for mid in media_ids {
+            let still_in_use: bool = sqlx::query_scalar(
+                r#"
+                SELECT EXISTS (
+                    SELECT 1 FROM social_posts
+                    WHERE master_id = $1
+                      AND id <> $2
+                      AND status IN ('draft', 'scheduled', 'publishing', 'partial_failed', 'failed')
+                      AND media_ids @> to_jsonb($3::text)
+                )
+                "#,
+            )
+            .bind(master_id)
+            .bind(excluded_post_id)
+            .bind(mid.to_string())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(|_| DomainError::Internal("check social media reuse failed".into()))?;
+
+            if !still_in_use {
+                // Атомарно помечаем deleted_at в транзакции (исключаем гонку с duplicate_post)
+                // и ставим durable outbox-задачу purge_social_media в очередь jobs.
+                if let Some(row) = sqlx::query(
+                    r#"
+                    UPDATE social_media_assets
+                    SET deleted_at = now()
+                    WHERE id = $1 AND master_id = $2 AND deleted_at IS NULL
+                    RETURNING id, s3_key, public_url
+                    "#,
+                )
+                .bind(mid)
+                .bind(master_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(|_| DomainError::Internal("mark social media deleted tx failed".into()))?
+                {
+                    let asset_id: Uuid = row.get("id");
+                    let s3_key: String = row.get("s3_key");
+                    let public_url: String = row.get("public_url");
+                    let job_id = Uuid::now_v7();
+                    let dedup = format!("purge-social-media:{asset_id}");
+                    sqlx::query(
+                        r#"
+                        INSERT INTO jobs (id, job_type, status, run_at, attempts, max_attempts, dedup_key, payload)
+                        VALUES ($1, 'purge_social_media', 'pending', now(), 0, 5, $2, $3)
+                        ON CONFLICT (dedup_key) DO NOTHING
+                        "#,
+                    )
+                    .bind(job_id)
+                    .bind(dedup)
+                    .bind(json!({
+                        "asset_id": asset_id,
+                        "s3_key": s3_key,
+                        "public_url": public_url
+                    }))
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(|_| DomainError::Internal("enqueue purge_social_media failed".into()))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn recompute_post_status_and_enqueue_purge(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         post_id: Uuid,
-    ) -> Result<Vec<SocialMediaAsset>, DomainError> {
+    ) -> Result<(), DomainError> {
         let post_row = sqlx::query(
             r#"
             SELECT master_id, publish_to_clients, client_announcement_id, media_ids, status
@@ -154,7 +233,7 @@ impl PgSocialRepo {
         .map_err(|_| DomainError::Internal("recompute post lock failed".into()))?;
 
         let Some(post_row) = post_row else {
-            return Ok(Vec::new());
+            return Ok(());
         };
         let master_id: Uuid = post_row.get("master_id");
         let publish_to_clients: bool = post_row.get("publish_to_clients");
@@ -188,7 +267,7 @@ impl PgSocialRepo {
         } else if any_failed {
             "failed"
         } else {
-            "published"
+            "cancelled"
         };
 
         let is_terminal = !any_active;
@@ -209,64 +288,12 @@ impl PgSocialRepo {
         .map_err(|_| DomainError::Internal("update social_post status failed".into()))?;
 
         // Только если публикация полностью завершена (все соцсети забрали файл и статус published),
-        // возвращаем медиафайлы, которые больше не используются другими активными постами.
-        if !is_terminal || new_status != "published" {
-            return Ok(Vec::new());
+        // ставим неиспользуемые медиафайлы в durable outbox purge_social_media.
+        if is_terminal && new_status == "published" {
+            Self::enqueue_purge_for_unreferenced_media_tx(tx, master_id, post_id, &media_json)
+                .await?;
         }
-
-        let media_ids: Vec<Uuid> = media_json
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()))
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        if media_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut purgeable = Vec::new();
-        for mid in media_ids {
-            let still_in_use: bool = sqlx::query_scalar(
-                r#"
-                SELECT EXISTS (
-                    SELECT 1 FROM social_posts
-                    WHERE master_id = $1
-                      AND id <> $2
-                      AND status IN ('draft', 'scheduled', 'publishing', 'partial_failed', 'failed')
-                      AND media_ids @> to_jsonb($3::text)
-                )
-                "#,
-            )
-            .bind(master_id)
-            .bind(post_id)
-            .bind(mid.to_string())
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(|_| DomainError::Internal("check social media reuse failed".into()))?;
-
-            if !still_in_use {
-                if let Some(row) = sqlx::query(
-                    r#"
-                    SELECT id, master_id, s3_key, public_url, mime_type, media_kind, size_bytes,
-                           width, height, duration_sec, is_uploaded, expires_at, deleted_at, created_at
-                    FROM social_media_assets
-                    WHERE id = $1 AND master_id = $2 AND deleted_at IS NULL
-                    "#,
-                )
-                .bind(mid)
-                .bind(master_id)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(|_| DomainError::Internal("load purgeable social media failed".into()))?
-                {
-                    purgeable.push(row_to_media(&row));
-                }
-            }
-        }
-        Ok(purgeable)
+        Ok(())
     }
 
     async fn enqueue_jobs_for_post_tx(
@@ -479,18 +506,33 @@ impl SocialRepoPort for PgSocialRepo {
         before: DateTime<Utc>,
         limit: i64,
     ) -> Result<Vec<SocialAccountSecrets>, DomainError> {
+        // Атомарный захват с FOR UPDATE SKIP LOCKED и backoff >= 10 минут на повторную попытку,
+        // исключая постоянный опрос внешних API каждые 2 секунды и аккаунты без refresh-токена.
         let rows = sqlx::query(
             r#"
-            SELECT id, master_id, platform, display_name, external_id,
-                   access_token_enc, refresh_token_enc, secondary_token_enc,
-                   (secondary_token_enc IS NOT NULL AND secondary_token_enc <> '') AS has_secondary_token,
-                   token_expires_at, is_active, created_at, updated_at
-            FROM social_accounts
-            WHERE is_active = TRUE
-              AND token_expires_at IS NOT NULL
-              AND token_expires_at <= $1
-            ORDER BY token_expires_at ASC
-            LIMIT $2
+            WITH picked AS (
+                SELECT id
+                FROM social_accounts
+                WHERE is_active = TRUE
+                  AND token_expires_at IS NOT NULL
+                  AND token_expires_at <= $1
+                  AND updated_at <= now() - interval '10 minutes'
+                  AND (
+                      platform = 'instagram'
+                      OR (platform = 'vk_group' AND refresh_token_enc IS NOT NULL AND refresh_token_enc <> '')
+                  )
+                ORDER BY token_expires_at ASC
+                LIMIT $2
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE social_accounts sa
+            SET updated_at = now()
+            FROM picked
+            WHERE sa.id = picked.id
+            RETURNING sa.id, sa.master_id, sa.platform, sa.display_name, sa.external_id,
+                      sa.access_token_enc, sa.refresh_token_enc, sa.secondary_token_enc,
+                      (sa.secondary_token_enc IS NOT NULL AND sa.secondary_token_enc <> '') AS has_secondary_token,
+                      sa.token_expires_at, sa.is_active, sa.created_at, sa.updated_at
             "#,
         )
         .bind(before)
@@ -632,46 +674,218 @@ impl SocialRepoPort for PgSocialRepo {
         Ok(row.as_ref().map(row_to_media))
     }
 
-    async fn list_expired_or_orphan_media(
+    async fn enqueue_expired_social_media_purges(
         &self,
         now: DateTime<Utc>,
         limit: i64,
-    ) -> Result<Vec<SocialMediaAsset>, DomainError> {
-        // Не удаляем медиафайлы, пока они привязаны к запланированному или публикующемуся посту.
+    ) -> Result<usize, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("enqueue expired media tx failed".into()))?;
+
         let rows = sqlx::query(
             r#"
-            SELECT id, master_id, s3_key, public_url, mime_type, media_kind, size_bytes,
-                   width, height, duration_sec, is_uploaded, expires_at, deleted_at, created_at
-            FROM social_media_assets sma
-            WHERE sma.deleted_at IS NULL
-              AND (
-                  sma.expires_at <= $1
-                  OR (sma.is_uploaded = FALSE AND sma.created_at <= $1 - interval '2 hours')
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM social_posts sp
-                  WHERE sp.master_id = sma.master_id
-                    AND sp.status IN ('scheduled', 'publishing')
-                    AND sp.media_ids @> to_jsonb(sma.id::text)
-              )
-            ORDER BY sma.expires_at ASC
-            LIMIT $2
+            WITH expired AS (
+                SELECT sma.id
+                FROM social_media_assets sma
+                WHERE sma.deleted_at IS NULL
+                  AND (
+                      sma.expires_at <= $1
+                      OR (sma.is_uploaded = FALSE AND sma.created_at <= $1 - interval '2 hours')
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM social_posts sp
+                      WHERE sp.master_id = sma.master_id
+                        AND sp.status IN ('scheduled', 'publishing')
+                        AND sp.media_ids @> to_jsonb(sma.id::text)
+                  )
+                ORDER BY sma.expires_at ASC
+                LIMIT $2
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE social_media_assets sma
+            SET deleted_at = now()
+            FROM expired
+            WHERE sma.id = expired.id
+            RETURNING sma.id, sma.s3_key, sma.public_url
             "#,
         )
         .bind(now)
         .bind(limit)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await
-        .map_err(|_| DomainError::Internal("list expired social media failed".into()))?;
-        Ok(rows.iter().map(row_to_media).collect())
+        .map_err(|_| DomainError::Internal("select expired social media failed".into()))?;
+
+        let count = rows.len();
+        for r in rows {
+            let asset_id: Uuid = r.get("id");
+            let s3_key: String = r.get("s3_key");
+            let public_url: String = r.get("public_url");
+            let job_id = Uuid::now_v7();
+            let dedup = format!("purge-social-media:{asset_id}");
+            sqlx::query(
+                r#"
+                INSERT INTO jobs (id, job_type, status, run_at, attempts, max_attempts, dedup_key, payload)
+                VALUES ($1, 'purge_social_media', 'pending', now(), 0, 5, $2, $3)
+                ON CONFLICT (dedup_key) DO NOTHING
+                "#,
+            )
+            .bind(job_id)
+            .bind(dedup)
+            .bind(json!({
+                "asset_id": asset_id,
+                "s3_key": s3_key,
+                "public_url": public_url
+            }))
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("insert expired purge job failed".into()))?;
+        }
+
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("enqueue expired media commit failed".into()))?;
+        Ok(count)
     }
 
-    async fn mark_media_deleted(&self, asset_id: Uuid) -> Result<(), DomainError> {
-        sqlx::query("UPDATE social_media_assets SET deleted_at = now() WHERE id = $1")
+    async fn claim_purge_media_jobs(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<ClaimedPurgeMediaJob>, DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("claim purge media tx failed".into()))?;
+
+        sqlx::query(
+            r#"
+            UPDATE jobs
+            SET status = 'pending', updated_at = now()
+            WHERE job_type = 'purge_social_media'
+              AND status = 'processing'
+              AND updated_at < now() - interval '5 minutes'
+            "#,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("reclaim stale purge jobs failed".into()))?;
+
+        let rows = sqlx::query(
+            r#"
+            WITH picked AS (
+                SELECT id
+                FROM jobs
+                WHERE job_type = 'purge_social_media'
+                  AND status = 'pending'
+                  AND run_at <= now()
+                ORDER BY run_at ASC, created_at ASC
+                LIMIT $1
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE jobs j
+            SET status = 'processing',
+                attempts = j.attempts + 1,
+                updated_at = now()
+            FROM picked
+            WHERE j.id = picked.id
+            RETURNING j.id, j.attempts, j.max_attempts, j.payload
+            "#,
+        )
+        .bind(limit)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| DomainError::Internal("claim purge media query failed".into()))?;
+
+        let mut out = Vec::with_capacity(rows.len());
+        for r in rows {
+            let payload: serde_json::Value = r.get("payload");
+            let Some(asset_id) = payload
+                .get("asset_id")
+                .and_then(|v| v.as_str())
+                .and_then(|s| Uuid::parse_str(s).ok())
+            else {
+                continue;
+            };
+            let s3_key = payload
+                .get("s3_key")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let public_url = payload
+                .get("public_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            out.push(ClaimedPurgeMediaJob {
+                job_id: r.get("id"),
+                asset_id,
+                s3_key,
+                public_url,
+                attempts: r.get("attempts"),
+                max_attempts: r.get("max_attempts"),
+            });
+        }
+
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("claim purge media commit failed".into()))?;
+        Ok(out)
+    }
+
+    async fn mark_purge_media_done(&self, job_id: Uuid, asset_id: Uuid) -> Result<(), DomainError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| DomainError::Internal("purge done tx failed".into()))?;
+        sqlx::query("UPDATE social_media_assets SET deleted_at = COALESCE(deleted_at, now()) WHERE id = $1")
             .bind(asset_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("mark purge asset deleted failed".into()))?;
+        sqlx::query("UPDATE jobs SET status = 'done', last_error_code = NULL, updated_at = now() WHERE id = $1")
+            .bind(job_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("mark purge job done failed".into()))?;
+        tx.commit()
+            .await
+            .map_err(|_| DomainError::Internal("purge done commit failed".into()))?;
+        Ok(())
+    }
+
+    async fn mark_purge_media_failed(
+        &self,
+        job_id: Uuid,
+        attempts: i32,
+        max_attempts: i32,
+        err: &str,
+    ) -> Result<(), DomainError> {
+        let safe_err: String = err.chars().take(120).collect();
+        if attempts < max_attempts {
+            let backoff_secs = 30i64 * (1i64 << (attempts.clamp(1, 5) - 1));
+            sqlx::query(
+                "UPDATE jobs SET status = 'pending', run_at = now() + ($2 || ' seconds')::interval, last_error_code = $3, updated_at = now() WHERE id = $1",
+            )
+            .bind(job_id)
+            .bind(backoff_secs.to_string())
+            .bind(safe_err)
             .execute(&self.pool)
             .await
-            .map_err(|_| DomainError::Internal("mark social media deleted failed".into()))?;
+            .map_err(|_| DomainError::Internal("retry purge job failed".into()))?;
+        } else {
+            sqlx::query(
+                "UPDATE jobs SET status = 'failed', last_error_code = $2, updated_at = now() WHERE id = $1",
+            )
+            .bind(job_id)
+            .bind(safe_err)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| DomainError::Internal("fail purge job failed".into()))?;
+        }
         Ok(())
     }
 
@@ -1232,7 +1446,7 @@ impl SocialRepoPort for PgSocialRepo {
         &self,
         master_id: MasterId,
         post_id: Uuid,
-    ) -> Result<(SocialPost, Vec<SocialMediaAsset>), DomainError> {
+    ) -> Result<SocialPost, DomainError> {
         let mut tx = self
             .pool
             .begin()
@@ -1291,64 +1505,16 @@ impl SocialRepoPort for PgSocialRepo {
         .await
         .map_err(|_| DomainError::Internal("cancel social jobs failed".into()))?;
 
-        // Собираем к удалению строго те медиафайлы, которые НЕ используются другими активными постами.
-        let media_ids: Vec<Uuid> = media_json
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut purgeable = Vec::new();
-        for mid in media_ids {
-            let still_in_use: bool = sqlx::query_scalar(
-                r#"
-                SELECT EXISTS (
-                    SELECT 1 FROM social_posts
-                    WHERE master_id = $1
-                      AND id <> $2
-                      AND status IN ('draft', 'scheduled', 'publishing', 'partial_failed', 'failed')
-                      AND media_ids @> to_jsonb($3::text)
-                )
-                "#,
-            )
-            .bind(master_id.0)
-            .bind(post_id)
-            .bind(mid.to_string())
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|_| DomainError::Internal("check cancel social media reuse failed".into()))?;
-
-            if !still_in_use {
-                if let Some(row) = sqlx::query(
-                    r#"
-                    SELECT id, master_id, s3_key, public_url, mime_type, media_kind, size_bytes,
-                           width, height, duration_sec, is_uploaded, expires_at, deleted_at, created_at
-                    FROM social_media_assets
-                    WHERE id = $1 AND master_id = $2 AND deleted_at IS NULL
-                    "#,
-                )
-                .bind(mid)
-                .bind(master_id.0)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|_| DomainError::Internal("load cancel purgeable media failed".into()))?
-                {
-                    purgeable.push(row_to_media(&row));
-                }
-            }
-        }
+        Self::enqueue_purge_for_unreferenced_media_tx(&mut tx, master_id.0, post_id, &media_json)
+            .await?;
 
         tx.commit()
             .await
             .map_err(|_| DomainError::Internal("cancel social post commit failed".into()))?;
 
-        let post = self
-            .get_post_for_master(master_id, post_id)
+        self.get_post_for_master(master_id, post_id)
             .await?
-            .ok_or_else(|| DomainError::NotFound("Публикация не найдена".into()))?;
-        Ok((post, purgeable))
+            .ok_or_else(|| DomainError::NotFound("Публикация не найдена".into()))
     }
 
     async fn retry_failed_targets(
@@ -1595,7 +1761,7 @@ impl SocialRepoPort for PgSocialRepo {
         target_id: Uuid,
         external_post_id: &str,
         external_url: Option<&str>,
-    ) -> Result<Vec<SocialMediaAsset>, DomainError> {
+    ) -> Result<(), DomainError> {
         let mut tx = self
             .pool
             .begin()
@@ -1627,11 +1793,11 @@ impl SocialRepoPort for PgSocialRepo {
             .await
             .map_err(|_| DomainError::Internal("mark social job done failed".into()))?;
 
-        let purgeable = Self::recompute_post_status_and_collect_purgeable(&mut tx, post_id).await?;
+        Self::recompute_post_status_and_enqueue_purge(&mut tx, post_id).await?;
         tx.commit()
             .await
             .map_err(|_| DomainError::Internal("mark target published commit failed".into()))?;
-        Ok(purgeable)
+        Ok(())
     }
 
     async fn mark_target_failed(
@@ -1642,7 +1808,7 @@ impl SocialRepoPort for PgSocialRepo {
         attempts: i32,
         max_attempts: i32,
         error_message: &str,
-    ) -> Result<(bool, Vec<SocialMediaAsset>), DomainError> {
+    ) -> Result<bool, DomainError> {
         let mut tx = self
             .pool
             .begin()
@@ -1682,7 +1848,7 @@ impl SocialRepoPort for PgSocialRepo {
             tx.commit()
                 .await
                 .map_err(|_| DomainError::Internal("retry target commit failed".into()))?;
-            return Ok((true, Vec::new()));
+            return Ok(true);
         }
 
         sqlx::query(
@@ -1703,11 +1869,11 @@ impl SocialRepoPort for PgSocialRepo {
         .await
         .map_err(|_| DomainError::Internal("fail target row failed".into()))?;
 
-        let purgeable = Self::recompute_post_status_and_collect_purgeable(&mut tx, post_id).await?;
+        Self::recompute_post_status_and_enqueue_purge(&mut tx, post_id).await?;
         tx.commit()
             .await
             .map_err(|_| DomainError::Internal("fail target commit failed".into()))?;
-        Ok((false, purgeable))
+        Ok(false)
     }
 
     async fn mark_client_broadcast_done(
@@ -1715,7 +1881,7 @@ impl SocialRepoPort for PgSocialRepo {
         job_id: Uuid,
         post_id: Uuid,
         announcement_id: Uuid,
-    ) -> Result<Vec<SocialMediaAsset>, DomainError> {
+    ) -> Result<(), DomainError> {
         let mut tx = self
             .pool
             .begin()
@@ -1737,11 +1903,11 @@ impl SocialRepoPort for PgSocialRepo {
             .await
             .map_err(|_| DomainError::Internal("mark client broadcast job done failed".into()))?;
 
-        let purgeable = Self::recompute_post_status_and_collect_purgeable(&mut tx, post_id).await?;
+        Self::recompute_post_status_and_enqueue_purge(&mut tx, post_id).await?;
         tx.commit()
             .await
             .map_err(|_| DomainError::Internal("mark client broadcast commit failed".into()))?;
-        Ok(purgeable)
+        Ok(())
     }
 
     async fn mark_client_broadcast_failed(
@@ -1779,7 +1945,7 @@ impl SocialRepoPort for PgSocialRepo {
             .execute(&mut *tx)
             .await
             .map_err(|_| DomainError::Internal("fail client broadcast job failed".into()))?;
-            let _ = Self::recompute_post_status_and_collect_purgeable(&mut tx, post_id).await?;
+            Self::recompute_post_status_and_enqueue_purge(&mut tx, post_id).await?;
         }
 
         tx.commit()

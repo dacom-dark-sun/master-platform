@@ -607,8 +607,12 @@ pub async fn upload_master_social_media_fallback(
         )));
     }
     let svc = social_svc(&state)?;
-    // Для MP4 автоматически извлекаем размеры (width/height/duration) из атомов tkhd/mvhd (без ffprobe).
-    let meta = parse_mp4_meta(&body[..body.len().min(4 * 1024 * 1024)]);
+    // Для MP4/MOV (ISO BMFF, сигнатура `ftyp`) автоматически извлекаем width/height/duration без ffprobe.
+    let meta = if body.len() >= 12 && &body[4..8] == b"ftyp" {
+        parse_mp4_meta(&body[..body.len().min(4 * 1024 * 1024)])
+    } else {
+        master_platform_domain::social::Mp4Meta::default()
+    };
     let saved = svc
         .upload_fallback_media(
             scope.master_id,

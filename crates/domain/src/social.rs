@@ -694,6 +694,17 @@ pub struct ClaimedSocialJob {
     pub master_id: MasterId,
 }
 
+/// Захваченная воркером outbox-задача удаления временного медиафайла из S3-буфера.
+#[derive(Debug, Clone)]
+pub struct ClaimedPurgeMediaJob {
+    pub job_id: Uuid,
+    pub asset_id: Uuid,
+    pub s3_key: String,
+    pub public_url: String,
+    pub attempts: i32,
+    pub max_attempts: i32,
+}
+
 /// Результат вызова внешнего коннектора соцсети.
 #[derive(Debug, Clone)]
 pub enum SocialPublishOutcome {
@@ -836,12 +847,23 @@ pub trait SocialRepoPort: Send + Sync {
         master_id: MasterId,
         asset_id: Uuid,
     ) -> Result<Option<SocialMediaAsset>, DomainError>;
-    async fn list_expired_or_orphan_media(
+    async fn enqueue_expired_social_media_purges(
         &self,
         now: DateTime<Utc>,
         limit: i64,
-    ) -> Result<Vec<SocialMediaAsset>, DomainError>;
-    async fn mark_media_deleted(&self, asset_id: Uuid) -> Result<(), DomainError>;
+    ) -> Result<usize, DomainError>;
+    async fn claim_purge_media_jobs(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<ClaimedPurgeMediaJob>, DomainError>;
+    async fn mark_purge_media_done(&self, job_id: Uuid, asset_id: Uuid) -> Result<(), DomainError>;
+    async fn mark_purge_media_failed(
+        &self,
+        job_id: Uuid,
+        attempts: i32,
+        max_attempts: i32,
+        err: &str,
+    ) -> Result<(), DomainError>;
 
     async fn create_post(
         &self,
@@ -874,7 +896,7 @@ pub trait SocialRepoPort: Send + Sync {
         &self,
         master_id: MasterId,
         post_id: Uuid,
-    ) -> Result<(SocialPost, Vec<SocialMediaAsset>), DomainError>;
+    ) -> Result<SocialPost, DomainError>;
     async fn retry_failed_targets(
         &self,
         master_id: MasterId,
@@ -903,7 +925,7 @@ pub trait SocialRepoPort: Send + Sync {
         target_id: Uuid,
         external_post_id: &str,
         external_url: Option<&str>,
-    ) -> Result<Vec<SocialMediaAsset>, DomainError>;
+    ) -> Result<(), DomainError>;
     async fn mark_target_failed(
         &self,
         job_id: Uuid,
@@ -912,13 +934,13 @@ pub trait SocialRepoPort: Send + Sync {
         attempts: i32,
         max_attempts: i32,
         error_message: &str,
-    ) -> Result<(bool, Vec<SocialMediaAsset>), DomainError>;
+    ) -> Result<bool, DomainError>;
     async fn mark_client_broadcast_done(
         &self,
         job_id: Uuid,
         post_id: Uuid,
         announcement_id: Uuid,
-    ) -> Result<Vec<SocialMediaAsset>, DomainError>;
+    ) -> Result<(), DomainError>;
     async fn mark_client_broadcast_failed(
         &self,
         job_id: Uuid,

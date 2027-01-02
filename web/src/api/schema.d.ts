@@ -772,6 +772,182 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/master/social-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_master_social_accounts"];
+        put?: never;
+        post: operations["connect_master_social_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/social-accounts/instagram/oauth-callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["instagram_oauth_callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/social-accounts/instagram/oauth-start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["instagram_oauth_start"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/social-accounts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_master_social_account"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/social-media/presign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["presign_master_social_media"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/social-media/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirm_master_social_media"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/social-media/{id}/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["upload_master_social_media_fallback"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/social-posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_master_social_posts"];
+        put?: never;
+        post: operations["create_master_social_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/social-posts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["cancel_master_social_post"];
+        options?: never;
+        head?: never;
+        patch: operations["update_master_social_post"];
+        trace?: never;
+    };
+    "/api/v1/master/social-posts/{id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["duplicate_master_social_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/social-posts/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["retry_master_social_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/media/{id}": {
         parameters: {
             query?: never;
@@ -1184,6 +1360,24 @@ export interface components {
              */
             expected_paid_kopeks: number;
         };
+        ConfirmSocialMediaRequest: {
+            /** Format: int32 */
+            duration_sec?: number | null;
+            /** Format: int32 */
+            height?: number | null;
+            /** Format: int32 */
+            width?: number | null;
+        };
+        ConnectSocialAccountRequest: {
+            access_token?: string;
+            display_name: string;
+            external_id: string;
+            platform: string;
+            refresh_token?: string | null;
+            secondary_token?: string | null;
+            /** Format: date-time */
+            token_expires_at?: string | null;
+        };
         ConsentRecordDto: {
             consent_type: string;
             /** Format: date-time */
@@ -1240,9 +1434,25 @@ export interface components {
             /** Format: int32 */
             welcome_bonus_points?: number;
         };
+        CreateSocialPostRequest: {
+            body?: string;
+            /** Format: uuid */
+            client_target_qr_id?: string | null;
+            idempotency_key?: string | null;
+            media_ids?: string[];
+            publish_to_clients?: boolean;
+            save_as_draft?: boolean;
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            targets?: components["schemas"]["SocialPostTargetRequest"][];
+            title: string;
+        };
         CreatedApiTokenResponse: {
             raw_token: string;
             token: components["schemas"]["ApiTokenDto"];
+        };
+        DuplicateSocialPostRequest: {
+            as_draft?: boolean;
         };
         FailedJobDto: {
             /** Format: int32 */
@@ -1260,6 +1470,11 @@ export interface components {
             database: string;
             status: string;
             version: string;
+        };
+        InstagramOAuthStartResponse: {
+            auth_url?: string | null;
+            configured: boolean;
+            state: string;
         };
         JobsHealthResponse: {
             /** Format: int64 */
@@ -1448,6 +1663,23 @@ export interface components {
             items: components["schemas"]["OrderDto"][];
             next_cursor?: string | null;
         };
+        PresignSocialMediaRequest: {
+            /** Format: int32 */
+            duration_sec?: number | null;
+            /** Format: int32 */
+            height?: number | null;
+            mime_type: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /** Format: int32 */
+            width?: number | null;
+        };
+        PresignedSocialUploadResponse: {
+            asset: components["schemas"]["SocialMediaAssetDto"];
+            direct_s3: boolean;
+            upload_method: string;
+            upload_url: string;
+        };
         PublicMasterDto: {
             avatar_url?: string | null;
             bio: string;
@@ -1530,6 +1762,96 @@ export interface components {
             email: string;
             role?: string | null;
         };
+        SocialAccountDto: {
+            /** Format: date-time */
+            created_at: string;
+            display_name: string;
+            external_id: string;
+            has_secondary_token: boolean;
+            /** Format: uuid */
+            id: string;
+            is_active: boolean;
+            platform: string;
+            /** Format: date-time */
+            token_expires_at?: string | null;
+        };
+        SocialAccountListResponse: {
+            external_s3_configured: boolean;
+            items: components["schemas"]["SocialAccountDto"][];
+        };
+        SocialMediaAssetDto: {
+            /** Format: date-time */
+            deleted_at?: string | null;
+            /** Format: int32 */
+            duration_sec?: number | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: int32 */
+            height?: number | null;
+            /** Format: uuid */
+            id: string;
+            is_uploaded: boolean;
+            media_kind: string;
+            mime_type: string;
+            public_url: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /** Format: int32 */
+            width?: number | null;
+        };
+        SocialPostDto: {
+            body: string;
+            /** Format: uuid */
+            client_announcement_id?: string | null;
+            /** Format: uuid */
+            client_target_qr_id?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            created_by_agent: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            master_id: string;
+            media: components["schemas"]["SocialMediaAssetDto"][];
+            publish_to_clients: boolean;
+            /** Format: date-time */
+            published_at?: string | null;
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            status: string;
+            targets: components["schemas"]["SocialPostTargetDto"][];
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SocialPostListResponse: {
+            items: components["schemas"]["SocialPostDto"][];
+            next_cursor?: string | null;
+        };
+        SocialPostTargetDto: {
+            account_display_name: string;
+            caption_override?: string | null;
+            error_message?: string | null;
+            external_post_id?: string | null;
+            external_url?: string | null;
+            /** Format: uuid */
+            id: string;
+            platform: string;
+            post_kind: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            /** Format: uuid */
+            social_account_id: string;
+            status: string;
+            story_link_url?: string | null;
+        };
+        SocialPostTargetRequest: {
+            caption_override?: string | null;
+            post_kind: string;
+            /** Format: uuid */
+            social_account_id: string;
+            story_link_url?: string | null;
+        };
         StartBindChannelResponse: {
             bot_handle: string;
             channel_type: string;
@@ -1569,6 +1891,14 @@ export interface components {
             display_name: string;
             notes?: string;
             phone?: string | null;
+        };
+        UpdateSocialPostRequest: {
+            approve_and_schedule?: boolean;
+            body?: string | null;
+            media_ids?: string[] | null;
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            title?: string | null;
         };
         UploadedMediaDto: {
             content_type: string;
@@ -3674,6 +4004,508 @@ export interface operations {
             };
             /** @description QR-код не найден */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    list_master_social_accounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Подключённые каналы соцсетей мастера */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialAccountListResponse"];
+                };
+            };
+            /** @description Нет профиля мастера или недостаточно прав */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    connect_master_social_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectSocialAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Канал соцсети подключён (токены зашифрованы AES-256-GCM) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialAccountDto"];
+                };
+            };
+            /** @description Доступно только в сессии мастера */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Ошибка валидации параметров канала */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    instagram_oauth_callback: {
+        parameters: {
+            query: {
+                /** @description Одноразовый код авторизации Instagram */
+                code: string;
+                /** @description Подписанный state с одноразовым nonce */
+                state: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Перенаправление в раздел каналов после подключения Instagram */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Недействительный OAuth state/nonce или чужая сессия */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    instagram_oauth_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Подписанный state и ссылка авторизации Instagram Business OAuth */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstagramOAuthStartResponse"];
+                };
+            };
+            /** @description Доступно только в сессии мастера */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_master_social_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID подключённого канала */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Канал отключён и его токены удалены */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Чужой канал или API-токен */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    presign_master_social_media: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresignSocialMediaRequest"];
+            };
+        };
+        responses: {
+            /** @description Подписанный URL загрузки во временный S3-буфер (TTL 14 дней) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresignedSocialUploadResponse"];
+                };
+            };
+            /** @description Недостаточно прав */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Неподдерживаемый MIME или размер > 50 МБ */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    confirm_master_social_media: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID медиафайла после прямой загрузки в S3 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmSocialMediaRequest"];
+            };
+        };
+        responses: {
+            /** @description Загрузка медиафайла подтверждена */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialMediaAssetDto"];
+                };
+            };
+            /** @description Чужой медиафайл или недостаточно прав */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    upload_master_social_media_fallback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID медиафайла из presign */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description Бинарные байты фото или видео */
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            /** @description Файл сохранён в локальный буфер (fallback без внешнего S3) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialMediaAssetDto"];
+                };
+            };
+            /** @description Чужой медиафайл или недостаточно прав */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    list_master_social_posts: {
+        parameters: {
+            query?: {
+                /** @description Начало периода календаря (RFC 3339) */
+                from?: string;
+                /** @description Конец периода календаря (RFC 3339) */
+                to?: string;
+                /** @description Курсор следующей страницы */
+                cursor?: string;
+                /** @description Размер страницы (1..50) */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Календарь и история мультиканальных публикаций мастера */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialPostListResponse"];
+                };
+            };
+            /** @description Нет профиля мастера или недостаточно прав */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    create_master_social_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSocialPostRequest"];
+            };
+        };
+        responses: {
+            /** @description Публикация создана (черновик, запланирована или отправлена в очередь) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialPostDto"];
+                };
+            };
+            /** @description Недостаточно прав или чужой канал/медиа */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Ошибка валидации текста, сроков (> 14 дней) или формата */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_master_social_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID публикации */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Публикация отменена, буфер медиа очищен */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialPostDto"];
+                };
+            };
+            /** @description Чужая публикация или недостаточно прав */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    update_master_social_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID публикации */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSocialPostRequest"];
+            };
+        };
+        responses: {
+            /** @description Публикация обновлена, перенесена или подтверждена из черновика */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialPostDto"];
+                };
+            };
+            /** @description Чужая публикация или недостаточно прав */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Нельзя редактировать уже опубликованный пост */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    duplicate_master_social_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID исходной публикации */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuplicateSocialPostRequest"];
+            };
+        };
+        responses: {
+            /** @description Копия публикации создана */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialPostDto"];
+                };
+            };
+            /** @description Чужая публикация или недостаточно прав */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    retry_master_social_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID публикации */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Неудачные каналы повторно поставлены в очередь */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialPostDto"];
+                };
+            };
+            /** @description Чужая публикация или недостаточно прав */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

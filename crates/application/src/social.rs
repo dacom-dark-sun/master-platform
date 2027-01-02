@@ -283,9 +283,9 @@ impl SocialService {
         master_id: MasterId,
         post_id: Uuid,
     ) -> Result<SocialPost, DomainError> {
-        let (post, purgeable) = self.repo.cancel_post(master_id, post_id).await?;
-        // Очищаем строго те медиафайлы, которые не используются другими активными постами.
-        self.purge_media_list(&purgeable).await;
+        let post = self.repo.cancel_post(master_id, post_id).await?;
+        // Пытаемся сразу исполнить durable outbox-задачи очистки S3-буфера (при сбое S3 воркер повторит с backoff).
+        let _ = self.process_purge_media_jobs(10).await;
         Ok(post)
     }
 
@@ -345,23 +345,39 @@ impl SocialService {
         self.repo.retry_failed_targets(master_id, post_id).await
     }
 
-    async fn purge_media_list(&self, assets: &[SocialMediaAsset]) -> usize {
-        let mut count = 0usize;
-        for asset in assets {
-            if asset.deleted_at.is_some() {
-                continue;
-            }
-            if self
+    async fn process_purge_media_jobs(&self, limit: i64) -> Result<usize, DomainError> {
+        let jobs = self.repo.claim_purge_media_jobs(limit.clamp(1, 50)).await?;
+        let mut purged = 0usize;
+        for job in jobs {
+            match self
                 .storage
-                .delete_buffer_object(&asset.s3_key, &asset.public_url)
+                .delete_buffer_object(&job.s3_key, &job.public_url)
                 .await
-                .is_ok()
-                && self.repo.mark_media_deleted(asset.id).await.is_ok()
             {
-                count += 1;
+                Ok(()) => {
+                    if self
+                        .repo
+                        .mark_purge_media_done(job.job_id, job.asset_id)
+                        .await
+                        .is_ok()
+                    {
+                        purged += 1;
+                    }
+                }
+                Err(_) => {
+                    let _ = self
+                        .repo
+                        .mark_purge_media_failed(
+                            job.job_id,
+                            job.attempts,
+                            job.max_attempts,
+                            "S3_PURGE_ERROR",
+                        )
+                        .await;
+                }
             }
         }
-        count
+        Ok(purged)
     }
 
     /// Один шаг фонового воркера E10: публикация запланированных постов, опрос IG-контейнеров,
@@ -415,12 +431,10 @@ impl SocialService {
                     .await;
                 match ann_res {
                     Ok(batch) => {
-                        let purgeable = self
-                            .repo
+                        self.repo
                             .mark_client_broadcast_done(job.job_id, post.id, batch.announcement.id)
                             .await?;
                         tick.published += 1;
-                        tick.purged_media += self.purge_media_list(&purgeable).await;
                     }
                     Err(_) => {
                         let retried = self
@@ -466,7 +480,7 @@ impl SocialService {
                 .load_account_secrets(job.master_id, target.social_account_id)
                 .await?
             else {
-                let (retried, purgeable) = self
+                let retried = self
                     .repo
                     .mark_target_failed(
                         job.job_id,
@@ -482,7 +496,6 @@ impl SocialService {
                 } else {
                     tick.failed += 1;
                 }
-                tick.purged_media += self.purge_media_list(&purgeable).await;
                 continue;
             };
 
@@ -492,7 +505,7 @@ impl SocialService {
                 match self.cipher.decrypt(&secrets.access_token_enc) {
                     Ok(v) => v,
                     Err(_) => {
-                        let (retried, purgeable) = self
+                        let retried = self
                             .repo
                             .mark_target_failed(
                                 job.job_id,
@@ -508,7 +521,6 @@ impl SocialService {
                         } else {
                             tick.failed += 1;
                         }
-                        tick.purged_media += self.purge_media_list(&purgeable).await;
                         continue;
                     }
                 }
@@ -540,8 +552,7 @@ impl SocialService {
                     external_post_id,
                     external_url,
                 }) => {
-                    let purgeable = self
-                        .repo
+                    self.repo
                         .mark_target_published(
                             job.job_id,
                             post.id,
@@ -551,8 +562,6 @@ impl SocialService {
                         )
                         .await?;
                     tick.published += 1;
-                    // Сразу после того как последний канал забрал медиа — мгновенно чистим S3-буфер!
-                    tick.purged_media += self.purge_media_list(&purgeable).await;
                 }
                 Ok(SocialPublishOutcome::PendingContainer {
                     container_id,
@@ -569,7 +578,7 @@ impl SocialService {
                     tick.pending_container += 1;
                 }
                 Err(err_msg) => {
-                    let (retried, purgeable) = self
+                    let retried = self
                         .repo
                         .mark_target_failed(
                             job.job_id,
@@ -585,16 +594,19 @@ impl SocialService {
                     } else {
                         tick.failed += 1;
                     }
-                    tick.purged_media += self.purge_media_list(&purgeable).await;
                 }
             }
         }
 
-        // Гарантированная очистка протухших (TTL > 14 дней) и сиротских файлов из S3-буфера.
-        let expired = self.repo.list_expired_or_orphan_media(Utc::now(), 20).await?;
-        tick.purged_media += self.purge_media_list(&expired).await;
+        // 1) Ставим в durable outbox протухшие (TTL > 15 дней) и сиротские файлы.
+        // 2) Исполняем все готовые outbox-задачи purge_social_media (как немедленные после публикации, так и TTL).
+        let _ = self
+            .repo
+            .enqueue_expired_social_media_purges(Utc::now(), 20)
+            .await?;
+        tick.purged_media += self.process_purge_media_jobs(30).await?;
 
-        // Фоновое автообновление истекающих токенов (VK ID 1 ч, Instagram 60 дн).
+        // Фоновое автообновление истекающих токенов (VK ID 1 ч, Instagram 60 дн) с FOR UPDATE SKIP LOCKED и backoff >= 10 мин.
         let expiring = self
             .repo
             .list_expiring_accounts(Utc::now() + Duration::minutes(15), 10)
@@ -624,20 +636,29 @@ impl SocialService {
                 )
                 .await
             {
-                let enc_tok = self.cipher.encrypt(&new_tok).ok();
-                let enc_ref = new_ref.as_deref().and_then(|r| self.cipher.encrypt(r).ok());
-                // Для VK обновляем secondary_token (VK ID), для Instagram — access_token.
-                let (acc_enc, sec_enc) = match acc.account.platform {
-                    master_platform_domain::social::SocialPlatform::VkGroup => (None, enc_tok.as_deref()),
-                    _ => (enc_tok.as_deref(), None),
-                };
-                if self
-                    .repo
-                    .update_account_tokens(acc.account.id, acc_enc, enc_ref.as_deref(), sec_enc, new_exp)
-                    .await
-                    .is_ok()
-                {
-                    tick.refreshed_tokens += 1;
+                if let Ok(enc_tok) = self.cipher.encrypt(&new_tok) {
+                    let enc_ref = new_ref.as_deref().and_then(|r| self.cipher.encrypt(r).ok());
+                    // Для VK обновляем secondary_token (VK ID), для Instagram — access_token.
+                    let (acc_enc, sec_enc) = match acc.account.platform {
+                        master_platform_domain::social::SocialPlatform::VkGroup => {
+                            (None, Some(enc_tok.as_str()))
+                        }
+                        _ => (Some(enc_tok.as_str()), None),
+                    };
+                    if self
+                        .repo
+                        .update_account_tokens(
+                            acc.account.id,
+                            acc_enc,
+                            enc_ref.as_deref(),
+                            sec_enc,
+                            new_exp,
+                        )
+                        .await
+                        .is_ok()
+                    {
+                        tick.refreshed_tokens += 1;
+                    }
                 }
             }
         }

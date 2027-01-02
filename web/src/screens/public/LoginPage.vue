@@ -180,6 +180,8 @@ async function handleVerifyOtp() {
       code: otpCode.value,
       display_name: displayName.value || undefined,
       consent_pdn: consentPdn.value,
+      // По требованию владельца на странице входа оставлено только согласие 152-ФЗ на ПДн;
+      // согласие на анонсы клиент включает осознанно в «Профиле и настройках» или карточке мастера.
       consent_marketing: false,
       entry_point: 'email_otp_login',
     });

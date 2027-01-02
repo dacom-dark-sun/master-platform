@@ -267,6 +267,17 @@
               </BaseButton>
             </div>
           </article>
+
+          <div v-if="social.nextCursor" class="load-more-row">
+            <BaseButton
+              variant="secondary"
+              size="sm"
+              :disabled="social.loading"
+              @click="social.loadPosts(true)"
+            >
+              {{ social.loading ? 'Загружаем...' : 'Показать ещё публикации' }}
+            </BaseButton>
+          </div>
         </section>
 
         <!-- Клиентские анонсы (прямые рассылки базы E07) -->
@@ -773,7 +784,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { RouterLink } from 'vue-router';
+import { RouterLink, useRoute } from 'vue-router';
 import { ApiClientError, startInstagramSocialOAuth } from '../../api/client';
 import type {
   SocialMediaAssetDto,
@@ -798,6 +809,7 @@ import {
   type CardTheme,
 } from '../../utils/storyCardCanvas';
 
+const route = useRoute();
 const auth = useAuthStore();
 const showcase = useShowcaseStore();
 const qrStore = useQrStore();
@@ -1349,7 +1361,16 @@ async function handleRetryPost(post: SocialPostDto) {
 }
 
 onMounted(async () => {
-  pageError.value = '';
+  if (route.query.tab === 'channels') {
+    activeTab.value = 'channels';
+  }
+  if (route.query.ig === 'connected') {
+    pageSuccess.value = 'Бизнес-аккаунт Instagram подключён через OAuth';
+  } else if (route.query.ig === 'error') {
+    pageError.value = 'Не удалось завершить авторизацию Instagram — повторите попытку или введите токен вручную';
+  } else {
+    pageError.value = '';
+  }
   initialLoading.value = true;
   try {
     if (!auth.initialized) {
@@ -2158,5 +2179,11 @@ onMounted(async () => {
   border-radius: var(--r-s);
   border: 1px solid var(--border);
   background: var(--surface-2);
+}
+
+.load-more-row {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
 }
 </style>

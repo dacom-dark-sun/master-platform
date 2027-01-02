@@ -2580,6 +2580,667 @@
         }
       }
     },
+    "/api/v1/master/social-accounts": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "list_master_social_accounts",
+        "responses": {
+          "200": {
+            "description": "Подключённые каналы соцсетей мастера",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccountListResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет профиля мастера или недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "connect_master_social_account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectSocialAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Канал соцсети подключён (токены зашифрованы AES-256-GCM)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccountDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Доступно только в сессии мастера",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка валидации параметров канала",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/social-accounts/instagram/oauth-callback": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "instagram_oauth_callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "Одноразовый код авторизации Instagram",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Подписанный state с одноразовым nonce",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Перенаправление в раздел каналов после подключения Instagram"
+          },
+          "403": {
+            "description": "Недействительный OAuth state/nonce или чужая сессия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/social-accounts/instagram/oauth-start": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "instagram_oauth_start",
+        "responses": {
+          "200": {
+            "description": "Подписанный state и ссылка авторизации Instagram Business OAuth",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstagramOAuthStartResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Доступно только в сессии мастера",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/social-accounts/{id}": {
+      "delete": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "delete_master_social_account",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID подключённого канала",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Канал отключён и его токены удалены"
+          },
+          "403": {
+            "description": "Чужой канал или API-токен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/social-media/presign": {
+      "post": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "presign_master_social_media",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresignSocialMediaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Подписанный URL загрузки во временный S3-буфер (TTL 14 дней)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresignedSocialUploadResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Неподдерживаемый MIME или размер > 50 МБ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/social-media/{id}/confirm": {
+      "post": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "confirm_master_social_media",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID медиафайла после прямой загрузки в S3",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmSocialMediaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Загрузка медиафайла подтверждена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialMediaAssetDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой медиафайл или недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/social-media/{id}/upload": {
+      "put": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "upload_master_social_media_fallback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID медиафайла из presign",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Бинарные байты фото или видео",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Файл сохранён в локальный буфер (fallback без внешнего S3)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialMediaAssetDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужой медиафайл или недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/social-posts": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "list_master_social_posts",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Начало периода календаря (RFC 3339)",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Конец периода календаря (RFC 3339)",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Курсор следующей страницы",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Размер страницы (1..50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Календарь и история мультиканальных публикаций мастера",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialPostListResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет профиля мастера или недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "create_master_social_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSocialPostRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Публикация создана (черновик, запланирована или отправлена в очередь)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialPostDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав или чужой канал/медиа",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка валидации текста, сроков (> 14 дней) или формата",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/social-posts/{id}": {
+      "delete": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "cancel_master_social_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID публикации",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Публикация отменена, буфер медиа очищен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialPostDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужая публикация или недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "update_master_social_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID публикации",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSocialPostRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Публикация обновлена, перенесена или подтверждена из черновика",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialPostDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужая публикация или недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Нельзя редактировать уже опубликованный пост",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/social-posts/{id}/duplicate": {
+      "post": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "duplicate_master_social_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID исходной публикации",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateSocialPostRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Копия публикации создана",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialPostDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужая публикация или недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master/social-posts/{id}/retry": {
+      "post": {
+        "tags": [
+          "social"
+        ],
+        "operationId": "retry_master_social_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID публикации",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Неудачные каналы повторно поставлены в очередь",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialPostDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Чужая публикация или недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/media/{id}": {
       "get": {
         "tags": [
@@ -3765,6 +4426,73 @@
           }
         }
       },
+      "ConfirmSocialMediaRequest": {
+        "type": "object",
+        "properties": {
+          "duration_sec": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "ConnectSocialAccountRequest": {
+        "type": "object",
+        "required": [
+          "platform",
+          "display_name",
+          "external_id"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "external_id": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "refresh_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secondary_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "ConsentRecordDto": {
         "type": "object",
         "required": [
@@ -3970,6 +4698,59 @@
           }
         }
       },
+      "CreateSocialPostRequest": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "client_target_qr_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "idempotency_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "media_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "publish_to_clients": {
+            "type": "boolean"
+          },
+          "save_as_draft": {
+            "type": "boolean"
+          },
+          "scheduled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialPostTargetRequest"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "CreatedApiTokenResponse": {
         "type": "object",
         "required": [
@@ -3982,6 +4763,14 @@
           },
           "token": {
             "$ref": "#/components/schemas/ApiTokenDto"
+          }
+        }
+      },
+      "DuplicateSocialPostRequest": {
+        "type": "object",
+        "properties": {
+          "as_draft": {
+            "type": "boolean"
           }
         }
       },
@@ -4037,6 +4826,27 @@
             "type": "string"
           },
           "version": {
+            "type": "string"
+          }
+        }
+      },
+      "InstagramOAuthStartResponse": {
+        "type": "object",
+        "required": [
+          "configured",
+          "state"
+        ],
+        "properties": {
+          "auth_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "state": {
             "type": "string"
           }
         }
@@ -4738,6 +5548,66 @@
           }
         }
       },
+      "PresignSocialMediaRequest": {
+        "type": "object",
+        "required": [
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "duration_sec": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "PresignedSocialUploadResponse": {
+        "type": "object",
+        "required": [
+          "asset",
+          "upload_url",
+          "upload_method",
+          "direct_s3"
+        ],
+        "properties": {
+          "asset": {
+            "$ref": "#/components/schemas/SocialMediaAssetDto"
+          },
+          "direct_s3": {
+            "type": "boolean"
+          },
+          "upload_method": {
+            "type": "string"
+          },
+          "upload_url": {
+            "type": "string"
+          }
+        }
+      },
       "PublicMasterDto": {
         "type": "object",
         "required": [
@@ -5039,6 +5909,341 @@
           }
         }
       },
+      "SocialAccountDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "platform",
+          "display_name",
+          "external_id",
+          "has_secondary_token",
+          "is_active",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "external_id": {
+            "type": "string"
+          },
+          "has_secondary_token": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "token_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "SocialAccountListResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "external_s3_configured"
+        ],
+        "properties": {
+          "external_s3_configured": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialAccountDto"
+            }
+          }
+        }
+      },
+      "SocialMediaAssetDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "public_url",
+          "mime_type",
+          "media_kind",
+          "size_bytes",
+          "is_uploaded",
+          "expires_at"
+        ],
+        "properties": {
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "duration_sec": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_uploaded": {
+            "type": "boolean"
+          },
+          "media_kind": {
+            "type": "string"
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "public_url": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "SocialPostDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "master_id",
+          "title",
+          "body",
+          "status",
+          "publish_to_clients",
+          "media",
+          "targets",
+          "created_by_agent",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "client_announcement_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "client_target_qr_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by_agent": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "master_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialMediaAssetDto"
+            }
+          },
+          "publish_to_clients": {
+            "type": "boolean"
+          },
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "scheduled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialPostTargetDto"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SocialPostListResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialPostDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SocialPostTargetDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "social_account_id",
+          "account_display_name",
+          "platform",
+          "post_kind",
+          "status"
+        ],
+        "properties": {
+          "account_display_name": {
+            "type": "string"
+          },
+          "caption_override": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external_post_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "post_kind": {
+            "type": "string"
+          },
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "social_account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "story_link_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SocialPostTargetRequest": {
+        "type": "object",
+        "required": [
+          "social_account_id",
+          "post_kind"
+        ],
+        "properties": {
+          "caption_override": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "post_kind": {
+            "type": "string"
+          },
+          "social_account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "story_link_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "StartBindChannelResponse": {
         "type": "object",
         "required": [
@@ -5186,6 +6391,43 @@
             "type": "string"
           },
           "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateSocialPostRequest": {
+        "type": "object",
+        "properties": {
+          "approve_and_schedule": {
+            "type": "boolean"
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "media_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "scheduled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "title": {
             "type": [
               "string",
               "null"
