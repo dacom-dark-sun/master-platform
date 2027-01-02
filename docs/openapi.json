@@ -1269,7 +1269,7 @@
         "operationId": "list_master_announcements",
         "responses": {
           "200": {
-            "description": "История анонсов мастера и недельный лимит",
+            "description": "История анонсов мастера",
             "content": {
               "application/json": {
                 "schema": {
@@ -1318,16 +1318,6 @@
           },
           "403": {
             "description": "Недоступно для API-токена или чужой QR-код",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Достигнут недельный антиспам-лимит",
             "content": {
               "application/json": {
                 "schema": {
@@ -3163,28 +3153,6 @@
           }
         }
       },
-      "AnnouncementQuotaDto": {
-        "type": "object",
-        "required": [
-          "used_this_week",
-          "weekly_limit",
-          "remaining_this_week"
-        ],
-        "properties": {
-          "remaining_this_week": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "used_this_week": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "weekly_limit": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
       "AnonymizeUserResponse": {
         "type": "object",
         "required": [
@@ -4121,8 +4089,7 @@
       "MasterAnnouncementListResponse": {
         "type": "object",
         "required": [
-          "items",
-          "quota"
+          "items"
         ],
         "properties": {
           "items": {
@@ -4136,9 +4103,6 @@
               "string",
               "null"
             ]
-          },
-          "quota": {
-            "$ref": "#/components/schemas/AnnouncementQuotaDto"
           }
         }
       },

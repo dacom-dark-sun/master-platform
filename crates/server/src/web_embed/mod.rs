@@ -137,8 +137,8 @@ async fn resolve_meta(state: &AppState, raw_path: &str) -> MetaContext {
         || raw_path.starts_with("/admin");
 
     MetaContext {
-        title: "Платформа мастеров — личная витрина, QR и CRM без комиссии".to_string(),
-        description: "Бесплатный веб-инструмент для мастеров: мобильная витрина за 3 минуты, размеченные QR-коды, заказы и клиентская база.".to_string(),
+        title: "Вход — Платформа мастеров".to_string(),
+        description: "Единый аккаунт для вашей витрины мастера и заказов у других мастеров.".to_string(),
         og_image: None,
         robots_noindex: is_private_route,
         initial_state_json: None,

@@ -1,5 +1,4 @@
 import { createRouter, createWebHistory } from 'vue-router';
-import LandingPage from '../screens/public/LandingPage.vue';
 import LoginPage from '../screens/public/LoginPage.vue';
 import PublicStorefrontPage from '../screens/public/PublicStorefrontPage.vue';
 import MasterOrdersPage from '../screens/master/MasterOrdersPage.vue';
@@ -16,8 +15,8 @@ import OperatorPanelPage from '../screens/admin/OperatorPanelPage.vue';
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', name: 'landing', component: LandingPage },
-    { path: '/login', name: 'login', component: LoginPage },
+    { path: '/', name: 'login', component: LoginPage },
+    { path: '/login', redirect: (to) => ({ path: '/', query: to.query }) },
     { path: '/@:slug', name: 'public-storefront', component: PublicStorefrontPage },
     { path: '/app', redirect: '/app/master/showcase' },
     { path: '/app/profile', name: 'profile-settings', component: ProfileSettingsPage },

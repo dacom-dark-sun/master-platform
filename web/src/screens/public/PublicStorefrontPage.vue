@@ -11,7 +11,7 @@
         <RouterLink v-if="auth.user" to="/app/client/orders" class="login-link">
           Мои заказы
         </RouterLink>
-        <RouterLink v-else to="/login" class="login-link">Войти</RouterLink>
+        <RouterLink v-else to="/" class="login-link">Войти</RouterLink>
         <button
           type="button"
           class="theme-btn"
@@ -371,7 +371,7 @@
             </p>
           </div>
 
-          <RouterLink to="/login" class="order-cta">
+          <RouterLink to="/" class="order-cta">
             Войти для оформления заявки
             <AppIcon name="arrow-right" :size="16" />
           </RouterLink>

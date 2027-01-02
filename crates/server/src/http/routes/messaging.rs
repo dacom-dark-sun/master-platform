@@ -7,9 +7,8 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use master_platform_domain::messaging::{
-    Announcement, AnnouncementCursor, AnnouncementQuota, BindChannelStart, ChannelType,
-    ClientAnnouncementItem, CreateAnnouncementInput, NotificationChannelState,
-    WebPushSubscriptionInput,
+    Announcement, AnnouncementCursor, BindChannelStart, ChannelType, ClientAnnouncementItem,
+    CreateAnnouncementInput, NotificationChannelState, WebPushSubscriptionInput,
 };
 use master_platform_domain::{DomainError, MasterId};
 use serde::{Deserialize, Serialize};
@@ -78,23 +77,6 @@ pub struct WebPushSubscribeRequest {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub struct AnnouncementQuotaDto {
-    pub used_this_week: i32,
-    pub weekly_limit: i32,
-    pub remaining_this_week: i32,
-}
-
-impl From<AnnouncementQuota> for AnnouncementQuotaDto {
-    fn from(q: AnnouncementQuota) -> Self {
-        Self {
-            used_this_week: q.used_this_week,
-            weekly_limit: q.weekly_limit,
-            remaining_this_week: q.remaining_this_week,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, ToSchema)]
 pub struct AnnouncementDto {
     pub id: Uuid,
     pub master_id: Uuid,
@@ -127,7 +109,6 @@ impl From<Announcement> for AnnouncementDto {
 pub struct MasterAnnouncementListResponse {
     pub items: Vec<AnnouncementDto>,
     pub next_cursor: Option<String>,
-    pub quota: AnnouncementQuotaDto,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -527,7 +508,7 @@ pub async fn max_bot_webhook(
     path = "/api/v1/master/announcements",
     tag = "messaging",
     responses(
-        (status = 200, description = "История анонсов мастера и недельный лимит", body = MasterAnnouncementListResponse),
+        (status = 200, description = "История анонсов мастера", body = MasterAnnouncementListResponse),
         (status = 403, description = "Нет профиля мастера", body = ApiErrorResponse)
     )
 )]
@@ -545,7 +526,6 @@ pub async fn list_master_announcements(
     Ok(Json(MasterAnnouncementListResponse {
         items: page.items.into_iter().map(AnnouncementDto::from).collect(),
         next_cursor: page.next_cursor.map(encode_cursor),
-        quota: AnnouncementQuotaDto::from(page.quota),
     }))
 }
 
@@ -556,8 +536,7 @@ pub async fn list_master_announcements(
     request_body = CreateAnnouncementRequest,
     responses(
         (status = 201, description = "Анонс поставлен в очередь доставки", body = AnnouncementDto),
-        (status = 403, description = "Недоступно для API-токена или чужой QR-код", body = ApiErrorResponse),
-        (status = 429, description = "Достигнут недельный антиспам-лимит", body = ApiErrorResponse)
+        (status = 403, description = "Недоступно для API-токена или чужой QR-код", body = ApiErrorResponse)
     )
 )]
 pub async fn create_master_announcement(

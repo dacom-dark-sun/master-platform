@@ -1,10 +1,9 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use master_platform_domain::messaging::{
-    Announcement, AnnouncementCursor, AnnouncementPage, AnnouncementQuota, ChannelType,
-    ClaimedDeliveryJob, ClientAnnouncementItem, ClientAnnouncementPage, CreatedAnnouncementBatch,
-    MessagingRepoPort, NotificationChannelState, WebPushSubscriptionInput,
-    WEEKLY_ANNOUNCEMENT_LIMIT,
+    Announcement, AnnouncementCursor, AnnouncementPage, ChannelType, ClaimedDeliveryJob,
+    ClientAnnouncementItem, ClientAnnouncementPage, CreatedAnnouncementBatch, MessagingRepoPort,
+    NotificationChannelState, WebPushSubscriptionInput,
 };
 use master_platform_domain::{DomainError, MasterId, UserId};
 use serde_json::json;
@@ -20,56 +19,6 @@ pub struct PgMessagingRepo {
 impl PgMessagingRepo {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
-    }
-
-    async fn compute_quota_tx(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        master_id: MasterId,
-    ) -> Result<AnnouncementQuota, DomainError> {
-        let used: i64 = sqlx::query_scalar(
-            r#"
-            SELECT COUNT(*)
-            FROM announcements
-            WHERE master_id = $1
-              AND created_at >= now() - interval '7 days'
-            "#,
-        )
-        .bind(master_id.0)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(|_| DomainError::Internal("quota query failed".into()))?;
-
-        let used_i32 = i32::try_from(used).unwrap_or(i32::MAX);
-        let remaining = (WEEKLY_ANNOUNCEMENT_LIMIT - used_i32).max(0);
-        Ok(AnnouncementQuota {
-            used_this_week: used_i32,
-            weekly_limit: WEEKLY_ANNOUNCEMENT_LIMIT,
-            remaining_this_week: remaining,
-        })
-    }
-
-    async fn compute_quota_pool(&self, master_id: MasterId) -> Result<AnnouncementQuota, DomainError> {
-        let used: i64 = sqlx::query_scalar(
-            r#"
-            SELECT COUNT(*)
-            FROM announcements
-            WHERE master_id = $1
-              AND created_at >= now() - interval '7 days'
-            "#,
-        )
-        .bind(master_id.0)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|_| DomainError::Internal("quota pool query failed".into()))?;
-
-        let used_i32 = i32::try_from(used).unwrap_or(i32::MAX);
-        let remaining = (WEEKLY_ANNOUNCEMENT_LIMIT - used_i32).max(0);
-        Ok(AnnouncementQuota {
-            used_this_week: used_i32,
-            weekly_limit: WEEKLY_ANNOUNCEMENT_LIMIT,
-            remaining_this_week: remaining,
-        })
     }
 }
 
@@ -480,12 +429,6 @@ impl MessagingRepoPort for PgMessagingRepo {
             Some(false) => {}
         }
 
-        // Антиспам-лимит: не более 2 анонсов за скользящие 7 дней.
-        let quota = self.compute_quota_tx(&mut tx, master_id).await?;
-        if quota.used_this_week >= quota.weekly_limit {
-            return Err(DomainError::RateLimited);
-        }
-
         // Изоляция QR-метки по master_id (без existence oracle).
         let target_qr_label: Option<String> = if let Some(qr_id) = target_qr_id {
             let label: Option<String> = sqlx::query_scalar(
@@ -741,12 +684,7 @@ impl MessagingRepoPort for PgMessagingRepo {
             None
         };
 
-        let quota = self.compute_quota_pool(master_id).await?;
-        Ok(AnnouncementPage {
-            items,
-            next_cursor,
-            quota,
-        })
+        Ok(AnnouncementPage { items, next_cursor })
     }
 
     async fn list_client_announcements(

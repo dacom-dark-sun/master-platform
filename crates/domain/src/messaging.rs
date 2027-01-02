@@ -4,9 +4,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Недельный антиспам-лимит анонсов от одного мастера (FR46).
-pub const WEEKLY_ANNOUNCEMENT_LIMIT: i32 = 2;
-
 /// Максимальный срок действия одноразового токена привязки бота (15 минут).
 pub const BIND_TOKEN_TTL_MINUTES: i64 = 15;
 
@@ -176,13 +173,6 @@ impl WebPushSubscriptionInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AnnouncementQuota {
-    pub used_this_week: i32,
-    pub weekly_limit: i32,
-    pub remaining_this_week: i32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Announcement {
     pub id: Uuid,
     pub master_id: MasterId,
@@ -216,7 +206,6 @@ pub struct AnnouncementCursor {
 pub struct AnnouncementPage {
     pub items: Vec<Announcement>,
     pub next_cursor: Option<AnnouncementCursor>,
-    pub quota: AnnouncementQuota,
 }
 
 #[derive(Debug, Clone)]

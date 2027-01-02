@@ -11,7 +11,7 @@
         <BaseButton
           variant="primary"
           size="md"
-          :disabled="!showcase.profile || store.quota.remaining_this_week <= 0"
+          :disabled="!showcase.profile"
           data-testid="create-announcement-btn"
           @click="openCreateSheet"
         >
@@ -35,26 +35,6 @@
     </section>
 
     <template v-else>
-      <!-- Антиспам-квота на текущую неделю -->
-      <section class="card quota-card">
-        <div class="quota-copy">
-          <span class="quota-label">Недельный лимит защиты от спама</span>
-          <span class="quota-value num">
-            Использовано {{ store.quota.used_this_week }} из {{ store.quota.weekly_limit }} на этой неделе
-          </span>
-        </div>
-        <StatusBadge
-          :tone="store.quota.remaining_this_week > 0 ? 'jade' : 'warn'"
-          :shape="store.quota.remaining_this_week > 0 ? 'check' : 'dot'"
-        >
-          {{
-            store.quota.remaining_this_week > 0
-              ? `Осталось ${store.quota.remaining_this_week}`
-              : 'Лимит исчерпан'
-          }}
-        </StatusBadge>
-      </section>
-
       <section v-if="store.masterAnnouncements.length === 0" class="card empty-card">
         <div class="empty-icon">
           <AppIcon name="bell" :size="24" />
@@ -66,7 +46,6 @@
         <BaseButton
           variant="primary"
           size="md"
-          :disabled="store.quota.remaining_this_week <= 0"
           @click="openCreateSheet"
         >
           <AppIcon name="send" :size="16" />
@@ -336,38 +315,6 @@ onMounted(async () => {
   border-radius: var(--r-l);
   padding: 18px;
   box-shadow: var(--shadow-card);
-}
-
-.quota-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-@media (min-width: 520px) {
-  .quota-card {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-}
-
-.quota-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.quota-label {
-  font-size: 12.5px;
-  color: var(--ink-3);
-}
-
-.quota-value {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--ink);
 }
 
 .empty-card {

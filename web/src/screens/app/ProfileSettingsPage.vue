@@ -978,7 +978,7 @@ async function handleSelfDeleteAccount() {
     messagingStore.reset();
     operatorStore.reset();
     deleteAccountOpen.value = false;
-    await router.push('/login');
+    await router.push('/');
   } catch (err) {
     pageError.value =
       err instanceof ApiClientError ? err.message : 'Не удалось удалить аккаунт';
@@ -998,7 +998,7 @@ async function handleLogout() {
     crmStore.reset();
     messagingStore.reset();
     operatorStore.reset();
-    await router.push('/login');
+    await router.push('/');
   }
 }
 
@@ -1006,7 +1006,7 @@ onMounted(async () => {
   if (!auth.initialized) {
     const ok = await auth.loadSession();
     if (!ok) {
-      await router.replace('/login');
+      await router.replace('/');
       return;
     }
   }

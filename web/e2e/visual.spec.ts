@@ -327,7 +327,7 @@ async function captureLightDark(page: Page, prefix: string, width: number, heigh
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 }
 
-test('E01 landing page health, OG meta and light/dark screenshots (390px + 1280px)', async ({
+test('E01 root login page health, OG meta, mobile LCP and light/dark screenshots (390px + 1280px)', async ({
   page,
   request,
 }) => {
@@ -344,10 +344,11 @@ test('E01 landing page health, OG meta and light/dark screenshots (390px + 1280p
   const missingBody = await missingApi.json();
   expect(missingBody.error.code).toBe('NOT_FOUND');
 
-  const landingLcp = await measureMobileLcpMs(page, '/');
-  expect(landingLcp, 'E09 NFR2 mobile LCP on /').toBeLessThanOrEqual(2000);
-  await captureLightDark(page, 'landing', 390, 844);
-  await captureLightDark(page, 'landing', 1280, 860);
+  const rootLcp = await measureMobileLcpMs(page, '/');
+  expect(rootLcp, 'E09 NFR2 mobile LCP on /').toBeLessThanOrEqual(2000);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Вход');
+  await captureLightDark(page, 'login', 390, 844);
+  await captureLightDark(page, 'login', 1280, 860);
 });
 
 test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings and anonymous /@slug storefront', async ({
@@ -356,9 +357,8 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/login', { waitUntil: 'networkidle' });
+  await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Вход');
-  await captureLightDark(page, 'login', 390, 844);
-  await captureLightDark(page, 'login', 1280, 860);
 
   await page.setViewportSize({ width: 390, height: 844 });
   const suffix = String(Date.now()).slice(-6);
@@ -635,9 +635,9 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await captureLightDark(page, 'master-clients', 390, 844);
   await captureLightDark(page, 'master-clients', 1280, 860);
 
-  // E07: Мастер открывает «Анонсы», создаёт анонс для всех клиентов и снимает скриншоты
+  // E07: Мастер открывает «Анонсы», создаёт анонс для всех клиентов (без недельных лимитов) и снимает скриншоты
   await page.goto('/app/master/announcements', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByText('Использовано 0 из 2 на этой неделе')).toBeVisible();
+  await expect(page.getByText('Недельный лимит защиты от спама')).toHaveCount(0);
   await page.getByTestId('create-announcement-btn').click();
   await page.getByTestId('announcement-title-input').fill('Свежий обжиг: кружки и чайники');
   await page
@@ -645,7 +645,6 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
     .fill('В субботу с 12:00 достаём из печи новую серию кружек в нефритовой глазури.');
   await page.getByTestId('announcement-submit-btn').click();
   await expect(page.getByText('Свежий обжиг: кружки и чайники')).toBeVisible();
-  await expect(page.getByText('Использовано 1 из 2 на этой неделе')).toBeVisible();
   await captureLightDark(page, 'master-announcements', 390, 844);
   await captureLightDark(page, 'master-announcements', 1280, 860);
 
@@ -696,12 +695,12 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   await captureLightDark(page, 'profile', 390, 844);
   await captureLightDark(page, 'profile', 1280, 860);
   await page.getByRole('button', { name: 'Выйти из аккаунта' }).click();
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/$/);
 
   // E09 152-ФЗ: самостоятельное удаление ПДн нового пользователя (<= 60 сек + отзыв сессии)
   const delContext = await browser.newContext();
   const delPage = await delContext.newPage();
-  await delPage.goto('/login', { waitUntil: 'networkidle' });
+  await delPage.goto('/', { waitUntil: 'networkidle' });
   await delPage.evaluate(async (s) => {
     const res = await fetch('/api/v1/auth/sandbox-login', {
       method: 'POST',
@@ -724,7 +723,7 @@ test('E02-E03 OTP login, 152-FZ consent, master showcase, media upload, settings
   // E08: Оператор платформы входит в /admin, проверяет очередь jobs, жалобу и журнал аудита + скриншоты
   const opContext = await browser.newContext();
   const opPage = await opContext.newPage();
-  await opPage.goto('/login', { waitUntil: 'networkidle' });
+  await opPage.goto('/', { waitUntil: 'networkidle' });
   await opPage.evaluate(async (s) => {
     const res = await fetch('/api/v1/auth/sandbox-login', {
       method: 'POST',

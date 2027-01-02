@@ -593,7 +593,7 @@ pub async fn oauth_callback(
         Ok(v) => v,
         Err(_) => {
             let jar = jar.add(clear_oauth_nonce_cookie(is_https));
-            return Ok((jar, Redirect::to("/login?oauth_error=provider_failed")));
+            return Ok((jar, Redirect::to("/?oauth_error=provider_failed")));
         }
     };
 
@@ -619,15 +619,15 @@ pub async fn oauth_callback(
         Ok(l) => l,
         Err(DomainError::Validation(_)) => {
             let jar = jar.add(clear_oauth_nonce_cookie(is_https));
-            return Ok((jar, Redirect::to("/login?oauth_error=consent_required")));
+            return Ok((jar, Redirect::to("/?oauth_error=consent_required")));
         }
         Err(DomainError::Forbidden(_)) => {
             let jar = jar.add(clear_oauth_nonce_cookie(is_https));
-            return Ok((jar, Redirect::to("/login?oauth_error=blocked")));
+            return Ok((jar, Redirect::to("/?oauth_error=blocked")));
         }
         Err(_) => {
             let jar = jar.add(clear_oauth_nonce_cookie(is_https));
-            return Ok((jar, Redirect::to("/login?oauth_error=provider_failed")));
+            return Ok((jar, Redirect::to("/?oauth_error=provider_failed")));
         }
     };
 

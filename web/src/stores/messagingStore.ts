@@ -11,7 +11,6 @@ import {
   toggleNotificationChannel,
   unsubscribeFromMaster,
   type AnnouncementDto,
-  type AnnouncementQuotaDto,
   type ClientAnnouncementDto,
   type CreateAnnouncementRequest,
   type NotificationChannelDto,
@@ -27,11 +26,6 @@ export const useMessagingStore = defineStore('messaging', () => {
   const masterAnnouncements = ref<AnnouncementDto[]>([]);
   const masterNextCursor = ref<string | null>(null);
   const masterLoaded = ref(false);
-  const quota = ref<AnnouncementQuotaDto>({
-    used_this_week: 0,
-    weekly_limit: 2,
-    remaining_this_week: 2,
-  });
 
   const clientAnnouncements = ref<ClientAnnouncementDto[]>([]);
   const clientNextCursor = ref<string | null>(null);
@@ -85,7 +79,6 @@ export const useMessagingStore = defineStore('messaging', () => {
         masterAnnouncements.value = res.items;
       }
       masterNextCursor.value = res.next_cursor ?? null;
-      quota.value = res.quota;
       masterLoaded.value = true;
     } finally {
       loading.value = false;
@@ -137,7 +130,6 @@ export const useMessagingStore = defineStore('messaging', () => {
     masterAnnouncements.value = [];
     masterNextCursor.value = null;
     masterLoaded.value = false;
-    quota.value = { used_this_week: 0, weekly_limit: 2, remaining_this_week: 2 };
     clientAnnouncements.value = [];
     clientNextCursor.value = null;
     clientLoaded.value = false;
@@ -151,7 +143,6 @@ export const useMessagingStore = defineStore('messaging', () => {
     masterAnnouncements,
     masterNextCursor,
     masterLoaded,
-    quota,
     clientAnnouncements,
     clientNextCursor,
     clientLoaded,

@@ -78,8 +78,8 @@
 | `POST /api/v1/notifications/channels/{channel}/toggle` | Включение/выключение подключённого канала (Email требует подтверждённой почты) (`AuthUser`, только сессия) |
 | `POST /api/v1/notifications/channels/web-push` | Сохранение подписки браузера Web Push (endpoint, p256dh, auth) (`AuthUser`, только сессия) |
 | `POST /api/v1/webhooks/telegram`, `/vk`, `/max` | Вебхуки ботов с constant-time проверкой секрета для подтверждения deep-link привязки |
-| `GET /api/v1/master/announcements` | Cursor-список анонсов мастера и остаток недельного антиспам-лимита (`MasterScope`, `WHERE master_id = $1`) |
-| `POST /api/v1/master/announcements` | Отправка анонса с сегментацией по QR, антиспам-лимитом 2/нед и outbox-задачами в `jobs` (`MasterScope`, только сессия) |
+| `GET /api/v1/master/announcements` | Cursor-список анонсов мастера (`MasterScope`, `WHERE master_id = $1`) |
+| `POST /api/v1/master/announcements` | Отправка анонса с сегментацией по QR и outbox-задачами в `jobs` (`MasterScope`, только сессия) |
 | `GET /api/v1/client/announcements` | Cursor-лента анонсов от мастеров клиента с учётом согласия 152-ФЗ и отписок (`AuthUser`, только сессия) |
 | `POST /api/v1/client/masters/{master_id}/unsubscribe`, `/resubscribe` | Отписка и возобновление подписки на анонсы конкретного мастера (`AuthUser`, только сессия) |
 | `GET/POST /unsubscribe/{token}` | Подписанный маршрут отписки от анонсов мастера: `GET` — страница подтверждения (защита от почтовых сканеров), `POST` — RFC 8058 One-Click отписка |
@@ -93,7 +93,7 @@
 | `GET /api/v1/events/stream` | Живой поток SSE (`axum::response::Sse`, heartbeat 20 сек, `Last-Event-ID` за 24 ч, `X-Accel-Buffering: no`, без сжатия) |
 | `ANY /api/*` | Единый JSON `404 NOT_FOUND` (`ApiError`) для неизвестных API-маршрутов |
 | `GET /manifest.webmanifest`, `/sw.js`, `/icon.svg` | PWA-манифест, Service Worker и иконка, вшитые в бинарник |
-| `GET /`, `/login`, `/@:slug`, `/app/*` | Вшитое Vue 3 SPA с серверным OpenGraph, `noindex` и JSON `<script id="mp-initial-state" type="application/json">` для `/@:slug` |
+| `GET /`, `/login` (→ `/`), `/@:slug`, `/app/*` | Вшитое Vue 3 SPA: на `/` страница входа, на `/@:slug` серверный OpenGraph, `noindex` и `<script id="mp-initial-state" type="application/json">` |
 
 Защита HTTP-слоя: 3-бакетный per-IP rate-limiter по доверенному `X-Real-IP` от Nginx (`auth` 10/мин в prod / 60/мин в `DEV_SANDBOX=1`; `api` 180/мин; `public/healthz` 600/мин; статика без лимита), экстракторы `AuthUser` (с проверкой scopes API-токенов), `MasterScope` (`WHERE master_id = $1`, `403` на чужие данные) и `OperatorScope`, привязка OAuth `state` через `HttpOnly` cookie `mp_oauth_nonce`, лимит тела `15 МБ`, внешние security-заголовки (`CSP script-src 'self'`, `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), логирование пути без query-параметров и без текста ошибок БД (152-ФЗ).
 

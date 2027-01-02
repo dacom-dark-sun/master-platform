@@ -1530,7 +1530,6 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     let m1_anns_json: serde_json::Value =
         serde_json::from_slice(&m1_anns.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(m1_anns_json["items"][0]["delivered_count"], 1);
-    assert_eq!(m1_anns_json["quota"]["used_this_week"], 1);
 
     // Клиент c1 видит анонс в своей ленте.
     let c1_anns = app
@@ -1549,7 +1548,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
     assert_eq!(c1_anns_json["items"].as_array().unwrap().len(), 1);
     assert_eq!(c1_anns_json["items"][0]["title"], "Свежий обжиг после ярмарки");
 
-    // Анонс 2 проходит (2/2 за неделю), Анонс 3 блокируется антиспам-лимитом -> 429 TOO_MANY_REQUESTS.
+    // Анонсы 2 и 3 проходят без искусственного недельного лимита (решение владельца).
     let ann2 = app
         .clone()
         .oneshot(
@@ -1582,7 +1581,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
                 .body(Body::from(
                     serde_json::json!({
                         "title": "Третий анонс за неделю",
-                        "body": "Должен быть отклонён недельным антиспам-лимитом."
+                        "body": "Публикация проходит свободно без недельного ограничения."
                     })
                     .to_string(),
                 ))
@@ -1590,7 +1589,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         )
         .await
         .unwrap();
-    assert_eq!(ann3.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(ann3.status(), StatusCode::CREATED);
 
     // Прямая отписка в 1 клик по подписанному токену /unsubscribe/{token}
     let c1_me = app

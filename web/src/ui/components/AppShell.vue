@@ -196,11 +196,11 @@ onMounted(async () => {
   if (!auth.initialized) {
     const ok = await auth.loadSession();
     if (!ok) {
-      await router.replace('/login');
+      await router.replace('/');
       return;
     }
   } else if (!auth.user) {
-    await router.replace('/login');
+    await router.replace('/');
     return;
   }
   realtime.connect();

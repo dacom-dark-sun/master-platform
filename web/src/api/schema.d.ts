@@ -1002,14 +1002,6 @@ export interface components {
             target_qr_label?: string | null;
             title: string;
         };
-        AnnouncementQuotaDto: {
-            /** Format: int32 */
-            remaining_this_week: number;
-            /** Format: int32 */
-            used_this_week: number;
-            /** Format: int32 */
-            weekly_limit: number;
-        };
         AnonymizeUserResponse: {
             /** Format: int64 */
             anonymized_clients_count: number;
@@ -1286,7 +1278,6 @@ export interface components {
         MasterAnnouncementListResponse: {
             items: components["schemas"]["AnnouncementDto"][];
             next_cursor?: string | null;
-            quota: components["schemas"]["AnnouncementQuotaDto"];
         };
         MasterClientDto: {
             /** Format: int32 */
@@ -2707,7 +2698,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description История анонсов мастера и недельный лимит */
+            /** @description История анонсов мастера */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2751,15 +2742,6 @@ export interface operations {
             };
             /** @description Недоступно для API-токена или чужой QR-код */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description Достигнут недельный антиспам-лимит */
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };

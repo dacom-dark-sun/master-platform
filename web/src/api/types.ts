@@ -42,7 +42,6 @@ export type NotificationChannelsResponse = components['schemas']['NotificationCh
 export type StartBindChannelResponse = components['schemas']['StartBindChannelResponse'];
 export type ToggleChannelRequest = components['schemas']['ToggleChannelRequest'];
 export type WebPushSubscribeRequest = components['schemas']['WebPushSubscribeRequest'];
-export type AnnouncementQuotaDto = components['schemas']['AnnouncementQuotaDto'];
 export type AnnouncementDto = components['schemas']['AnnouncementDto'];
 export type MasterAnnouncementListResponse =
   components['schemas']['MasterAnnouncementListResponse'];
