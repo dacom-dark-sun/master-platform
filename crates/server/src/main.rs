@@ -220,6 +220,8 @@ async fn main() {
             let social_publisher = Arc::new(NativeSocialPublisher::new(
                 cfg.telegram_bot_token.clone(),
                 cfg.vk_client_id.clone(),
+                cfg.instagram_client_id.clone(),
+                cfg.instagram_client_secret.clone(),
                 cfg.dev_sandbox,
             ));
             let social_cipher = Arc::new(AesGcmTokenCipher::from_secret(&cfg.app_secret_key));

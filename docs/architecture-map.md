@@ -24,7 +24,7 @@
 | `social` | Мультиканальные анонсы, контент-календарь (до 14 дней), временный S3-буфер с немедленной очисткой и кросспостинг (Telegram-канал, Telegram Stories, сообщество ВК, Instagram Post/Story/Reels) | Реализовано (`E10`) |
 | `operator` | Жалобы, модерация витрин и рассылок, транзакционное удаление/обезличивание ПДн по 152-ФЗ, мониторинг очередей и аудит API-токенов | Реализовано (`E08`) |
 
-## 3. Активные маршруты HTTP (`E01–E08`)
+## 3. Активные маршруты HTTP (`E01–E10`)
 
 | Метод и путь | Назначение |
 | :--- | :--- |
@@ -81,7 +81,7 @@
 | `POST /api/v1/webhooks/telegram`, `/vk`, `/max` | Вебхуки ботов с constant-time проверкой секрета для подтверждения deep-link привязки |
 | `GET /api/v1/master/announcements` | Cursor-список анонсов мастера (`MasterScope`, `WHERE master_id = $1`) |
 | `POST /api/v1/master/announcements` | Отправка анонса с сегментацией по QR и outbox-задачами в `jobs` (`MasterScope`, только сессия) |
-| `GET/POST /api/v1/master/social-accounts`, `DELETE /api/v1/master/social-accounts/{id}` | Подключение, список и отзыв каналов соцсетей мастера (Telegram-канал, Telegram Stories, ВК-сообщество, Instagram; токены шифруются AES-256-GCM) |
+| `GET/POST /api/v1/master/social-accounts`, `GET .../instagram/oauth-start`, `GET .../instagram/oauth-callback`, `DELETE /api/v1/master/social-accounts/{id}` | Подключение, Instagram Business OAuth, список и отзыв каналов соцсетей мастера (Telegram-канал, Telegram Stories, ВК-сообщество, Instagram; токены шифруются AES-256-GCM) |
 | `POST /api/v1/master/social-media/presign`, `PUT .../{id}/upload`, `POST .../{id}/confirm` | Прямая загрузка фото (≤ 10 МБ) и видео (≤ 50 МБ) во временный S3-буфер (TTL ≤ 14 дней, немедленная очистка после публикации) |
 | `GET/POST /api/v1/master/social-posts`, `PATCH/DELETE .../{id}`, `POST .../{id}/duplicate`, `POST .../{id}/retry` | Контент-календарь (до 14 дней), черновики ИИ-агента (`social:draft`/`social:write`), мультиканальный кросспостинг, перенос, дублирование и повтор |
 | `GET /api/v1/client/announcements` | Cursor-лента анонсов от мастеров клиента с учётом согласия 152-ФЗ и отписок (`AuthUser`, только сессия) |
@@ -99,7 +99,7 @@
 | `GET /manifest.webmanifest`, `/sw.js`, `/icon.svg` | PWA-манифест, Service Worker и иконка, вшитые в бинарник |
 | `GET /`, `/login` (→ `/`), `/@:slug`, `/app/*` | Вшитое Vue 3 SPA: на `/` страница входа, на `/@:slug` серверный OpenGraph, `noindex` и `<script id="mp-initial-state" type="application/json">` |
 
-Защита HTTP-слоя: 3-бакетный per-IP rate-limiter по доверенному `X-Real-IP` от Nginx (`auth` 10/мин в prod / 60/мин в `DEV_SANDBOX=1`; `api` 180/мин; `public/healthz` 600/мин; статика без лимита), экстракторы `AuthUser` (с проверкой scopes API-токенов), `MasterScope` (`WHERE master_id = $1`, `403` на чужие данные) и `OperatorScope`, привязка OAuth `state` через `HttpOnly` cookie `mp_oauth_nonce`, лимит тела `15 МБ`, внешние security-заголовки (`CSP script-src 'self'`, `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), логирование пути без query-параметров и без текста ошибок БД (152-ФЗ).
+Защита HTTP-слоя: 3-бакетный per-IP rate-limiter по доверенному `X-Real-IP` от Nginx (`auth` 10/мин в prod / 60/мин в `DEV_SANDBOX=1`; `api` 180/мин; `public/healthz` 600/мин; статика без лимита), экстракторы `AuthUser` (с проверкой scopes API-токенов), `MasterScope` (`WHERE master_id = $1`, `403` на чужие данные) и `OperatorScope`, привязка OAuth `state` через `HttpOnly` cookie `mp_oauth_nonce`, лимит тела `15 МБ` (и `55 МБ` на fallback-загрузку видео кросспостинга `PUT /api/v1/master/social-media/{id}/upload`), внешние security-заголовки (`CSP script-src 'self'`, `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), логирование пути без query-параметров и без текста ошибок БД (152-ФЗ).
 
 ## 4. Таблицы PostgreSQL, миграции и резервное копирование
 
@@ -115,7 +115,7 @@
 - `20261230001000_operator_api.sql` — поле `masters.is_broadcasts_blocked`, таблицы `abuse_reports` и журнал аудита `api_audit_log` (без ПДн, с cursor-индексами).
 - `20261230002000_audit_immutability.sql` — триггер `trg_api_audit_log_append_only`, гарантирующий неизменяемость `api_audit_log` на уровне PostgreSQL.
 - `20261230003000_jobs_purge_and_audit_fk.sql` — тип задачи `purge_media` в `jobs` для транзакционного outbox-удаления S3-медиа по 152-ФЗ и снятие `ON DELETE SET NULL` FK с append-only `api_audit_log`.
-- `20270102090000_social_crossposting.sql` — таблицы `social_accounts`, `social_media_assets`, `social_posts`, `social_post_targets` и расширение `jobs.job_type` для кросспостинга (`publish_social_post`, `poll_ig_container`, `refresh_social_token`, `purge_social_media`).
+- `20270102090000_social_crossposting.sql` — нормализованные аддитивные таблицы `social_accounts`, `social_media_assets`, `social_posts`, `social_post_targets` (без изменения `announcements`) и расширение `jobs.job_type` для кросспостинга (`publish_social_post`, `poll_ig_container`, `refresh_social_token`, `purge_social_media`). Воркер выполняет `publish_social_post` и `poll_ig_container` из очереди `jobs`, а немедленную/TTL очистку медиа и обновление истекающих токенов — на каждом шаге `process_social_jobs_once`.
 - Ежедневное резервное копирование и проверка восстановления (`NFR15`): [deploy/scripts/backup-postgres.sh](../deploy/scripts/backup-postgres.sh) (`03:15 UTC`, хранение 14 дней) и еженедельный restore-drill [deploy/scripts/verify-restore.sh](../deploy/scripts/verify-restore.sh) (`03:45 UTC` по воскресеньям, контроль `RTO <= 4 ч`).
 
 ## 5. События SSE и очереди `jobs`
@@ -134,7 +134,8 @@
 | `DATABASE_URL` | Строка подключения PostgreSQL 17/18 (в prod обязательна) | Да (в prod/test) |
 | `APP_SECRET_KEY` | Секрет подписи сессий, OTP и OAuth state (≥ 32 символов, не плейсхолдер; в prod обязателен) | Да |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PUBLIC_BASE_URL`, `BACKUP_S3_URI` | S3-хранилище фото в РФ (SigV4; при отсутствии — fallback в PostgreSQL `media_assets`) и off-site бэкапы | Нет (рекомендуется в prod) |
-| `SOCIAL_S3_ENDPOINT`, `SOCIAL_S3_BUCKET`, `SOCIAL_S3_REGION`, `SOCIAL_S3_ACCESS_KEY`, `SOCIAL_S3_SECRET_KEY`, `SOCIAL_S3_PUBLIC_BASE_URL` | Зарубежный S3-буфер (Cloudflare R2, `region=auto`, TTL ≤ 14 дней) для кросспостинга в Instagram/Telegram/ВК с немедленной очисткой после публикации | Нет (требуется для Instagram) |
+| `SOCIAL_S3_ENDPOINT`, `SOCIAL_S3_BUCKET`, `SOCIAL_S3_REGION`, `SOCIAL_S3_ACCESS_KEY`, `SOCIAL_S3_SECRET_KEY`, `SOCIAL_S3_PUBLIC_BASE_URL` | Зарубежный S3-буфер (Cloudflare R2, `region=auto`, TTL ≤ 15 дней поверх 14-дневного горизонта) для кросспостинга в Instagram/Telegram/ВК с немедленной очисткой после публикации | Нет (требуется для Instagram) |
+| `INSTAGRAM_CLIENT_ID`, `INSTAGRAM_CLIENT_SECRET` | Приложение Instagram Business OAuth для подключения аккаунта мастером в 1 клик (обмен на 60-дневный токен + автообновление) | Нет (опционально) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Отправка Email OTP и писем уведомлений | Да (в prod с `E02`) |
 | `VK_CLIENT_ID`, `VK_CLIENT_SECRET`, `YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET` | OAuth2-приложения ВКонтакте ID и Яндекс ID | Нет (опционально) |
 | `VK_BOT_TOKEN`, `VK_GROUP_HANDLE`, `VK_WEBHOOK_SECRET` | Бот ВКонтакте, handle сообщества и секрет вебхука | Нет (опционально) |

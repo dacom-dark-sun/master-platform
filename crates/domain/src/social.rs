@@ -2,16 +2,138 @@ use crate::{DomainError, MasterId};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use uuid::Uuid;
 
-/// Максимальный горизонт планирования публикаций и TTL временного S3-буфера (14 дней).
+/// Максимальный горизонт планирования публикаций (14 дней).
 pub const MAX_SCHEDULE_HORIZON_DAYS: i64 = 14;
+/// Срок хранения файла во временном S3-буфере с запасом 24 ч поверх 14-дневного горизонта.
+pub const SOCIAL_MEDIA_TTL_DAYS: i64 = MAX_SCHEDULE_HORIZON_DAYS + 1;
 /// Лимит фото в соцсети (10 МБ).
 pub const MAX_SOCIAL_IMAGE_BYTES: i64 = 10 * 1024 * 1024;
 /// Лимит видео в соцсети (50 МБ — соответствует потолку Telegram Bot API без серверной перекодировки).
 pub const MAX_SOCIAL_VIDEO_BYTES: i64 = 50 * 1024 * 1024;
 /// Максимум медиафайлов на одну публикацию (карусель / альбом).
 pub const MAX_SOCIAL_MEDIA_PER_POST: usize = 10;
+
+/// Лёгкий разбор размеров (`tkhd`) и длительности (`mvhd`) MP4 без `ffprobe`.
+/// Гарантирует, что Telegram не плющит вертикальные видео 1080x1920 в превью.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Mp4Meta {
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    pub duration_sec: Option<i32>,
+}
+
+pub fn parse_mp4_meta(head: &[u8]) -> Mp4Meta {
+    let mut meta = Mp4Meta::default();
+
+    // tkhd: ширина и высота в формате 16.16 с фиксированной точкой.
+    if let Some(pos) = find_subslice(head, b"tkhd") {
+        if pos + 5 < head.len() {
+            let version = head[pos + 4];
+            let base = if version == 1 { pos + 92 } else { pos + 80 };
+            if base + 8 <= head.len() {
+                let w = u32::from_be_bytes([
+                    head[base],
+                    head[base + 1],
+                    head[base + 2],
+                    head[base + 3],
+                ]) >> 16;
+                let h = u32::from_be_bytes([
+                    head[base + 4],
+                    head[base + 5],
+                    head[base + 6],
+                    head[base + 7],
+                ]) >> 16;
+                if w > 0 && h > 0 && w <= 8192 && h <= 8192 {
+                    meta.width = Some(w as i32);
+                    meta.height = Some(h as i32);
+                }
+            }
+        }
+    }
+
+    // mvhd: timescale + duration.
+    if let Some(pos) = find_subslice(head, b"mvhd") {
+        if pos + 5 < head.len() {
+            let version = head[pos + 4];
+            let off = if version == 1 { pos + 24 } else { pos + 16 };
+            if version == 1 && off + 12 <= head.len() {
+                let timescale = u32::from_be_bytes([
+                    head[off],
+                    head[off + 1],
+                    head[off + 2],
+                    head[off + 3],
+                ]) as u64;
+                let duration = u64::from_be_bytes([
+                    head[off + 4],
+                    head[off + 5],
+                    head[off + 6],
+                    head[off + 7],
+                    head[off + 8],
+                    head[off + 9],
+                    head[off + 10],
+                    head[off + 11],
+                ]);
+                if timescale > 0 && duration > 0 {
+                    meta.duration_sec = Some((duration / timescale).min(i32::MAX as u64) as i32);
+                }
+            } else if version == 0 && off + 8 <= head.len() {
+                let timescale = u32::from_be_bytes([
+                    head[off],
+                    head[off + 1],
+                    head[off + 2],
+                    head[off + 3],
+                ]);
+                let duration = u32::from_be_bytes([
+                    head[off + 4],
+                    head[off + 5],
+                    head[off + 6],
+                    head[off + 7],
+                ]);
+                if timescale > 0 && duration > 0 {
+                    meta.duration_sec = Some((duration / timescale) as i32);
+                }
+            }
+        }
+    }
+
+    meta
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+pub fn validate_media_dimensions(
+    width: Option<i32>,
+    height: Option<i32>,
+    duration_sec: Option<i32>,
+) -> Result<(), DomainError> {
+    if let Some(w) = width {
+        if w <= 0 || w > 16384 {
+            return Err(DomainError::Validation(
+                "Ширина медиафайла должна быть от 1 до 16384 пикселей".into(),
+            ));
+        }
+    }
+    if let Some(h) = height {
+        if h <= 0 || h > 16384 {
+            return Err(DomainError::Validation(
+                "Высота медиафайла должна быть от 1 до 16384 пикселей".into(),
+            ));
+        }
+    }
+    if let Some(d) = duration_sec {
+        if !(0..=3600).contains(&d) {
+            return Err(DomainError::Validation(
+                "Длительность видео должна быть от 0 до 3600 секунд".into(),
+            ));
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -225,7 +347,7 @@ pub struct SocialAccount {
 }
 
 /// Внутренняя запись аккаунта с зашифрованными токенами (строго для воркера публикации).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SocialAccountSecrets {
     pub account: SocialAccount,
     pub access_token_enc: String,
@@ -233,7 +355,18 @@ pub struct SocialAccountSecrets {
     pub secondary_token_enc: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+impl fmt::Debug for SocialAccountSecrets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SocialAccountSecrets")
+            .field("account", &self.account)
+            .field("access_token_enc", &"[REDACTED]")
+            .field("has_refresh_token", &self.refresh_token_enc.is_some())
+            .field("has_secondary_token", &self.secondary_token_enc.is_some())
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 pub struct ConnectSocialAccountInput {
     pub platform: SocialPlatform,
     pub display_name: String,
@@ -242,6 +375,40 @@ pub struct ConnectSocialAccountInput {
     pub refresh_token_plain: Option<String>,
     pub secondary_token_plain: Option<String>,
     pub token_expires_at: Option<DateTime<Utc>>,
+}
+
+impl fmt::Debug for ConnectSocialAccountInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConnectSocialAccountInput")
+            .field("platform", &self.platform)
+            .field("display_name", &self.display_name)
+            .field("external_id", &self.external_id)
+            .field("access_token_plain", &"[REDACTED]")
+            .field("has_refresh_token", &self.refresh_token_plain.is_some())
+            .field("has_secondary_token", &self.secondary_token_plain.is_some())
+            .field("token_expires_at", &self.token_expires_at)
+            .finish()
+    }
+}
+
+/// Результат успешного OAuth-подключения бизнес-аккаунта Instagram.
+#[derive(Clone)]
+pub struct InstagramOAuthAccount {
+    pub ig_user_id: String,
+    pub display_name: String,
+    pub long_lived_token: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+impl fmt::Debug for InstagramOAuthAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InstagramOAuthAccount")
+            .field("ig_user_id", &self.ig_user_id)
+            .field("display_name", &self.display_name)
+            .field("long_lived_token", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 impl ConnectSocialAccountInput {
@@ -359,6 +526,7 @@ impl PresignSocialMediaInput {
                 max_bytes / (1024 * 1024)
             )));
         }
+        validate_media_dimensions(self.width, self.height, self.duration_sec)?;
         Ok((kind, ext))
     }
 }
@@ -461,6 +629,8 @@ pub struct UpdateSocialPostInput {
     pub scheduled_at: Option<Option<DateTime<Utc>>>,
     pub approve_and_schedule: bool,
     pub media_ids: Option<Vec<Uuid>>,
+    pub is_agent: bool,
+    pub is_draft_only_agent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -598,6 +768,16 @@ pub trait SocialPublisherPort: Send + Sync {
         decrypted_refresh: Option<&str>,
         decrypted_secondary: Option<&str>,
     ) -> Result<Option<(String, Option<String>, DateTime<Utc>)>, String>;
+
+    /// Возвращает URL авторизации Instagram Business OAuth (None, если ключи не заданы).
+    fn instagram_oauth_start_url(&self, state: &str, redirect_uri: &str) -> Option<String>;
+
+    /// Обменивает код OAuth Instagram на 60-дневный долгоживущий токен и профиль аккаунта.
+    async fn exchange_instagram_oauth_code(
+        &self,
+        code: &str,
+        redirect_uri: &str,
+    ) -> Result<InstagramOAuthAccount, String>;
 }
 
 #[async_trait]
@@ -694,7 +874,7 @@ pub trait SocialRepoPort: Send + Sync {
         &self,
         master_id: MasterId,
         post_id: Uuid,
-    ) -> Result<SocialPost, DomainError>;
+    ) -> Result<(SocialPost, Vec<SocialMediaAsset>), DomainError>;
     async fn retry_failed_targets(
         &self,
         master_id: MasterId,
@@ -703,6 +883,11 @@ pub trait SocialRepoPort: Send + Sync {
 
     // Воркер планировщика и очистки S3-буфера
     async fn claim_social_jobs(&self, limit: i64) -> Result<Vec<ClaimedSocialJob>, DomainError>;
+    async fn mark_social_job_discarded(
+        &self,
+        job_id: Uuid,
+        reason: &str,
+    ) -> Result<(), DomainError>;
     async fn load_post_internal(&self, post_id: Uuid) -> Result<Option<SocialPost>, DomainError>;
     async fn mark_target_container_pending(
         &self,
@@ -791,5 +976,33 @@ mod tests {
             duration_sec: Some(45),
         };
         assert!(too_big_vid.validate().is_err());
+    }
+
+    #[test]
+    fn extracts_width_height_and_duration_from_mp4_atoms() {
+        let mut buf = vec![0u8; 160];
+        buf[8..12].copy_from_slice(b"mvhd");
+        buf[12] = 0;
+        buf[24..28].copy_from_slice(&1000u32.to_be_bytes());
+        buf[28..32].copy_from_slice(&45_000u32.to_be_bytes());
+
+        buf[40..44].copy_from_slice(b"tkhd");
+        buf[44] = 0;
+        let base = 40 + 80;
+        buf[base..base + 4].copy_from_slice(&(1080u32 << 16).to_be_bytes());
+        buf[base + 4..base + 8].copy_from_slice(&(1920u32 << 16).to_be_bytes());
+
+        let meta = parse_mp4_meta(&buf);
+        assert_eq!(meta.width, Some(1080));
+        assert_eq!(meta.height, Some(1920));
+        assert_eq!(meta.duration_sec, Some(45));
+    }
+
+    #[test]
+    fn rejects_invalid_media_dimensions() {
+        assert!(validate_media_dimensions(Some(0), Some(1080), None).is_err());
+        assert!(validate_media_dimensions(Some(1080), Some(-5), None).is_err());
+        assert!(validate_media_dimensions(Some(1080), Some(1920), Some(-1)).is_err());
+        assert!(validate_media_dimensions(Some(1080), Some(1920), Some(30)).is_ok());
     }
 }

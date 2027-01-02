@@ -684,6 +684,14 @@ export function listMasterSocialAccounts(): Promise<SocialAccountListResponse> {
   return apiRequest<SocialAccountListResponse>('/api/v1/master/social-accounts');
 }
 
+export function startInstagramSocialOAuth(): Promise<{
+  configured: boolean;
+  state: string;
+  auth_url?: string | null;
+}> {
+  return apiRequest('/api/v1/master/social-accounts/instagram/oauth-start');
+}
+
 export function connectMasterSocialAccount(
   payload: ConnectSocialAccountRequest
 ): Promise<SocialAccountDto> {

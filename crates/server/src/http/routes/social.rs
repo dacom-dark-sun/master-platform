@@ -1,16 +1,19 @@
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::Redirect;
 use axum::Json;
+use axum_extra::extract::cookie::{Cookie, CookieJar};
 use chrono::{DateTime, Utc};
 use master_platform_application::social::SocialService;
 use master_platform_domain::social::{
-    ConnectSocialAccountInput, CreateSocialPostInput, PresignSocialMediaInput,
+    parse_mp4_meta, ConnectSocialAccountInput, CreateSocialPostInput, PresignSocialMediaInput,
     PresignedSocialUpload, SocialAccount, SocialMediaAsset, SocialPlatform, SocialPost,
     SocialPostCursor, SocialPostKind, SocialPostTarget, SocialPostTargetInput,
     UpdateSocialPostInput,
 };
 use master_platform_domain::DomainError;
+use master_platform_infrastructure::auth::OAuthStatePayload;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::ToSchema;
@@ -19,6 +22,26 @@ use uuid::Uuid;
 use crate::http::error::{ApiError, ApiErrorResponse};
 use crate::http::extractors::MasterScope;
 use crate::http::AppState;
+
+const SOCIAL_OAUTH_NONCE_COOKIE: &str = "mp_social_oauth_nonce";
+
+fn build_social_oauth_nonce_cookie(nonce: &str, is_https: bool) -> Cookie<'static> {
+    let secure = if is_https { "; Secure" } else { "" };
+    Cookie::parse(format!(
+        "{SOCIAL_OAUTH_NONCE_COOKIE}={nonce}; Path=/api/v1/master/social-accounts/instagram; HttpOnly; SameSite=Lax; Max-Age=900{secure}"
+    ))
+    .expect("valid social oauth nonce cookie")
+    .into_owned()
+}
+
+fn clear_social_oauth_nonce_cookie(is_https: bool) -> Cookie<'static> {
+    let secure = if is_https { "; Secure" } else { "" };
+    Cookie::parse(format!(
+        "{SOCIAL_OAUTH_NONCE_COOKIE}=; Path=/api/v1/master/social-accounts/instagram; HttpOnly; SameSite=Lax; Max-Age=0{secure}"
+    ))
+    .expect("valid clear social oauth nonce cookie")
+    .into_owned()
+}
 
 fn social_svc(state: &AppState) -> Result<&Arc<SocialService>, ApiError> {
     state.social.as_ref().ok_or_else(|| {
@@ -80,6 +103,20 @@ impl From<SocialAccount> for SocialAccountDto {
 pub struct SocialAccountListResponse {
     pub items: Vec<SocialAccountDto>,
     pub external_s3_configured: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InstagramOAuthStartResponse {
+    pub configured: bool,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InstagramOAuthCallbackQuery {
+    pub code: String,
+    pub state: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -376,6 +413,111 @@ pub async fn connect_master_social_account(
 }
 
 #[utoipa::path(
+    get,
+    path = "/api/v1/master/social-accounts/instagram/oauth-start",
+    tag = "social",
+    responses(
+        (status = 200, description = "Подписанный state и ссылка авторизации Instagram Business OAuth", body = InstagramOAuthStartResponse),
+        (status = 403, description = "Доступно только в сессии мастера", body = ApiErrorResponse)
+    )
+)]
+pub async fn instagram_oauth_start(
+    State(state): State<AppState>,
+    scope: MasterScope,
+    jar: CookieJar,
+) -> Result<(CookieJar, Json<InstagramOAuthStartResponse>), ApiError> {
+    scope.require_session_only()?;
+    let svc = social_svc(&state)?;
+    let nonce = state.crypto.generate_oauth_nonce();
+    let payload = OAuthStatePayload {
+        provider: "instagram_social".to_string(),
+        nonce: nonce.clone(),
+        qr_src: Some(scope.master_id.0.to_string()),
+        consent_pdn: true,
+        consent_marketing: false,
+        issued_at: Utc::now().timestamp(),
+    };
+    let signed_state = state.crypto.sign_oauth_state(&payload)?;
+    let redirect_uri = format!(
+        "{}/api/v1/master/social-accounts/instagram/oauth-callback",
+        state.public_url.trim_end_matches('/')
+    );
+    let auth_url = svc.instagram_oauth_start_url(&signed_state, &redirect_uri);
+    let configured = auth_url.is_some();
+    let is_https = state.public_url.starts_with("https://");
+    let jar = jar.add(build_social_oauth_nonce_cookie(&nonce, is_https));
+    Ok((
+        jar,
+        Json(InstagramOAuthStartResponse {
+            configured,
+            state: signed_state,
+            auth_url,
+        }),
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/master/social-accounts/instagram/oauth-callback",
+    tag = "social",
+    params(
+        ("code" = String, Query, description = "Одноразовый код авторизации Instagram"),
+        ("state" = String, Query, description = "Подписанный state с одноразовым nonce")
+    ),
+    responses(
+        (status = 303, description = "Перенаправление в раздел каналов после подключения Instagram"),
+        (status = 403, description = "Недействительный OAuth state/nonce или чужая сессия", body = ApiErrorResponse)
+    )
+)]
+pub async fn instagram_oauth_callback(
+    State(state): State<AppState>,
+    scope: MasterScope,
+    Query(query): Query<InstagramOAuthCallbackQuery>,
+    jar: CookieJar,
+) -> Result<(CookieJar, Redirect), ApiError> {
+    scope.require_session_only()?;
+    let svc = social_svc(&state)?;
+    let state_payload = state.crypto.verify_oauth_state(&query.state)?;
+    if state_payload.provider != "instagram_social"
+        || state_payload.qr_src.as_deref() != Some(&scope.master_id.0.to_string())
+    {
+        return Err(ApiError(DomainError::Forbidden(
+            "OAuth state не соответствует текущей мастерской".into(),
+        )));
+    }
+    let cookie_nonce = jar
+        .get(SOCIAL_OAUTH_NONCE_COOKIE)
+        .map(|c| c.value().to_string())
+        .ok_or_else(|| {
+            ApiError(DomainError::Forbidden(
+                "Отсутствует cookie подтверждения Instagram OAuth".into(),
+            ))
+        })?;
+    if !state
+        .crypto
+        .verify_constant_time(&cookie_nonce, &state_payload.nonce)
+    {
+        return Err(ApiError(DomainError::Forbidden(
+            "Недействительный nonce Instagram OAuth".into(),
+        )));
+    }
+
+    let is_https = state.public_url.starts_with("https://");
+    let jar = jar.add(clear_social_oauth_nonce_cookie(is_https));
+    let redirect_uri = format!(
+        "{}/api/v1/master/social-accounts/instagram/oauth-callback",
+        state.public_url.trim_end_matches('/')
+    );
+    match svc
+        .complete_instagram_oauth(scope.master_id, &query.code, &redirect_uri)
+        .await
+    {
+        Ok(_) => Ok((jar, Redirect::to("/app/master/announcements?tab=channels&ig=connected"))),
+        Err(_) => Ok((jar, Redirect::to("/app/master/announcements?tab=channels&ig=error"))),
+    }
+}
+
+#[utoipa::path(
     delete,
     path = "/api/v1/master/social-accounts/{id}",
     tag = "social",
@@ -466,9 +608,7 @@ pub async fn upload_master_social_media_fallback(
     }
     let svc = social_svc(&state)?;
     // Для MP4 автоматически извлекаем размеры (width/height/duration) из атомов tkhd/mvhd (без ffprobe).
-    let meta = master_platform_infrastructure::social::mp4_meta::parse_mp4_meta(
-        &body[..body.len().min(4 * 1024 * 1024)],
-    );
+    let meta = parse_mp4_meta(&body[..body.len().min(4 * 1024 * 1024)]);
     let saved = svc
         .upload_fallback_media(
             scope.master_id,
@@ -518,6 +658,12 @@ pub async fn confirm_master_social_media(
     get,
     path = "/api/v1/master/social-posts",
     tag = "social",
+    params(
+        ("from" = Option<DateTime<Utc>>, Query, description = "Начало периода календаря (RFC 3339)"),
+        ("to" = Option<DateTime<Utc>>, Query, description = "Конец периода календаря (RFC 3339)"),
+        ("cursor" = Option<String>, Query, description = "Курсор следующей страницы"),
+        ("limit" = Option<i64>, Query, description = "Размер страницы (1..50)")
+    ),
     responses(
         (status = 200, description = "Календарь и история мультиканальных публикаций мастера", body = SocialPostListResponse),
         (status = 403, description = "Нет профиля мастера или недостаточно прав", body = ApiErrorResponse)
@@ -638,16 +784,22 @@ pub async fn update_master_social_post(
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateSocialPostRequest>,
 ) -> Result<Json<SocialPostDto>, ApiError> {
-    if scope.principal.api_token_id.is_some() {
-        if req.approve_and_schedule {
-            scope.require_scope("social:write")?;
-        } else if scope.require_scope("social:write").is_err()
-            && scope.require_scope("social:draft").is_err()
-        {
+    let is_agent = scope.principal.api_token_id.is_some();
+    let mut is_draft_only_agent = false;
+    if is_agent {
+        let has_write = scope.require_scope("social:write").is_ok();
+        let has_draft = scope.require_scope("social:draft").is_ok();
+        if req.approve_and_schedule && !has_write {
+            return Err(ApiError(DomainError::Forbidden(
+                "Для утверждения публикации требуется разрешение social:write".into(),
+            )));
+        }
+        if !has_write && !has_draft {
             return Err(ApiError(DomainError::Forbidden(
                 "Требуется разрешение social:write или social:draft".into(),
             )));
         }
+        is_draft_only_agent = !has_write;
     }
     let svc = social_svc(&state)?;
     let updated = svc
@@ -660,6 +812,8 @@ pub async fn update_master_social_post(
                 scheduled_at: req.scheduled_at.map(Some),
                 approve_and_schedule: req.approve_and_schedule,
                 media_ids: req.media_ids,
+                is_agent,
+                is_draft_only_agent,
             },
         )
         .await?;

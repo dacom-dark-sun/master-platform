@@ -61,15 +61,17 @@ use crate::http::routes::showcase::{
 use crate::http::routes::social::{
     cancel_master_social_post, confirm_master_social_media, connect_master_social_account,
     create_master_social_post, delete_master_social_account, duplicate_master_social_post,
-    list_master_social_accounts, list_master_social_posts, presign_master_social_media,
-    retry_master_social_post, update_master_social_post, upload_master_social_media_fallback,
-    ConfirmSocialMediaRequest, ConnectSocialAccountRequest, CreateSocialPostRequest,
-    DuplicateSocialPostRequest, PresignSocialMediaRequest, PresignedSocialUploadResponse,
+    instagram_oauth_callback, instagram_oauth_start, list_master_social_accounts,
+    list_master_social_posts, presign_master_social_media, retry_master_social_post,
+    update_master_social_post, upload_master_social_media_fallback, ConfirmSocialMediaRequest,
+    ConnectSocialAccountRequest, CreateSocialPostRequest, DuplicateSocialPostRequest,
+    InstagramOAuthStartResponse, PresignSocialMediaRequest, PresignedSocialUploadResponse,
     SocialAccountDto, SocialAccountListResponse, SocialMediaAssetDto, SocialPostDto,
     SocialPostListResponse, SocialPostTargetDto, SocialPostTargetRequest, UpdateSocialPostRequest,
 };
 use crate::http::routes::sse::events_stream;
 use crate::web_embed;
+use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::{any, get, patch, post, put};
 use axum::{Json, Router};
@@ -195,6 +197,8 @@ pub struct AppState {
         routes::operator::admin_list_audit_log,
         routes::social::list_master_social_accounts,
         routes::social::connect_master_social_account,
+        routes::social::instagram_oauth_start,
+        routes::social::instagram_oauth_callback,
         routes::social::delete_master_social_account,
         routes::social::presign_master_social_media,
         routes::social::upload_master_social_media_fallback,
@@ -283,6 +287,7 @@ pub struct AppState {
         AuditLogListResponse,
         SocialAccountDto,
         SocialAccountListResponse,
+        InstagramOAuthStartResponse,
         ConnectSocialAccountRequest,
         SocialMediaAssetDto,
         PresignSocialMediaRequest,
@@ -393,7 +398,15 @@ pub fn build_router(state: AppState) -> Router {
     let compression_predicate =
         DefaultPredicate::new().and(NotForContentType::new("text/event-stream"));
 
-    Router::new()
+    let large_upload_routes = Router::new()
+        .route(
+            "/api/v1/master/social-media/{id}/upload",
+            put(upload_master_social_media_fallback),
+        )
+        .layer(DefaultBodyLimit::max(55 * 1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(55 * 1024 * 1024));
+
+    let standard_routes = Router::new()
         .route("/healthz", get(healthz))
         .route("/metrics", get(metrics))
         .route("/api/v1/openapi.json", get(openapi_json))
@@ -512,16 +525,20 @@ pub fn build_router(state: AppState) -> Router {
             get(list_master_social_accounts).post(connect_master_social_account),
         )
         .route(
+            "/api/v1/master/social-accounts/instagram/oauth-start",
+            get(instagram_oauth_start),
+        )
+        .route(
+            "/api/v1/master/social-accounts/instagram/oauth-callback",
+            get(instagram_oauth_callback),
+        )
+        .route(
             "/api/v1/master/social-accounts/{id}",
             axum::routing::delete(delete_master_social_account),
         )
         .route(
             "/api/v1/master/social-media/presign",
             post(presign_master_social_media),
-        )
-        .route(
-            "/api/v1/master/social-media/{id}/upload",
-            put(upload_master_social_media_fallback),
         )
         .route(
             "/api/v1/master/social-media/{id}/confirm",
@@ -588,11 +605,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api", any(api_not_found))
         .route("/api/{*rest}", any(api_not_found))
         .fallback(web_embed::static_or_spa)
+        .layer(RequestBodyLimitLayer::new(15 * 1024 * 1024));
+
+    standard_routes
+        .merge(large_upload_routes)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             agent_api_audit_middleware,
         ))
-        .layer(RequestBodyLimitLayer::new(15 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(
             limiter,
             rate_limit_middleware,

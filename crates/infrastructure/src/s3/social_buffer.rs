@@ -241,14 +241,14 @@ impl SocialMediaStoragePort for SocialBufferStorage {
         let size_bytes = bytes.len() as i32;
         sqlx::query(
             r#"
-            INSERT INTO media_assets (id, master_id, content_type, size_bytes, bytes)
+            INSERT INTO media_assets (id, master_id, content_type, size_bytes, data)
             SELECT id, master_id, $2, $3, $4
             FROM social_media_assets
             WHERE id = $1
             ON CONFLICT (id) DO UPDATE
             SET content_type = EXCLUDED.content_type,
                 size_bytes = EXCLUDED.size_bytes,
-                bytes = EXCLUDED.bytes
+                data = EXCLUDED.data
             "#,
         )
         .bind(asset_id)

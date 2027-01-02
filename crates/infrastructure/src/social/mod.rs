@@ -1,11 +1,10 @@
 pub mod cipher;
-pub mod mp4_meta;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use master_platform_domain::social::{
-    SocialAccountSecrets, SocialMediaKind, SocialPlatform, SocialPost, SocialPostKind,
-    SocialPostTarget, SocialPublishOutcome, SocialPublisherPort,
+    InstagramOAuthAccount, SocialAccountSecrets, SocialMediaKind, SocialPlatform, SocialPost,
+    SocialPostKind, SocialPostTarget, SocialPublishOutcome, SocialPublisherPort,
 };
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -16,6 +15,8 @@ pub struct NativeSocialPublisher {
     http: reqwest::Client,
     platform_telegram_bot_token: Option<String>,
     vk_client_id: Option<String>,
+    instagram_client_id: Option<String>,
+    instagram_client_secret: Option<String>,
     dev_sandbox: bool,
 }
 
@@ -23,6 +24,8 @@ impl NativeSocialPublisher {
     pub fn new(
         platform_telegram_bot_token: Option<String>,
         vk_client_id: Option<String>,
+        instagram_client_id: Option<String>,
+        instagram_client_secret: Option<String>,
         dev_sandbox: bool,
     ) -> Self {
         let http = reqwest::Client::builder()
@@ -33,8 +36,23 @@ impl NativeSocialPublisher {
             http,
             platform_telegram_bot_token,
             vk_client_id,
+            instagram_client_id,
+            instagram_client_secret,
             dev_sandbox,
         }
+    }
+
+    fn percent_encode(val: &str) -> String {
+        let mut out = String::with_capacity(val.len());
+        for b in val.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    out.push(b as char)
+                }
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+        out
     }
 
     fn effective_text<'a>(post: &'a SocialPost, target: &'a SocialPostTarget) -> &'a str {
@@ -888,5 +906,123 @@ impl SocialPublisherPort for NativeSocialPublisher {
             }
             _ => Ok(None),
         }
+    }
+
+    fn instagram_oauth_start_url(&self, state: &str, redirect_uri: &str) -> Option<String> {
+        let client_id = self.instagram_client_id.as_deref()?;
+        let _secret = self.instagram_client_secret.as_deref()?;
+        let scope = "instagram_business_basic,instagram_business_content_publish";
+        Some(format!(
+            "https://www.instagram.com/oauth/authorize?enable_fb_login=0&force_authentication=1&client_id={}&redirect_uri={}&response_type=code&scope={}&state={}",
+            Self::percent_encode(client_id),
+            Self::percent_encode(redirect_uri),
+            Self::percent_encode(scope),
+            Self::percent_encode(state),
+        ))
+    }
+
+    async fn exchange_instagram_oauth_code(
+        &self,
+        code: &str,
+        redirect_uri: &str,
+    ) -> Result<InstagramOAuthAccount, String> {
+        if self.dev_sandbox && code == "sandbox_ok" {
+            return Ok(InstagramOAuthAccount {
+                ig_user_id: "17841400999888777".to_string(),
+                display_name: "@sandbox_ceramic_ig".to_string(),
+                long_lived_token: "IG_SANDBOX_LONG_LIVED_TOKEN_60_DAYS".to_string(),
+                expires_at: Utc::now() + ChronoDuration::days(45),
+            });
+        }
+        let (Some(client_id), Some(client_secret)) = (
+            self.instagram_client_id.as_deref(),
+            self.instagram_client_secret.as_deref(),
+        ) else {
+            return Err("Instagram OAuth не настроен на сервере".into());
+        };
+
+        // 1. Обмен OAuth code на короткий токен.
+        let tok_data: Value = self
+            .http
+            .post("https://api.instagram.com/oauth/access_token")
+            .form(&[
+                ("client_id", client_id),
+                ("client_secret", client_secret),
+                ("grant_type", "authorization_code"),
+                ("redirect_uri", redirect_uri),
+                ("code", code),
+            ])
+            .send()
+            .await
+            .map_err(|_| "Ошибка обмена OAuth-кода Instagram".to_string())?
+            .json()
+            .await
+            .map_err(|_| "Некорректный ответ обмена OAuth-кода Instagram".to_string())?;
+        let short_token = tok_data
+            .get("access_token")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "Instagram не вернул access_token".to_string())?;
+
+        // 2. Обмен короткого токена на 60-дневный долгоживущий токен.
+        let ll_data: Value = self
+            .http
+            .get("https://graph.instagram.com/access_token")
+            .query(&[
+                ("grant_type", "ig_exchange_token"),
+                ("client_secret", client_secret),
+                ("access_token", short_token),
+            ])
+            .send()
+            .await
+            .map_err(|_| "Ошибка получения 60-дневного токена Instagram".to_string())?
+            .json()
+            .await
+            .map_err(|_| "Некорректный ответ ig_exchange_token Instagram".to_string())?;
+        let long_lived = ll_data
+            .get("access_token")
+            .and_then(Value::as_str)
+            .unwrap_or(short_token)
+            .to_string();
+        let expires_in = ll_data
+            .get("expires_in")
+            .and_then(Value::as_i64)
+            .unwrap_or(60 * 86400);
+        let refresh_at = Utc::now() + ChronoDuration::seconds((expires_in - 15 * 86400).max(3600));
+
+        // 3. Чтение user_id и username бизнес-аккаунта.
+        let me_data: Value = self
+            .http
+            .get("https://graph.instagram.com/v21.0/me")
+            .query(&[
+                ("fields", "user_id,username"),
+                ("access_token", long_lived.as_str()),
+            ])
+            .send()
+            .await
+            .map_err(|_| "Ошибка чтения профиля Instagram".to_string())?
+            .json()
+            .await
+            .map_err(|_| "Некорректный ответ профиля Instagram".to_string())?;
+        let ig_user_id = me_data
+            .get("user_id")
+            .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())))
+            .or_else(|| {
+                tok_data
+                    .get("user_id")
+                    .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())))
+            })
+            .ok_or_else(|| "Instagram не вернул user_id аккаунта".to_string())?;
+        let username = me_data
+            .get("username")
+            .and_then(Value::as_str)
+            .map(|u| format!("@{u}"))
+            .unwrap_or_else(|| format!("Instagram {ig_user_id}"));
+
+        Ok(InstagramOAuthAccount {
+            ig_user_id,
+            display_name: username,
+            long_lived_token: long_lived,
+            expires_at: refresh_at,
+        })
     }
 }

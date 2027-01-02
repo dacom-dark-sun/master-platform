@@ -38,6 +38,8 @@ pub struct AppConfig {
     pub social_s3_access_key: Option<String>,
     pub social_s3_secret_key: Option<String>,
     pub social_s3_public_base_url: Option<String>,
+    pub instagram_client_id: Option<String>,
+    pub instagram_client_secret: Option<String>,
     pub dev_sandbox: bool,
 }
 
@@ -56,6 +58,7 @@ impl fmt::Debug for AppConfig {
             .field("vapid_configured", &self.vapid_public_key.is_some())
             .field("s3_configured", &self.s3_endpoint.is_some())
             .field("social_s3_configured", &self.social_s3_endpoint.is_some())
+            .field("instagram_oauth_configured", &self.instagram_client_id.is_some())
             .field("dev_sandbox", &self.dev_sandbox)
             .finish()
     }
@@ -152,6 +155,8 @@ impl AppConfig {
             social_s3_access_key: opt_env("SOCIAL_S3_ACCESS_KEY"),
             social_s3_secret_key: opt_env("SOCIAL_S3_SECRET_KEY"),
             social_s3_public_base_url: opt_env("SOCIAL_S3_PUBLIC_BASE_URL"),
+            instagram_client_id: opt_env("INSTAGRAM_CLIENT_ID"),
+            instagram_client_secret: opt_env("INSTAGRAM_CLIENT_SECRET"),
             dev_sandbox,
         }
     }

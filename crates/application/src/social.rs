@@ -4,10 +4,12 @@
 use chrono::{Duration, Utc};
 use master_platform_domain::messaging::CreateAnnouncementInput;
 use master_platform_domain::social::{
-    ConnectSocialAccountInput, CreateSocialPostInput, PresignSocialMediaInput,
-    PresignedSocialUpload, SocialAccount, SocialMediaAsset, SocialMediaStoragePort, SocialPost,
-    SocialPostCursor, SocialPostPage, SocialPublishOutcome, SocialPublisherPort, SocialRepoPort,
-    TokenCipherPort, UpdateSocialPostInput, MAX_SCHEDULE_HORIZON_DAYS,
+    validate_media_dimensions, ConnectSocialAccountInput, CreateSocialPostInput,
+    PresignSocialMediaInput, PresignedSocialUpload, SocialAccount, SocialMediaAsset,
+    SocialMediaKind, SocialMediaStoragePort, SocialPlatform, SocialPost, SocialPostCursor,
+    SocialPostPage, SocialPostStatus, SocialPublishOutcome, SocialPublisherPort, SocialRepoPort,
+    SocialTargetStatus, TokenCipherPort, UpdateSocialPostInput, MAX_SCHEDULE_HORIZON_DAYS,
+    MAX_SOCIAL_IMAGE_BYTES, MAX_SOCIAL_VIDEO_BYTES, SOCIAL_MEDIA_TTL_DAYS,
 };
 use master_platform_domain::{DomainError, MasterId};
 use std::sync::Arc;
@@ -53,6 +55,36 @@ impl SocialService {
 
     pub fn is_external_s3_configured(&self) -> bool {
         self.storage.is_external_s3_configured()
+    }
+
+    pub fn instagram_oauth_start_url(&self, state: &str, redirect_uri: &str) -> Option<String> {
+        self.publisher.instagram_oauth_start_url(state, redirect_uri)
+    }
+
+    pub async fn complete_instagram_oauth(
+        &self,
+        master_id: MasterId,
+        code: &str,
+        redirect_uri: &str,
+    ) -> Result<SocialAccount, DomainError> {
+        let ig = self
+            .publisher
+            .exchange_instagram_oauth_code(code, redirect_uri)
+            .await
+            .map_err(DomainError::ServiceUnavailable)?;
+        self.connect_account(
+            master_id,
+            ConnectSocialAccountInput {
+                platform: SocialPlatform::Instagram,
+                display_name: ig.display_name,
+                external_id: ig.ig_user_id,
+                access_token_plain: ig.long_lived_token,
+                refresh_token_plain: None,
+                secondary_token_plain: None,
+                token_expires_at: Some(ig.expires_at),
+            },
+        )
+        .await
     }
 
     pub async fn list_accounts(&self, master_id: MasterId) -> Result<Vec<SocialAccount>, DomainError> {
@@ -132,7 +164,7 @@ impl SocialService {
             height: input.height,
             duration_sec: input.duration_sec,
             is_uploaded: false,
-            expires_at: now + Duration::days(MAX_SCHEDULE_HORIZON_DAYS),
+            expires_at: now + Duration::days(SOCIAL_MEDIA_TTL_DAYS),
             deleted_at: None,
             created_at: now,
         };
@@ -159,10 +191,16 @@ impl SocialService {
                 "Медиафайл не найден или принадлежит другой мастерской".into(),
             ));
         };
-        if bytes.is_empty() || (bytes.len() as i64) > 52_428_800 {
-            return Err(DomainError::Validation(
-                "Размер загруженного файла вне допустимого диапазона (до 50 МБ)".into(),
-            ));
+        validate_media_dimensions(width, height, duration_sec)?;
+        let max_bytes = match asset.media_kind {
+            SocialMediaKind::Image => MAX_SOCIAL_IMAGE_BYTES,
+            SocialMediaKind::Video => MAX_SOCIAL_VIDEO_BYTES,
+        };
+        if bytes.is_empty() || (bytes.len() as i64) > max_bytes {
+            return Err(DomainError::Validation(format!(
+                "Размер загруженного файла вне допустимого диапазона (до {} МБ)",
+                max_bytes / (1024 * 1024)
+            )));
         }
         let public_url = self
             .storage
@@ -188,6 +226,7 @@ impl SocialService {
         height: Option<i32>,
         duration_sec: Option<i32>,
     ) -> Result<SocialMediaAsset, DomainError> {
+        validate_media_dimensions(width, height, duration_sec)?;
         self.repo
             .confirm_media_asset(master_id, asset_id, None, width, height, duration_sec)
             .await
@@ -244,9 +283,9 @@ impl SocialService {
         master_id: MasterId,
         post_id: Uuid,
     ) -> Result<SocialPost, DomainError> {
-        let post = self.repo.cancel_post(master_id, post_id).await?;
-        // Немедленно очищаем S3-буфер для отменённой публикации, если медиа больше нигде не используется.
-        self.purge_media_list(&post.media).await;
+        let (post, purgeable) = self.repo.cancel_post(master_id, post_id).await?;
+        // Очищаем строго те медиафайлы, которые не используются другими активными постами.
+        self.purge_media_list(&purgeable).await;
         Ok(post)
     }
 
@@ -262,6 +301,11 @@ impl SocialService {
                 "Публикация не найдена или принадлежит другой мастерской".into(),
             ));
         };
+        if created_by_agent && !as_draft && orig.publish_to_clients {
+            return Err(DomainError::Forbidden(
+                "Рассылку клиентам платформы ИИ-агент может дублировать только черновиком (as_draft=true) на подтверждение мастера".into(),
+            ));
+        }
         let active_media_ids: Vec<Uuid> = orig
             .media
             .iter()
@@ -334,11 +378,29 @@ impl SocialService {
 
         for job in jobs {
             let Some(post) = self.repo.load_post_internal(job.post_id).await? else {
+                let _ = self
+                    .repo
+                    .mark_social_job_discarded(job.job_id, "POST_NOT_FOUND")
+                    .await;
                 continue;
             };
+            if post.status == SocialPostStatus::Cancelled {
+                let _ = self
+                    .repo
+                    .mark_social_job_discarded(job.job_id, "POST_CANCELLED")
+                    .await;
+                continue;
+            }
 
             // Ветка 1: рассылка клиентам платформы (создаёт запись в announcements E07 с 152-ФЗ).
             if job.target_id.is_none() {
+                if post.client_announcement_id.is_some() {
+                    let _ = self
+                        .repo
+                        .mark_social_job_discarded(job.job_id, "CLIENT_BROADCAST_ALREADY_DONE")
+                        .await;
+                    continue;
+                }
                 let ann_res = self
                     .messaging
                     .create_announcement(
@@ -383,8 +445,22 @@ impl SocialService {
 
             let target_id = job.target_id.expect("checked above");
             let Some(target) = post.targets.iter().find(|t| t.id == target_id) else {
+                let _ = self
+                    .repo
+                    .mark_social_job_discarded(job.job_id, "TARGET_NOT_FOUND")
+                    .await;
                 continue;
             };
+            if matches!(
+                target.status,
+                SocialTargetStatus::Cancelled | SocialTargetStatus::Published
+            ) {
+                let _ = self
+                    .repo
+                    .mark_social_job_discarded(job.job_id, "TARGET_ALREADY_TERMINAL")
+                    .await;
+                continue;
+            }
             let Some(secrets) = self
                 .repo
                 .load_account_secrets(job.master_id, target.social_account_id)

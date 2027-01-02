@@ -254,7 +254,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
             None,
             "http://127.0.0.1:8085".to_string(),
         )),
-        Arc::new(NativeSocialPublisher::new(None, None, true)),
+        Arc::new(NativeSocialPublisher::new(None, None, None, None, true)),
         Arc::new(AesGcmTokenCipher::from_secret("test-secret-key-for-smoke-32bytes")),
         messaging.clone(),
     ));
@@ -2402,7 +2402,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         &draft_tok_res.into_body().collect().await.unwrap().to_bytes(),
     )
     .unwrap();
-    let draft_bearer = format!("Bearer {}", draft_tok_json["plain_token"].as_str().unwrap());
+    let draft_bearer = format!("Bearer {}", draft_tok_json["raw_token"].as_str().unwrap());
 
     let agent_pub_denied = app
         .clone()
@@ -2440,6 +2440,7 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
                         "title": "Черновик от ИИ-агента",
                         "body": "Предлагаю опубликовать анонс мастер-класса в пятницу.",
                         "save_as_draft": true,
+                        "publish_to_clients": true,
                         "targets": [{"social_account_id": tg_acc_id, "post_kind": "post"}]
                     })
                     .to_string(),
@@ -2453,6 +2454,216 @@ async fn postgres_e02_identity_otp_consents_and_session_flow() {
         &agent_draft_ok.into_body().collect().await.unwrap().to_bytes(),
     )
     .unwrap();
+    let agent_draft_id = agent_draft_json["id"].as_str().unwrap().to_string();
     assert_eq!(agent_draft_json["status"], "draft");
     assert_eq!(agent_draft_json["created_by_agent"], true);
+
+    // Выпускаем токен social:write и проверяем:
+    // 1) social:write не может утвердить черновик с publish_to_clients=true (только мастер) -> 403
+    // 2) social:write не может дублировать пост с publish_to_clients=true сразу в очередь -> 403
+    // 3) social:draft не может редактировать уже scheduled пост -> 403
+    let write_tok_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/api-tokens")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "name": "ИИ-планировщик соцсетей",
+                        "scopes": ["social:read", "social:write"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(write_tok_res.status(), StatusCode::CREATED);
+    let write_tok_json: serde_json::Value = serde_json::from_slice(
+        &write_tok_res.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    let write_bearer = format!("Bearer {}", write_tok_json["raw_token"].as_str().unwrap());
+
+    let approve_clients_denied = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/v1/master/social-posts/{agent_draft_id}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &write_bearer)
+                .body(Body::from(
+                    serde_json::json!({ "approve_and_schedule": true }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(approve_clients_denied.status(), StatusCode::FORBIDDEN);
+
+    let dup_clients_denied = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/master/social-posts/{agent_draft_id}/duplicate"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &write_bearer)
+                .body(Body::from(serde_json::json!({ "as_draft": false }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dup_clients_denied.status(), StatusCode::FORBIDDEN);
+
+    // Планируем пост на +3 дня с общим буферным медиа, дублируем его в черновик,
+    // отменяем оригинал и проверяем:
+    // - social:draft не может править scheduled-пост (403)
+    // - при отмене оригинала общее медиа НЕ удаляется, т.к. используется дубликатом!
+    let presign2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/social-media/presign")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "mime_type": "image/png",
+                        "size_bytes": 128,
+                        "width": 1080,
+                        "height": 1920
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(presign2.status(), StatusCode::CREATED);
+    let presign2_json: serde_json::Value =
+        serde_json::from_slice(&presign2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let media2_id = presign2_json["asset"]["id"].as_str().unwrap().to_string();
+    let upload2_url = presign2_json["upload_url"].as_str().unwrap().to_string();
+    let up2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(&upload2_url)
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(vec![1u8; 128]))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(up2.status(), StatusCode::OK);
+
+    let sched_time = (chrono::Utc::now() + chrono::Duration::days(3)).to_rfc3339();
+    let sched_post = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/master/social-posts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Запланированный пост",
+                        "body": "Выйдет через 3 дня",
+                        "scheduled_at": sched_time,
+                        "media_ids": [media2_id],
+                        "targets": [{"social_account_id": tg_acc_id, "post_kind": "post"}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sched_post.status(), StatusCode::CREATED);
+    let sched_post_json: serde_json::Value = serde_json::from_slice(
+        &sched_post.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    let sched_post_id = sched_post_json["id"].as_str().unwrap().to_string();
+
+    // social:draft получает 403 при попытке редактировать scheduled-пост
+    let draft_patch_sched = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/v1/master/social-posts/{sched_post_id}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &draft_bearer)
+                .body(Body::from(
+                    serde_json::json!({ "title": "Подмена текста" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(draft_patch_sched.status(), StatusCode::FORBIDDEN);
+
+    // Дублируем в черновик (переиспользует media2_id), затем отменяем оригинал -> media2_id остаётся живым!
+    let dup_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/master/social-posts/{sched_post_id}/duplicate"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::from(serde_json::json!({ "as_draft": true }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dup_ok.status(), StatusCode::CREATED);
+
+    let cancel_orig = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/v1/master/social-posts/{sched_post_id}"))
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cancel_orig.status(), StatusCode::OK);
+    let media2_deleted: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT deleted_at FROM social_media_assets WHERE id = $1")
+            .bind(uuid::Uuid::parse_str(&media2_id).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(media2_deleted.is_none());
+
+    // Проверяем маршрут старта Instagram OAuth (возвращает signed state + configured=false без ключей)
+    let ig_oauth = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/master/social-accounts/instagram/oauth-start")
+                .header(header::COOKIE, &m1_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ig_oauth.status(), StatusCode::OK);
+    let ig_oauth_json: serde_json::Value =
+        serde_json::from_slice(&ig_oauth.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(ig_oauth_json["configured"], false);
+    assert!(ig_oauth_json["state"].as_str().unwrap().contains('.'));
 }

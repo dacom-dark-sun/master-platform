@@ -666,6 +666,22 @@
           </select>
         </label>
 
+        <div v-if="connectForm.platform === 'instagram'" class="oauth-box">
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            type="button"
+            :disabled="connectingAccount"
+            @click="handleInstagramOAuthStart"
+          >
+            <AppIcon name="link" :size="14" />
+            Войти через Instagram OAuth
+          </BaseButton>
+          <span class="field-hint">
+            Быстрая авторизация выдаст 60-дневный токен автоматически. Либо введите ID и токен вручную ниже.
+          </span>
+        </div>
+
         <label class="field">
           <span class="field-label">Название канала</span>
           <input
@@ -758,7 +774,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { RouterLink } from 'vue-router';
-import { ApiClientError } from '../../api/client';
+import { ApiClientError, startInstagramSocialOAuth } from '../../api/client';
 import type {
   SocialMediaAssetDto,
   SocialPlatformType,
@@ -1228,6 +1244,22 @@ async function handlePublish() {
       err instanceof ApiClientError ? err.message : 'Не удалось сохранить публикацию';
   } finally {
     submitting.value = false;
+  }
+}
+
+async function handleInstagramOAuthStart() {
+  connectError.value = '';
+  try {
+    const res = await startInstagramSocialOAuth();
+    if (res.configured && res.auth_url) {
+      window.location.assign(res.auth_url);
+      return;
+    }
+    connectError.value =
+      'Instagram OAuth ещё не настроен на сервере (INSTAGRAM_CLIENT_ID). Используйте ручной ввод токена ниже.';
+  } catch (err) {
+    connectError.value =
+      err instanceof ApiClientError ? err.message : 'Не удалось запустить авторизацию Instagram';
   }
 }
 
@@ -2115,5 +2147,16 @@ onMounted(async () => {
   background: var(--jade-tint);
   color: var(--jade-ink);
   font-weight: 600;
+}
+
+.oauth-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
 }
 </style>
